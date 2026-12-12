@@ -15,6 +15,7 @@ from tests.ops.trees import (
     sha256,
     write_attempt,
     write_journal,
+    write_json,
     write_manifest,
     write_plan,
     write_summary,
@@ -211,3 +212,57 @@ def test_the_text_report_counts_the_records_of_each_journal_and_of_all_journals(
         "totals  1 journals · 3 records · 3 snapshot ids · 1 present · 2 missing · 0 not checked"
         " · 0 selected by plans · 0 swept · 0 released",
     ]
+
+
+def harbor_trial(tmp_path, *captures):
+    """A Harbor trial whose journal has one checkpoint for each (step, snapshot id) of ``captures``."""
+    trial = tmp_path / "out" / "trials" / "shell-task__1"
+    tail = [
+        {
+            "type": "checkpoint.captured",
+            "step": step,
+            "snapshot_id": snapshot_id,
+            "captured": bool(snapshot_id),
+            "reason": "captured" if snapshot_id else "failed",
+            "disk_only": True,
+            "final": False,
+            "source": "gateway",
+        }
+        for step, snapshot_id in captures
+    ]
+    write_journal(trial / "agent" / "trajectory.jsonl", turns=[], sandbox="hbr", tail=tuple(tail))
+    write_json(trial / "config.json", {"trial_name": trial.name})
+    write_json(trial / "agent" / "trajectory.json", {"schema_version": "ATIF-v1.5", "steps": []})
+    return trial
+
+
+def test_a_harbor_trial_lists_each_step_and_only_a_captured_one_is_a_branch_point(tmp_path, capsys):
+    trial = harbor_trial(tmp_path, (1, "hbr-step-1"), (2, ""), (3, "hbr-step-3"))
+
+    document = snapshots(capsys, trial)
+
+    records = document["journals"][0]["records"]
+    assert [(r["step"], r["snapshot_id"], r["branch_point"]) for r in records] == [
+        (1, "hbr-step-1", True),
+        (2, "", False),
+        (3, "hbr-step-3", True),
+    ]
+
+
+def test_the_text_of_a_harbor_trial_warns_about_harbors_step_numbers_and_gives_a_failed_step_no_id(
+    tmp_path, capsys
+):
+    trial = harbor_trial(tmp_path, (1, "hbr-step-1"), (2, ""))
+
+    assert cli.main(["snapshots", str(trial)]) == 0
+
+    text = capsys.readouterr().out
+    assert "SPROUT step != Harbor trajectory.json step_id" in text
+    failed = next(line for line in text.splitlines() if " failed " in line)
+    assert failed.split()[:2] == ["-", "2"]
+
+
+def test_a_journal_of_the_worker_has_no_warning_about_harbors_step_numbers(tmp_path, capsys):
+    journal = write_journal(tmp_path / "j.jsonl", turns=numbered(1), sandbox="par")
+
+    assert snapshots(capsys, journal)["warnings"] == []

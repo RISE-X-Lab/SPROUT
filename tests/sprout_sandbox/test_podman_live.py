@@ -12,6 +12,7 @@ in the store. Run the file alone, while no experiment uses the store:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -45,6 +46,11 @@ pytestmark = [pytest.mark.slow, pytest.mark.anyio]
 EGRESS = (
     "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), timeout=5)\" 2>/dev/null "
     "&& echo online || echo offline"
+)
+#: Syncs three files. After each one it waits for a ``.go`` file, so a test can act while the command runs.
+SYNCED_WRITES = (
+    "cd /tmp && for n in 1 2 3; do echo content $n > $n.txt && sync $n.txt . && touch $n.synced; "
+    "until test -e $n.go; do sleep 0.05; done; done; echo finished"
 )
 #: BTRFS_IOC_SUBVOL_CREATE on a directory: _IOW(0x94, 14, struct btrfs_ioctl_vol_args), a 64-bit fd and
 #: a 4088-byte name. Any btrfs user can make a subvolume, so a process in the container can too.
@@ -223,6 +229,32 @@ async def test_a_snapshot_is_read_only_and_leaves_its_container_running(live_poo
     assert snapshot == Snapshot(id=sandbox.sandbox_id + "-0001", disk_only=True)
     assert read_only(pool.store.snapshots / snapshot.id) == "ro=true"
     assert container_state(sandbox.sandbox_id).startswith("running ")
+
+
+async def test_another_pool_snapshots_a_sandbox_while_its_command_runs(live_pools):
+    """Each file that the command synced before a snapshot is in it, and the command runs to its end."""
+    owner, observer = live_pools(), live_pools()
+    sandbox = await owner.spawn(LIVE_IMAGE)
+    sandbox_id = sandbox.require_id()
+    attached = observer.attach(sandbox_id)
+    writer = asyncio.create_task(shell(sandbox, SYNCED_WRITES))
+
+    taken = []
+    for number in (1, 2, 3):
+        await checked(attached, f"until test -e /tmp/{number}.synced; do sleep 0.05; done")
+        taken.append(await observer.snapshot(attached))
+        assert not writer.done()
+        await checked(attached, f"touch /tmp/{number}.go")
+    await observer.forget(attached)
+    await observer.close()
+
+    assert await writer == ("finished\n", 0)
+    contents = [
+        podman("unshare", "cat", str(owner.store.snapshots / s.id / f"tmp/{n}.txt"))
+        for n, s in enumerate(taken, 1)
+    ]
+    assert contents == ["content 1\n", "content 2\n", "content 3\n"]
+    assert container_state(sandbox_id).startswith("running ")
 
 
 async def test_a_branch_has_the_files_of_its_parent_as_of_the_snapshot(live_pools):
