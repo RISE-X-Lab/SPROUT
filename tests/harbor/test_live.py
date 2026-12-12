@@ -61,7 +61,10 @@ FILES_OF_STEP = {
     4: {"one.txt", "two.txt", "three.txt", "answer.txt"},
 }
 #: An image whose User is not root and has a home directory of its own.
-USER_DOCKERFILE = "FROM %s\nRUN useradd --create-home agent\nUSER agent\nWORKDIR /home/agent\n" % LIVE_IMAGE
+USER_DOCKERFILE = (
+    "FROM %s\nRUN useradd --create-home --home-dir /srv/agent agent\nUSER agent\nWORKDIR /srv/agent\n"
+    % LIVE_IMAGE
+)
 EGRESS = (
     "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), timeout=5)\" 2>/dev/null "
     "&& echo online || echo offline"
@@ -237,7 +240,7 @@ async def test_commands_run_as_the_images_user_who_can_write_the_conversation(
         )
         root = await environment.exec("id -un", user="root")
 
-    assert (identity, owner, root.stdout) == ("agent\n/home/agent\n/home/agent", "agent", "root\n")
+    assert (identity, owner, root.stdout) == ("agent\n/srv/agent\n/srv/agent", "agent", "root\n")
 
 
 async def test_the_network_policy_of_a_phase_applies_to_the_running_container(live_store, tmp_path):
