@@ -5,7 +5,7 @@ Status: Proposed · Date: 2026-12-11
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
 
-**Positioning / change (one sentence).** SPROUT is an open-source, easy-to-start platform that gives external single-agent coding harnesses per-step snapshots, resume from any step and generic interfaces, while search, review, evaluation and trainer code lives in separate plugins.
+**Positioning / change (one sentence).** SPROUT is an open-source, easy-to-start platform that gives external single-agent coding harnesses per-step snapshots, resume from any step and generic interfaces. Search, review, evaluation and trainer code lives in separate plugins.
 
 **What changes vs. today**
 
@@ -20,14 +20,14 @@ Status: Proposed · Date: 2026-12-11
 
 - D1 [DECIDE] Must the first release support `pip install`, or only a source checkout? (source: PM)
   Options: checkout now, wheel later / both now · Recommended: checkout now · Revert cost: low · Gives up: use without a clone
-- D2 [DECIDE] Assumption, unverified: harnesses beyond OpenHands, like Claude Code and Codex, can save and resume every step at low cost. Prototype first? (source: PM, EM)
-  Options: prototype now / accept, prototype per harness · Recommended: accept · Revert cost: a new ADR names fewer harnesses · Gives up: early warning of failure
-- D3 [DECIDE] Assumption, unverified: an RL plugin can read logprob on Harbor from raw records, without RL code in core. Prototype first? (source: PM, EM)
-  Options: prototype now / accept, prototype with the plugin · Recommended: accept · Revert cost: a new ADR redesigns the record interface · Gives up: early warning of failure
-- D4 [CONFIRM] User said: 「对接多种 agent harness，但并不是多 agent」「不需要去自建自己的 harness」「runtime 可能不一定需要」. Here: branch `feat/sprout-harness` stays unmerged, unchanged. The runtime stays for now: every sandbox command needs it.
-- D5 [CONFIRM] User said: 「harbor 这种比较popular的通用format」「Portman 和 BTRFS 作为呃默认的」. Here: Harbor comes first, with OpenHands. Podman is the default, microVM the alternative.
+- D2 [DECIDE] Two unverified assumptions. (a) Other harnesses, like Claude Code and Codex, can save and resume every step at low cost. (b) An RL plugin can read logprob on Harbor from raw records, without RL code in core. Prototype first? (source: PM, EM)
+  Options: prototype now / accept, prototype each later · Recommended: accept · Revert cost: a new ADR narrows harnesses or redesigns records · Gives up: early warning of failure
+- D3 [DECIDE] What happens to `feat/sprout-harness`, our own harness for RL training? Its ADR-0008 is Accepted. (source: PM, EM)
+  Options: keep unmerged / delete / merge · Recommended: keep unmerged · Revert cost: very low · Gives up: its RL experiment on main
+- D4 [CONFIRM] User said: 「对接多种 agent harness，但并不是多 agent」「不需要去自建自己的 harness」「runtime 可能不一定需要」. Here: runtime stays for now, every sandbox command needs it.
+- D5 [CONFIRM] User said: 「harbor 这种比较popular的通用format」「Portman 和 BTRFS 作为呃默认的」. Here: Harbor comes first, with OpenHands. Podman is default, microVM the alternative.
 - D6 [CONFIRM] User said: 「可以去 resume」「作为一个 interface」「上层插件不应该在这个repo里面」. Here: snapshot and resume are core, message insertion only an interface. "Moves out" goes to one plugin repo once the interface is stable.
-- D7 [CONFIRM] User said: 「比较 generic 的一个 interface」「保持底层和上层的分离抽象」. Here: Miles and other trainers use one interface. Core must hold no logprob or reward.
+- D7 [CONFIRM] User said: 「比较 generic 的一个 interface」「保持底层和上层的分离抽象」. Here: all trainers, Miles included, use one interface. Core must hold no logprob or reward.
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 6b73b753d27d1829630f0f840e11d749f4f49dac -->
@@ -39,10 +39,10 @@ Status: Proposed · Date: 2026-12-11
 - E4 → D2: `src/sprout/runstore/specs.py:185-186` The Run Store refuses each harness other than `mini-swe-agent`.
 - E5 → D2: `src/sprout/worker/tools/access.py:6-12` Only a call through `ToolAccess` starts a per-turn snapshot. A harness that runs its commands another way gets no per-turn snapshot.
 - E6 → D2: `src/sprout/worker/gateway/server.py:177-179`, `src/sprout/worker/gateway/server.py:207-214` The model gateway serves only `/v1/chat/completions`, and it refuses streamed requests.
-- E7 → D3: `src/sprout/worker/agents/mini_swe/model.py:135-138` The journal keeps the raw model response, but only for mini-swe-agent.
-- E8 → D3: `src/sprout/eval/harbor/environment.py:242-257` The Harbor adapter receives shell commands. No model response passes through it.
+- E7 → D2: `src/sprout/worker/agents/mini_swe/model.py:135-138` The journal keeps the raw model response, but only for mini-swe-agent.
+- E8 → D2: `src/sprout/eval/harbor/environment.py:242-257` The Harbor adapter receives shell commands. No model response passes through it.
 - E9 → D4: `src/sprout_sandbox/podman_containers.py:157-160` The runtime is the entrypoint of each Podman container. `src/sprout/worker/sandbox/session.py:354-364` sends each tool call to it.
-- E10 → D4: `docs/decisions/0008-sprout-harness.md:3` on `origin/feat/sprout-harness` (commit `54e79e9`, not on `main`) That branch records its own harness as an Accepted decision, and it uses the number 0008.
+- E10 → D3: `docs/decisions/0008-sprout-harness.md:3` on `origin/feat/sprout-harness` (commit `54e79e9`, not on `main`) That branch records its own harness as an Accepted decision, and it uses the number 0008.
 - E11 → D5: `src/sprout/worker/cli.py:333-341` `podman` is the default backend. `resources/services/services.yaml:149-151` disables the microVM server by default.
 - E12 → D5: `docs/decisions/0003-sprout-runs-harbor-verifier.md:20-28` ADR-0003 plans to delete the Harbor adapter, because no user needed it. ADR-0010 decides what replaces that plan.
 - E13 → D6: Each item in "Moves out" is in this repository today: `src/sprout/worker/jobs/review/job.py:1-9` (failure review), `src/sprout/eval/policies.py:64-93` (BPO and Shepherd), `examples/qwen/run.py:1-5` (experiments), `src/sprout/worker/jobs/grade.py:85-95` (both graders), `src/sprout/rl_driver/messages.py:1-7` (Miles adapter), `src/sprout/worker/jobs/export.py:174-179` (training export).
