@@ -1,0 +1,275 @@
+"""``PodmanEnvironment`` on the fake podman and btrfs, with a fake runtime in each sandbox.
+
+The fakes record each command. ``test_live.py`` runs the environment on the real tools.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+pytest.importorskip("harbor", reason="install the harbor extra: pip install -e '.[harbor]'")
+
+from sprout.harbor.environment import PERSISTENCE_DIR  # noqa: E402
+from tests.harbor.conftest import AGENT_MOUNTS, IMAGE, VERIFIER_MOUNTS, log_mounts  # noqa: E402
+from tests.sprout_sandbox.fake_runtime import Reply, rpc_result  # noqa: E402
+
+pytestmark = pytest.mark.anyio
+
+SNAPSHOT = "sprout-0123456789ab-0002-step-2"
+RESUME = {"snapshot": SNAPSHOT, "source_run_id": "run-1", "source_step": 2}
+
+
+def commands(runtimes, environment) -> list[str]:
+    """The shell line of each command that the runtime of ``environment`` got, in order."""
+    bodies = runtimes.of(environment.sandbox.sandbox_id).bodies()
+    return [body["params"]["arguments"]["command"] for body in bodies if body["method"] == "tools/call"]
+
+
+def outcome(**fields) -> Reply:
+    """The reply of a runtime that reports a command outcome with ``fields``."""
+    text = json.dumps({"stdout": "", "stderr": "", **fields})
+    return Reply(rpc_result({"content": [{"type": "text", "text": text}], "isError": True}))
+
+
+def container_starts(fake_podman) -> list[list[str]]:
+    return [call for call in fake_podman.calls() if call[0] in ("run", "create", "start", "build", "pull")]
+
+
+# --- Refusals before a container exists ---
+
+
+@pytest.mark.parametrize(
+    "case, reason",
+    [
+        pytest.param({"files": {"docker-compose.yaml": "services: {}"}}, "docker-compose.yaml", id="compose"),
+        pytest.param(
+            {"config": {"docker_image": IMAGE, "mcp_servers": [{"name": "db", "url": "http://db/mcp"}]}},
+            "MCP servers",
+            id="task-side-mcp",
+        ),
+        pytest.param(
+            {"mounts": [*AGENT_MOUNTS, {"type": "bind", "source": "/path/to/data", "target": "/data"}]},
+            "asks for /data",
+            id="host-mount",
+        ),
+        pytest.param(
+            {"files": {"Dockerfile": f"FROM {IMAGE}\nENV A=1\n"}, "config": {}},
+            "needs an image build",
+            id="dockerfile-that-needs-a-build",
+        ),
+        pytest.param({"config": {}}, "needs an image build", id="no-image-and-no-dockerfile"),
+    ],
+)
+def test_a_task_that_the_sandbox_cannot_run_is_refused_before_a_container_exists(
+    make_environment, fake_podman, case, reason
+):
+    with pytest.raises(ValueError, match=reason):
+        make_environment(**case)
+
+    assert container_starts(fake_podman) == []
+
+
+async def test_a_forced_build_is_refused_before_a_container_exists(make_environment, fake_podman):
+    environment = make_environment()
+
+    with pytest.raises(ValueError, match="never builds an image"):
+        await environment.start(force_build=True)
+
+    assert container_starts(fake_podman) == []
+
+
+def test_harbors_own_log_mounts_are_accepted(make_environment):
+    environment = make_environment(mounts=log_mounts("agent", "user-agent", "verifier", "artifacts"))
+
+    assert environment.is_separate_verifier is False
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"source_run_id": None},
+        {"source_step": None},
+        {"snapshot": None},
+        {"snapshot": ""},
+        {"source_run_id": ""},
+        {"source_step": 0},
+        {"source_step": "2"},
+        {"source_step": True},
+    ],
+    ids=str,
+)
+def test_a_resume_needs_its_snapshot_its_source_run_and_its_source_step(make_environment, change):
+    with pytest.raises(ValueError, match="a resume needs"):
+        make_environment(**{**RESUME, **change})
+
+
+def test_a_resume_with_all_three_options_is_accepted(make_environment):
+    assert make_environment(**RESUME).snapshot == SNAPSHOT
+
+
+# --- The separate verifier ---
+
+
+@pytest.mark.parametrize(
+    "session_id, mounts, separate",
+    [
+        pytest.param("a-long-task-name__1a2b3c4d", VERIFIER_MOUNTS, True, id="a-shortened-verifier-id"),
+        pytest.param("task__verifier__trial", AGENT_MOUNTS, False, id="an-agent-named-like-a-verifier"),
+    ],
+)
+def test_only_the_mounts_tell_a_separate_verifier(make_environment, session_id, mounts, separate):
+    environment = make_environment(session_id=session_id, mounts=mounts)
+
+    assert environment.is_separate_verifier is separate
+
+
+async def test_a_separate_verifier_starts_from_the_replayed_dockerfile(
+    make_environment, fake_podman, runtimes, tmp_path
+):
+    """Harbor gives every environment of a trial the same options, so a verifier gets the agent's too."""
+    dockerfile = f"FROM {IMAGE}\nCOPY test.sh /tests/\nRUN chmod +x /tests/test.sh\n"
+    environment = make_environment(
+        files={"Dockerfile": dockerfile, "test.sh": "true\n"}, config={}, mounts=VERIFIER_MOUNTS, **RESUME
+    )
+
+    await environment.start(force_build=False)
+
+    sandbox_id = environment.sandbox.sandbox_id
+    copied = [call[1:] for call in fake_podman.calls() if call[0] == "cp"]
+    assert environment.image == IMAGE
+    assert copied == [[str(tmp_path / "environment" / "test.sh"), f"{sandbox_id}:/tests/test.sh"]]
+    assert commands(runtimes, environment)[-1] == (
+        "env /bin/bash -c 'cd /testbed && exec /bin/bash -c '\"'\"'chmod +x /tests/test.sh'\"'\"''"
+    )
+    await environment.stop(delete=True)
+
+
+# --- Commands ---
+
+
+async def test_a_command_runs_as_the_images_user_who_can_write_the_saved_conversation(
+    make_environment, fake_podman, runtimes
+):
+    """The directories are made by root, and open to every user."""
+    fake_podman.image_user("appuser")
+    environment = make_environment()
+    await environment.start(force_build=False)
+    prepared = commands(runtimes, environment)
+
+    await environment.exec("whoami")
+
+    assert environment.run_user == "appuser"
+    assert len(prepared) == 1 and "runuser" not in prepared[0]
+    assert f"chmod 777 /logs/verifier /logs/agent /logs/artifacts {PERSISTENCE_DIR}" in prepared[0]
+    assert commands(runtimes, environment)[-1].startswith('runuser -u "$(getent passwd appuser')
+    await environment.stop(delete=True)
+
+
+@pytest.mark.parametrize("user", ["root", "other"])
+async def test_a_user_that_harbor_names_wins_over_the_images_user(
+    make_environment, fake_podman, runtimes, user
+):
+    fake_podman.image_user("appuser")
+    environment = make_environment()
+    await environment.start(force_build=False)
+
+    with environment.with_default_user(user):
+        await environment.exec("whoami")
+
+    line = commands(runtimes, environment)[-1]
+    assert ("runuser" in line, "getent passwd other" in line) == (user != "root", user == "other")
+    await environment.stop(delete=True)
+
+
+async def test_a_plain_success_is_exit_0_with_the_commands_output(make_environment):
+    environment = make_environment()
+    await environment.start(force_build=False)
+
+    result = await environment.exec("echo ok")
+
+    assert (result.return_code, result.stdout, result.stderr) == (0, "ok", "")
+    await environment.stop(delete=True)
+
+
+async def test_a_failed_command_returns_its_exit_code_and_both_streams(make_environment, runtimes):
+    environment = make_environment()
+    await environment.start(force_build=False)
+    runtimes.of(environment.sandbox.sandbox_id).reply = outcome(exit_code=3, stdout="a", stderr="b")
+
+    result = await environment.exec("false")
+
+    assert (result.return_code, result.stdout, result.stderr) == (3, "a", "b")
+    await environment.stop(delete=True)
+
+
+@pytest.mark.parametrize(
+    "reply, error",
+    [
+        pytest.param(outcome(exit_code=137, timed_out=True), TimeoutError, id="timeout"),
+        pytest.param(outcome(), RuntimeError, id="outcome-without-an-exit-code"),
+        pytest.param(outcome(running=True), RuntimeError, id="still-running"),
+        pytest.param(
+            Reply(rpc_result({"content": [{"type": "text", "text": "refused"}], "isError": True})),
+            RuntimeError,
+            id="refused-by-the-runtime",
+        ),
+    ],
+)
+async def test_a_command_without_an_exit_code_raises(make_environment, runtimes, reply, error):
+    environment = make_environment()
+    await environment.start(force_build=False)
+    runtimes.of(environment.sandbox.sandbox_id).reply = reply
+
+    with pytest.raises(error):
+        await environment.exec("sleep 9", timeout_sec=1)
+
+    await environment.stop(delete=True)
+
+
+# --- Lifecycle ---
+
+
+async def test_the_receipt_names_the_sandbox_its_store_and_its_image(
+    make_environment, podman_store, tmp_path
+):
+    environment = make_environment()
+    await environment.start(force_build=False)
+
+    receipt = json.loads((tmp_path / "trial" / "trial__env.podman.json").read_text())
+
+    assert receipt == {
+        "backend": "podman",
+        "sandbox_id": environment.sandbox.sandbox_id,
+        "store": str(podman_store),
+        "image": IMAGE,
+        "overlay": None,
+        "is_separate_verifier": False,
+    }
+    await environment.stop(delete=True)
+
+
+@pytest.mark.parametrize("delete, removed", [(True, 1), (False, 0)])
+async def test_a_stop_removes_the_container_only_when_harbor_asks(
+    make_environment, fake_podman, delete, removed
+):
+    environment = make_environment()
+    await environment.start(force_build=False)
+    sandbox_id = environment.sandbox.sandbox_id
+
+    await environment.stop(delete=delete)
+    await environment.stop(delete=delete)
+
+    assert fake_podman.calls().count(["rm", "-f", sandbox_id]) == removed
+
+
+async def test_a_failed_snapshot_is_none_and_the_sandbox_stays(make_environment, fake_btrfs):
+    environment = make_environment()
+    await environment.start(force_build=False)
+    fake_btrfs.fail("snapshot")
+
+    failed = await environment.take_snapshot("step-1")
+
+    assert (failed, (await environment.exec("echo ok")).stdout) == (None, "ok")
+    await environment.stop(delete=True)

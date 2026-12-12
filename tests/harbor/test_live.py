@@ -1,0 +1,251 @@
+"""``sprout.harbor`` on the real podman and btrfs store of this host, through Harbor's command line.
+
+The OpenHands trial runs the real ``openhands-sdk`` in the sandbox against a scripted chat model on this
+host. Its sandbox installs the SDK from PyPI. The trials of ``oracle`` and ``nop`` run no model. The tests
+skip with a reason when the store, podman or the runtime binary cannot be used. Run the file alone:
+
+    pytest tests/harbor/test_live.py -m slow
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("harbor", reason="install the harbor extra: pip install -e '.[harbor]'")
+
+from harbor.models.task.config import EnvironmentConfig, NetworkMode, NetworkPolicy  # noqa: E402
+from harbor.models.trial.paths import TrialPaths  # noqa: E402
+
+from sprout.harbor import PodmanEnvironment  # noqa: E402
+from sprout.harbor.environment import PERSISTENCE_DIR  # noqa: E402
+from sprout.worker.run.journal import read_journal  # noqa: E402
+from tests.harbor.model import last_reply, terminal_reply  # noqa: E402
+from tests.sprout_sandbox.harbor_trials import (  # noqa: E402
+    harbor_reward,
+    harbor_trial,
+    live_harbor_store,
+    receipt,
+)
+from tests.sprout_sandbox.live import LIVE_IMAGE, Leftovers, built_image, nothing, remove_leftovers  # noqa: E402
+from tests.support.http import chat_server  # noqa: E402
+from tests.support.paths import HARBOR_SHELL_TASK, REPO, RUNTIME_BIN  # noqa: E402
+
+pytestmark = [pytest.mark.slow, pytest.mark.anyio]
+
+#: The release that the tests install. Harbor installs the latest one without a ``version``.
+OPENHANDS_VERSION = "1.68.0"
+PROVIDER_KEY = "provider-key-of-the-test"
+#: Four replies, so four steps. The second reply makes two calls, and only the third solves the task.
+REPLIES = [
+    terminal_reply("mkdir -p /app && echo one > /app/one.txt"),
+    terminal_reply("echo two > /app/two.txt", "echo three > /app/three.txt"),
+    terminal_reply("printf 'ready\\n' > /app/answer.txt"),
+    last_reply(),
+]
+#: The files of ``/app`` in the snapshot of each step.
+FILES_OF_STEP = {
+    1: {"one.txt"},
+    2: {"one.txt", "two.txt", "three.txt"},
+    3: {"one.txt", "two.txt", "three.txt", "answer.txt"},
+    4: {"one.txt", "two.txt", "three.txt", "answer.txt"},
+}
+#: An image whose User is not root and has a home directory of its own.
+USER_DOCKERFILE = "FROM %s\nRUN useradd --create-home agent\nUSER agent\nWORKDIR /home/agent\n" % LIVE_IMAGE
+EGRESS = (
+    "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), timeout=5)\" 2>/dev/null "
+    "&& echo online || echo offline"
+)
+
+
+@dataclass(frozen=True)
+class OpenHandsTrial:
+    """One finished trial of ``SproutOpenHandsSDK`` on the fixture task."""
+
+    directory: Path
+    store: Path
+    requests: list[dict[str, Any]]
+
+    @property
+    def checkpoints(self) -> list[dict[str, Any]]:
+        records = read_journal(self.directory / "agent" / "trajectory.jsonl")
+        return [record for record in records if record["type"] == "checkpoint.captured"]
+
+    def snapshot(self, step: int) -> Path:
+        return self.store / "snapshots" / self.checkpoints[step - 1]["snapshot_id"]
+
+
+def openhands_trial(output: Path, *, task: Path, store: Path) -> OpenHandsTrial:
+    """The trial that ``harbor trial start`` runs on ``task`` with a model that answers ``REPLIES``."""
+    with chat_server(REPLIES) as model:
+        command = [
+            str(Path(sys.executable).with_name("harbor")), "trial", "start",
+            "--path", str(task),
+            "--env", "sprout.harbor:PodmanEnvironment",
+            "--environment-kwarg", "store=%s" % store,
+            "--environment-kwarg", "runtime_bin=%s" % RUNTIME_BIN,
+            "--agent", "sprout.harbor:SproutOpenHandsSDK",
+            "--agent-kwarg", "version=%s" % OPENHANDS_VERSION,
+            "--model", "openai/scripted",
+            "--trials-dir", str(output),
+            "--trial-name", "openhands",
+        ]  # fmt: skip
+        environment = {**os.environ, "LLM_API_KEY": PROVIDER_KEY, "LLM_BASE_URL": model.url + "/v1"}
+        run = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=900)
+    assert run.returncode == 0, run.stdout + run.stderr
+    return OpenHandsTrial(output / "openhands", store, model.requests)
+
+
+@pytest.fixture(scope="module")
+def live_store() -> Iterator[Path]:
+    """The live store. What the tests of this module leave on it goes after the last one."""
+    store = live_harbor_store()
+    before = Leftovers.now(store)
+    yield store
+    asyncio.run(remove_leftovers(store, before))
+
+
+@pytest.fixture(scope="module")
+def trial(live_store: Path, tmp_path_factory: pytest.TempPathFactory) -> OpenHandsTrial:
+    return openhands_trial(tmp_path_factory.mktemp("openhands"), task=HARBOR_SHELL_TASK, store=live_store)
+
+
+@pytest.fixture
+async def user_image(live_store: Path, tmp_path: Path) -> AsyncIterator[str]:
+    tag = "localhost/sprout-test-harbor-user:latest"
+    async with built_image(tag, USER_DOCKERFILE, context=tmp_path, store=live_store) as image:
+        yield image
+
+
+@asynccontextmanager
+async def started(directory: Path, *, image: str, store: Path, **options: Any) -> AsyncIterator[Any]:
+    """A running ``PodmanEnvironment`` on ``image``, destroyed after the block."""
+    (directory / "environment").mkdir(parents=True)
+    paths = TrialPaths(directory / "trial")
+    paths.mkdir()
+    environment = PodmanEnvironment(
+        directory / "environment",
+        "live",
+        "live__env",
+        paths,
+        EnvironmentConfig(docker_image=image),
+        store=store,
+        runtime_bin=RUNTIME_BIN,
+        **options,
+    )
+    try:
+        await environment.start(force_build=False)
+        yield environment
+    finally:
+        await environment.stop(delete=True)
+
+
+async def output_of(environment: Any, command: str) -> str:
+    result = await environment.exec(command)
+    assert result.return_code == 0, result
+    return result.stdout.strip()
+
+
+def test_an_openhands_trial_ends_with_harbors_usual_outputs_and_the_verifiers_reward(trial):
+    trajectory = json.loads((trial.directory / "agent" / "trajectory.json").read_text())
+
+    assert harbor_reward(trial.directory) == 1.0
+    assert (trajectory["agent"]["name"], trajectory["final_metrics"]["total_prompt_tokens"]) == (
+        "openhands-sdk",
+        11 * len(REPLIES),
+    )
+
+
+def test_each_model_reply_is_one_step_with_a_snapshot_of_its_own(trial):
+    """The second reply makes two tool calls, and is still one step."""
+    steps = [(c["step"], c["captured"], c["reason"], c["final"]) for c in trial.checkpoints]
+
+    assert len(trial.requests) == len(REPLIES)
+    assert steps == [
+        (1, True, "captured", False),
+        (2, True, "captured", False),
+        (3, True, "captured", False),
+        (4, True, "captured", True),
+    ]
+    assert len({c["snapshot_id"] for c in trial.checkpoints}) == 4
+
+
+def test_each_snapshot_has_the_files_and_the_conversation_of_its_step(trial):
+    """And none has the verifier's ``/tests``, which Harbor uploads after the last one."""
+    files = {step: {p.name for p in (trial.snapshot(step) / "app").iterdir()} for step in FILES_OF_STEP}
+    saved = [len(list(trial.snapshot(s).glob("%s/*/events/event-*" % PERSISTENCE_DIR[1:]))) for s in files]
+
+    assert files == FILES_OF_STEP
+    assert saved == sorted(set(saved)) and saved[0] > 0, "each step adds events to the conversation"
+    assert not any((trial.snapshot(step) / "tests").exists() for step in files)
+
+
+def test_the_providers_key_stays_out_of_the_sandbox_and_of_the_trial(trial):
+    """The sandbox's conversation and every file of the trial: the gateway alone holds the key."""
+    saved = [p for p in (trial.snapshot(4) / PERSISTENCE_DIR[1:]).rglob("*") if p.is_file()]
+    recorded = [p for p in trial.directory.rglob("*") if p.is_file()]
+
+    assert [str(p) for p in saved + recorded if PROVIDER_KEY.encode() in p.read_bytes()] == []
+
+
+def test_the_report_lists_the_steps_of_the_trial_and_warns_about_harbors_numbers(trial):
+    command = [sys.executable, "-m", "ops.report", "snapshots", str(trial.directory)]
+
+    run = subprocess.run(command, cwd=REPO, capture_output=True, text=True, timeout=60)
+
+    assert run.returncode == 0, run.stderr
+    assert "SPROUT step != Harbor trajectory.json step_id" in run.stdout
+    assert all(checkpoint["snapshot_id"] in run.stdout for checkpoint in trial.checkpoints)
+    assert "4 branch points" in run.stdout and "store: 4 present, 0 missing" in run.stdout
+
+
+def test_an_openhands_trial_leaves_only_its_snapshots(trial):
+    left = Leftovers.now(trial.store)
+    kept = {c["snapshot_id"] for c in trial.checkpoints}
+
+    assert receipt(trial.directory)["sandbox_id"] not in left.sandboxes | left.networks | left.sockets
+    assert kept <= left.snapshots
+
+
+def test_trials_of_oracle_and_nop_score_1_and_0_and_leave_nothing(live_store, tmp_path):
+    before = Leftovers.now(live_store)
+
+    trials = [harbor_trial(tmp_path, a, task=HARBOR_SHELL_TASK, store=live_store) for a in ("oracle", "nop")]
+
+    assert [harbor_reward(directory) for directory in trials] == [1.0, 0.0]
+    assert Leftovers.now(live_store).appeared_since(before) == nothing()
+
+
+async def test_commands_run_as_the_images_user_who_can_write_the_conversation(
+    live_store, user_image, tmp_path
+):
+    async with started(tmp_path, image=user_image, store=live_store) as environment:
+        identity = await output_of(environment, "id -un && pwd && echo $HOME")
+        owner = await output_of(
+            environment,
+            f"mkdir {PERSISTENCE_DIR}/x && touch {PERSISTENCE_DIR}/x/y && stat -c %U {PERSISTENCE_DIR}/x/y",
+        )
+        root = await environment.exec("id -un", user="root")
+
+    assert (identity, owner, root.stdout) == ("agent\n/home/agent\n/home/agent", "agent", "root\n")
+
+
+async def test_the_network_policy_of_a_phase_applies_to_the_running_container(live_store, tmp_path):
+    offline = NetworkPolicy(network_mode=NetworkMode.NO_NETWORK)
+    async with started(tmp_path, image=LIVE_IMAGE, store=live_store, network_policy=offline) as environment:
+        seen = [await output_of(environment, EGRESS)]
+        for mode in (NetworkMode.PUBLIC, NetworkMode.NO_NETWORK):
+            await environment.set_network_policy(NetworkPolicy(network_mode=mode))
+            seen.append(await output_of(environment, EGRESS))
+
+    assert seen == ["offline", "online", "offline"]
