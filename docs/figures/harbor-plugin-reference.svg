@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="730" viewBox="0 0 1000 730" role="img" aria-labelledby="title desc" font-family="-apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
   <title id="title">Harbor's own trials are the reference for the harbor grade</title>
-  <desc id="desc">On the left, a Harbor 0.22.0 Trial runs Harbor's oracle or nop agent and Harbor's verifier. It calls PodmanEnvironment, from sprout.eval.harbor, to start, run commands in and stop the sandbox. PodmanEnvironment creates a SandboxSession and runs commands and network changes through it. On the right, the Sprout worker runs a rollout job of the same agent, then a grade job with the benchmark harbor, from the rollout's snapshot or in the sandbox that the rollout kept. Each job of the worker has a SandboxSession of its own. Each SandboxSession reaches a podman sandbox through the podman pool: a container whose rootfs is a btrfs subvolume, with sprout-runtime inside. The reward of the Harbor trial and the reward of the worker's grade go to the test test_harbor_grade_live.py, which requires them to be equal.</desc>
+  <desc id="desc">On the left, a Harbor 0.22.0 Trial runs Harbor's oracle or nop agent and Harbor's verifier. It calls PodmanEnvironment, from sprout.harbor, to start, run commands in and stop the sandbox. PodmanEnvironment calls a podman pool of its own. On the right, the Sprout worker runs a rollout job of the same agent, then a grade job with the benchmark harbor, from the rollout's snapshot or in the sandbox that the rollout kept. Each job of the worker reaches a podman pool through a SandboxSession of its own. Both sides use the same pool class, PodmanPool from sprout_sandbox. It starts a podman sandbox: a container whose rootfs is a btrfs subvolume, with sprout-runtime inside. The reward of the Harbor trial and the reward of the worker's grade go to the test test_harbor_grade_live.py, which requires them to be equal.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M0 0L10 5L0 10Z" fill="#3A5047"/>
@@ -38,7 +38,7 @@
   <text class="label" x="110" y="262">start, exec, stop</text>
   <rect class="box" x="45" y="300" width="220" height="64" rx="10"/>
   <text class="name" x="155" y="327">PodmanEnvironment</text>
-  <text class="code" x="155" y="351">sprout.eval.harbor</text>
+  <text class="code" x="155" y="351">sprout.harbor</text>
 
   <!-- The worker -->
   <rect class="frame" x="720" y="110" width="250" height="280" rx="12"/>
@@ -64,15 +64,15 @@
 
   <!-- The shared sandbox stack -->
   <rect class="box" x="380" y="440" width="240" height="64" rx="10"/>
-  <text class="name" x="500" y="467">SandboxSession</text>
-  <text class="code" x="500" y="491">sprout.worker.sandbox</text>
+  <text class="name" x="500" y="467">PodmanPool</text>
+  <text class="code" x="500" y="491">sprout_sandbox</text>
   <path class="edge" d="M155 364 V472 H378"/>
-  <text class="label" x="165" y="420">create, execute,</text>
+  <text class="label" x="165" y="420">spawn, call,</text>
   <text class="label" x="165" y="440">set_network</text>
   <path class="edge" d="M845 390 V472 H622"/>
-  <text class="label" x="835" y="430" text-anchor="end">each job's session</text>
+  <text class="label" x="835" y="430" text-anchor="end">each job's SandboxSession</text>
   <path class="edge" d="M500 504 V560"/>
-  <text class="label" x="510" y="538">podman pool</text>
+  <text class="label" x="510" y="538">starts</text>
   <rect class="box" x="330" y="562" width="340" height="64" rx="10"/>
   <text class="plain" x="500" y="589">podman sandbox</text>
   <text class="note" x="500" y="613">container, btrfs subvolume, sprout-runtime</text>
@@ -86,5 +86,5 @@
   <text class="lead" x="380" y="673">Harbor's code</text>
   <rect class="box" x="510" y="658" width="22" height="20" rx="4"/>
   <text class="lead" x="540" y="673">Sprout's code</text>
-  <text class="source" x="30" y="710">Source: src/sprout/eval/harbor/, src/sprout/worker/jobs/harbor/grade.py, tests/sprout_sandbox/test_harbor_grade_live.py</text>
+  <text class="source" x="30" y="710">Source: src/sprout/harbor/, src/sprout/worker/jobs/harbor/grade.py, tests/sprout_sandbox/test_harbor_grade_live.py</text>
 </svg>

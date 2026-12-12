@@ -144,7 +144,7 @@ harness.
 | [Services](docs/SERVICES.md) | PostgreSQL, the LiteLLM proxy, the Run Store, its worker and the RL driver |
 | [Run Store](docs/RUNSTORE.md) | The job queue, the worker, the graders and the training export |
 | [RL driver](docs/RL_DRIVER.md) | The Miles `/rollout-groups` adapter over the Run Store |
-| [Harbor plugin](docs/HARBOR_PLUGIN.md) | Harbor's own trials on a Sprout sandbox, the reference for the Harbor grade |
+| [Harbor plugin](docs/HARBOR_PLUGIN.md) | Harbor trials on a Sprout sandbox: OpenHands with a snapshot for each step, and the reference for the Harbor grade |
 | [Runtime](runtime/README.md) | The tools inside each sandbox |
 | [Gate](gate/README.md) | The checks that every commit must pass |
 | [Decisions](docs/decisions/README.md) | The architecture decisions that one revert cannot undo |
