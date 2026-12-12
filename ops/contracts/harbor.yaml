@@ -1,6 +1,6 @@
-# Harbor's own trials on eval/harbor/'s BaseEnvironment are the rewards the worker's harbor grade
-# must equal (ADR-0003). These are the surfaces that environment and the slow tests call, pinned to
-# the version they were validated against.
+# Harbor loads the environment and the OpenHands agent in src/sprout/harbor/ (ADR-0010). Its own trials
+# there are the rewards that the worker's harbor grade must equal (ADR-0003). These are the surfaces
+# that the package and the slow tests call, pinned to the version they were validated against.
 name: harbor
 upstream:
   package: harbor
@@ -17,7 +17,12 @@ classes:
   - module: harbor.environments.base
     cls: BaseEnvironment
     methods: [start, stop, exec, upload_file, upload_dir, download_file, download_dir,
-              _apply_network_policy, type, capabilities, resource_capabilities]
+              _apply_network_policy, type, capabilities, resource_capabilities, scoped_exec_env,
+              with_default_user, download_dir_with_exclusions, _merge_env, _resolve_user,
+              _mount_targets, _ensure_dirs_command, _upload_environment_dir_after_start]
+  - module: harbor.agents.installed.openhands_sdk
+    cls: OpenHandsSDK
+    methods: [name, install, run, version, extra_env, _get_env, populate_context_post_run]
   - module: harbor.models.trial.config
     cls: TrialConfig
     methods: [model_validate]
@@ -26,6 +31,9 @@ classes:
   - module: harbor.environments.capabilities
     cls: EnvironmentCapabilities
     fields: [disable_internet, dynamic_network_policy]
+  - module: harbor.environments.capabilities
+    cls: EnvironmentResourceCapabilities
+    fields: [cpu_limit, memory_limit]
   # Harbor's task model ignores unknown keys, so these fields are the only static
   # guard that the separate-verifier flow still reads what task.toml declares.
   - module: harbor.models.task.config

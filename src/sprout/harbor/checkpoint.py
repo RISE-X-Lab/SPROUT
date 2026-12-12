@@ -1,0 +1,86 @@
+"""``StepCheckpointPolicy``: one snapshot of the sandbox for each reply of the model.
+
+The gateway shows the policy each model request before it forwards the request. The agent sends request
+k+1 only after it has run every tool call of reply k and saved its conversation. So a capture at that
+moment holds the whole of step k. The last step has no next request, and ``capture_final`` captures it.
+
+Each step gets one ``checkpoint.captured`` record in the journal, with ``source`` ``gateway``. A failed
+capture gets an empty ``snapshot_id``, never the id of an earlier step, and the trial goes on.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from collections.abc import Callable
+from typing import Any
+
+from sprout.worker.run.control import RunControl
+from sprout.worker.run.events import CHECKPOINT_CAPTURED
+from sprout.worker.run.journal import JournalWriter
+
+
+class StepCheckpointPolicy:
+    """The ``RequestPolicy`` of a gateway that captures each step. It never changes a request."""
+
+    #: Nothing here stops a run. Harbor bounds the agent phase.
+    control: RunControl | None = None
+
+    def __init__(
+        self, *, journal: JournalWriter, take_snapshot: Callable[[str], str | None], session_ckpt: str
+    ) -> None:
+        """``take_snapshot`` makes a snapshot with the given name, and returns its id, or None if it failed.
+
+        ``session_ckpt`` is the directory in the sandbox where the agent keeps its conversation."""
+        self._journal = journal
+        self._take_snapshot = take_snapshot
+        self._session_ckpt = session_ckpt
+        self._lock = threading.Lock()
+        self._step = 0
+        #: The digest of the latest request, whose reply begins the next step. None before the first one.
+        self._latest: str | None = None
+        self._closed = False
+
+    def prepare_model_request(self, payload: dict[str, Any], /) -> dict[str, Any]:
+        """Capture the step before this request, and return ``payload`` unchanged.
+
+        Other messages than in the latest request prove that the model replied to it. The same messages
+        are a retry, and capture nothing. Raises ``ValueError`` after ``close``."""
+        messages = json.dumps(payload.get("messages"), sort_keys=True)
+        digest = hashlib.sha256(messages.encode()).hexdigest()
+        with self._lock:
+            if self._closed:
+                raise ValueError("the agent's run is over")
+            if self._latest is not None and digest != self._latest:
+                self._capture(final=False)
+            self._latest = digest
+        return payload
+
+    def capture_final(self) -> None:
+        """Capture the last step. Call it once, after the agent exited without an error."""
+        with self._lock:
+            if self._latest is not None:
+                self._capture(final=True)
+
+    def close(self) -> None:
+        """Wait for a capture in progress, and refuse each later request.
+
+        An agent that outlives its timeout then makes no snapshot that the journal does not name."""
+        with self._lock:
+            self._closed = True
+
+    def _capture(self, *, final: bool) -> None:
+        self._step += 1
+        snapshot_id = self._take_snapshot(f"step-{self._step}")
+        self._journal.emit(
+            CHECKPOINT_CAPTURED,
+            step=self._step,
+            snapshot_id=snapshot_id or "",
+            captured=snapshot_id is not None,
+            reason="failed" if snapshot_id is None else "captured",
+            disk_only=True,
+            final=final,
+            session_ckpt=self._session_ckpt,
+            source="gateway",
+        )

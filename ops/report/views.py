@@ -66,6 +66,11 @@ SUGGESTED_COMMAND = {
 }
 #: ``snapshots_report`` warns on stderr above this many journals. The value is arbitrary.
 MANY_JOURNALS = 50
+#: Harbor numbers the user's message and each tool call too, so its numbers name other steps.
+HARBOR_STEP_WARNING = (
+    "SPROUT step != Harbor trajectory.json step_id: a Sprout step is one model reply. "
+    "Use the Sprout step numbers of this list"
+)
 #: Error and cause texts are one line this wide in the text renderers (json keeps them whole).
 NOTE_WIDTH = 200
 UNLAUNCHED_NOTE = "receipt only, no log or output: this runner never launched it"
@@ -1804,6 +1809,8 @@ def snapshots_report(target: Path, kind: str, *, store: str | None, task: str | 
     selections = find_selections(target, kind)
     warnings: list[str] = []
     reports = [journal_snapshots(path, note, selections, store, warnings) for path, note in journals]
+    if any(rec.capture.source == "gateway" for r in reports for rec in r.records):
+        warnings.append(HARBOR_STEP_WARNING)
     # A branch's fork.origin names a snapshot in its parent's records. Label the snapshot
     # with the branch when no plan selected it.
     forks = {r.origin["snapshot_id"]: r.run_id for r in reports if r.origin}

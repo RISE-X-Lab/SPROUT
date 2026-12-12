@@ -100,7 +100,17 @@ class Capture:
     uncertain: bool
     delta_empty: bool | None
     kind: str  # disk | memory
-    branch_point: bool  # listed by sprout.worker.checkpoint.rollback.branch_checkpoints
+    branch_point: bool  # a later run can start here
+    source: str | None = None  # gateway: sprout.harbor captured it, one for each model reply
+
+
+def _is_branch_point(event: dict, eligible: set[int]) -> bool:
+    """Whether a later run can start from a capture: ``eligible`` holds the ``seq`` of the worker's own.
+
+    A Harbor trial journals no turns, so ``branch_checkpoints`` lists none of its gateway captures."""
+    if event.get("source") == "gateway":
+        return bool(event.get("captured") and event.get("snapshot_id"))
+    return (event.get("seq") or 0) in eligible
 
 
 @dataclass(frozen=True)
@@ -416,7 +426,8 @@ def read_trajectory(path: Path) -> Trajectory:
             uncertain=bool(e.get("uncertain")),
             delta_empty=e.get("delta_empty"),
             kind="memory" if e.get("type") == SNAPSHOT_MEMORY else "disk",
-            branch_point=(e.get("seq") or 0) in eligible,
+            branch_point=_is_branch_point(e, eligible),
+            source=e.get("source"),
         )
         for e in raw_captures
     )

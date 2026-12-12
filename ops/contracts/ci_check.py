@@ -7,10 +7,10 @@ CI runs the check on every push. Run it before you bump a pinned version:
     python ops/contracts/ci_check.py --slot harbor      # one contract, by file stem
 
 Each ``*.yaml`` file in this directory is one contract. The contracts are mini-swe-agent, the
-only agent, and Harbor, whose own trials on the environment in ``sprout.eval.harbor`` are the
-reference for the worker's harbor grade. The checks are static and need no credentials.
-They cover exact package versions, module exports, class methods and model fields, and the
-event types that the mini history reader handles.
+worker's only agent, and Harbor, which loads the environment and the OpenHands agent in
+``sprout.harbor``. The checks are static and need no credentials. They cover exact package
+versions, module exports, class methods and model fields, and the event types that the mini
+history reader handles.
 
 The adapters use surfaces that upstream does not promise to keep, such as flag names, event
 fields and SDK keyword arguments. This check turns a rename upstream into a failed build,

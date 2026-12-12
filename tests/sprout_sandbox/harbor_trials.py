@@ -38,7 +38,7 @@ def harbor_trial(output: Path, agent: str, *, task: Path, store: Path) -> Path:
             "agent_timeout_multiplier": 1.0,
             "agent": {"name": agent},
             "environment": {
-                "import_path": "sprout.eval.harbor.podman:PodmanEnvironment",
+                "import_path": "sprout.harbor:PodmanEnvironment",
                 "delete": True,
                 "kwargs": {"runtime_bin": str(RUNTIME_BIN), "store": str(store)},
             },

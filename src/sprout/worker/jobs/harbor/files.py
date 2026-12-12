@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 #: The seconds that a file-moving command (mkdir, tar, rm) may take. Arbitrary.
 _MOVE_TIMEOUT_S = 600
-#: The bytes of each output stream that a command may return. ``sprout.eval.harbor`` uses the same.
+#: The bytes of each output stream that a command may return. ``sprout.harbor`` uses the same.
 _MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 
 

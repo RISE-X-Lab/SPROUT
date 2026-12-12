@@ -33,6 +33,7 @@ LAYERS = {
     "search": LEAVES | {"contract", "runstore"},
     "rl_driver": LEAVES | {"contract", "runstore", "search"},
     "eval": LEAVES | {"contract", "runstore", "search", "worker"},
+    "harbor": LEAVES | {"contract", "worker"},
     "services": LEAVES | {"contract"},
     "examples": LEAVES | {"contract", "worker", "eval"},
 }

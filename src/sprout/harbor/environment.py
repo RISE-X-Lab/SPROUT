@@ -1,0 +1,291 @@
+"""``PodmanEnvironment``: Harbor's environment on one sandbox of a ``PodmanPool``.
+
+Harbor makes one environment for the agent, and one more for a separate verifier. Each starts a
+container from the task's prebuilt image, or from the FROM image of a Dockerfile that a sandbox can
+replay. It never builds an image. The constructor refuses a task that it cannot run, before a container
+exists. ``take_snapshot`` captures the disk of the sandbox while a command runs in it.
+
+The runtime in the container is root. A command runs as the user that Harbor names, else as the image's
+``User``. ``<trial>/<session id>.podman.json`` records the sandbox, its store and its image.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+from typing import Any
+from uuid import uuid4
+
+from harbor.environments.base import BaseEnvironment, ExecResult
+from harbor.environments.capabilities import EnvironmentCapabilities, EnvironmentResourceCapabilities
+from harbor.environments.definition import COMPOSE_FILE_NAME
+from harbor.models.task.config import NetworkMode, NetworkPolicy
+from harbor.models.trial.paths import EnvironmentPaths
+
+from sprout.contract.backend import default_podman_store
+from sprout.worker.jobs.harbor.overlay import ImageOverlay, overlay_for
+from sprout.worker.tools.interceptors import shell_command
+from sprout_sandbox import PodmanPool, Sandbox
+from sprout_sandbox.podman_cli import PodmanError
+
+#: Where OpenHands keeps its conversation, inside the rootfs, so that each snapshot holds it.
+PERSISTENCE_DIR = "/var/lib/sprout-openhands"
+#: The runtime binary of a source checkout, for a caller that names none.
+_CHECKOUT_RUNTIME = Path(__file__).resolve().parents[3] / "runtime" / "sprout-runtime"
+_PATHS = EnvironmentPaths()
+#: The mounts that Harbor makes itself. Harbor copies these directories, so they need no host mount.
+_LOG_DIRS = frozenset(
+    str(path) for path in (_PATHS.agent_dir, _PATHS.user_agent_dir, _PATHS.verifier_dir, _PATHS.artifacts_dir)
+)
+#: The bytes of each output stream that a command may return.
+_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+#: Seconds for a command that Harbor gives no limit. Harbor bounds the phase that the command runs in.
+_NO_LIMIT_S = 24 * 3600
+
+
+class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
+    """A Harbor environment on a rootless podman container whose rootfs is a btrfs subvolume."""
+
+    def __init__(
+        self,
+        *args: Any,
+        store: str | Path | None = None,
+        runtime_bin: str | Path | None = None,
+        podman_bin: str | None = None,
+        snapshot: str | None = None,
+        source_run_id: str | None = None,
+        source_step: int | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """Check the task and the options. Raises ``ValueError`` for what the environment cannot run.
+
+        ``store`` defaults to ``default_podman_store()``, and ``runtime_bin`` to the checkout's binary.
+        ``snapshot``, ``source_run_id`` and ``source_step`` go together. A separate verifier ignores them."""
+        super().__init__(*args, **kwargs)
+        self.snapshot = None if self.is_separate_verifier else snapshot
+        if not self.is_separate_verifier:
+            _check_source(snapshot, source_run_id, source_step)
+        self._sandbox: Sandbox | None = None
+        self._pool = PodmanPool(
+            Path(store or default_podman_store()).expanduser(),
+            Path(runtime_bin or _CHECKOUT_RUNTIME).expanduser(),
+            podman_bin=podman_bin,
+            allow_internet=not self._network_disabled,
+        )
+
+    # --- What Harbor asks before the start ---
+
+    @staticmethod
+    def type() -> str:
+        return "podman"
+
+    @property
+    def capabilities(self) -> EnvironmentCapabilities:
+        return EnvironmentCapabilities(disable_internet=True, dynamic_network_policy=True)
+
+    @classmethod
+    def resource_capabilities(cls) -> EnvironmentResourceCapabilities:
+        return EnvironmentResourceCapabilities(cpu_limit=True, memory_limit=True)
+
+    @property
+    def is_separate_verifier(self) -> bool:
+        """Whether Harbor made this environment for a separate verifier: it has no agent log mount.
+
+        The session id does not tell, because Harbor shortens a long one."""
+        targets = self._mount_targets()
+        return bool(targets) and str(_PATHS.agent_dir) not in targets
+
+    def _validate_definition(self) -> None:
+        if (self.environment_dir / COMPOSE_FILE_NAME).exists():
+            raise ValueError(f"{self.environment_dir} has a {COMPOSE_FILE_NAME}; Sprout runs one container")
+        if self.task_env_config.mcp_servers:
+            raise ValueError("the task declares MCP servers; Sprout does not start them")
+        extra = sorted(set(self._mount_targets()) - _LOG_DIRS)
+        if extra:
+            raise ValueError(f"a Sprout sandbox has no host mounts; the trial asks for {', '.join(extra)}")
+        self._overlay: ImageOverlay | None = overlay_for(
+            self.environment_dir, self.task_env_config.docker_image
+        )
+        if not self.task_env_config.docker_image and self._overlay is None:
+            raise ValueError(
+                f"{self.environment_dir} needs an image build: the task has no docker_image, and no "
+                f"Dockerfile of only FROM, COPY and RUN. Sprout never builds an image"
+            )
+
+    # --- Lifecycle ---
+
+    @property
+    def sandbox(self) -> Sandbox:
+        """The running sandbox. Raises ``RuntimeError`` before the start and after the stop."""
+        if self._sandbox is None:
+            raise RuntimeError(f"the sandbox of {self.session_id} is not running")
+        return self._sandbox
+
+    @property
+    def store(self) -> Path:
+        """The btrfs store that holds the sandbox and its snapshots."""
+        return self._pool.store.path
+
+    @property
+    def image(self) -> str:
+        """The image that a new sandbox starts from."""
+        return self._overlay.base if self._overlay else str(self.task_env_config.docker_image)
+
+    @property
+    def run_user(self) -> str:
+        """The user of a command whose caller names none: Harbor's default, else the image's ``User``."""
+        image_user = self._pool.image_config(self.sandbox).get("User")
+        return str(self._resolve_user(None) or image_user or "root")
+
+    async def start(self, force_build: bool) -> None:
+        if force_build:
+            raise ValueError("Sprout never builds an image; run the trial without force_build")
+        if self.snapshot:
+            raise NotImplementedError("a start from a snapshot is not implemented yet (ADR-0010, UC-2)")
+        resources = {"cpu": self._effective_cpus, "memory_mb": self._effective_memory_mb}
+        self._sandbox = await self._pool.spawn(
+            self.image, resources={key: value for key, value in resources.items() if value is not None}
+        )
+        self._write_receipt()
+        directories = [*self._mount_targets(), PERSISTENCE_DIR]
+        await self._as_root(self._ensure_dirs_command(directories))
+        if self._overlay:
+            await self._replay(self._overlay)
+        await self._upload_environment_dir_after_start()
+
+    async def stop(self, delete: bool) -> None:
+        """Destroy the sandbox. With ``delete`` false, leave its container running for a person."""
+        if self._sandbox is not None:
+            sandbox, self._sandbox = self._sandbox, None
+            await (self._pool.destroy(sandbox) if delete else self._pool.forget(sandbox))
+
+    def _write_receipt(self) -> None:
+        """Record what started. ``ops.report`` finds the agent's receipt by its sandbox or null overlay."""
+        receipt = {
+            "backend": "podman",
+            "sandbox_id": self.sandbox.require_id(),
+            "store": str(self.store),
+            "image": self.image,
+            "overlay": self._overlay and {"base": self._overlay.base, "runs": list(self._overlay.runs)},
+            "is_separate_verifier": self.is_separate_verifier,
+        }
+        path = self.trial_paths.trial_dir / f"{self.session_id}.podman.json"
+        path.write_text(json.dumps(receipt, indent=2) + "\n")
+
+    async def _replay(self, overlay: ImageOverlay) -> None:
+        """Do the COPY and then the RUN steps of a Dockerfile, as root in the image's ``WorkingDir``."""
+        workdir = PurePosixPath(self._image_workdir())
+        for source, destination in overlay.copies:
+            target = str(workdir / destination)
+            if source.is_dir():
+                await self.upload_dir(source, target)
+            else:
+                # As in Docker, a trailing slash names the directory that the file goes into.
+                await self.upload_file(
+                    source, f"{target}/{source.name}" if destination[-1] == "/" else target
+                )
+        for command in overlay.runs:
+            await self._as_root(command, cwd=str(workdir), timeout_sec=self.task_env_config.build_timeout_sec)
+
+    # --- Commands ---
+
+    async def exec(
+        self,
+        command: str,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        timeout_sec: int | None = None,
+        user: str | int | None = None,
+    ) -> ExecResult:
+        """Run ``command`` with bash, and return its output and exit code.
+
+        Raises ``TimeoutError`` after ``timeout_sec``, and ``RuntimeError`` if the runtime reports no exit
+        code. ``cwd`` defaults to the task's ``workdir``, else the image's ``WorkingDir``."""
+        account = user if user is not None else self.run_user
+        variables = self._merge_env(env) or {}
+        if account not in ("root", "0", 0) and "HOME" not in variables:
+            # The runtime is root, and runuser keeps its HOME. Docker sets HOME from the passwd entry.
+            command = f'export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"\n{command}'
+        directory = cwd or self.task_env_config.workdir or self._image_workdir()
+        result = await self.sandbox.call(
+            "shell",
+            command=shell_command(command, directory, variables, account),
+            timeout=timeout_sec or _NO_LIMIT_S,
+            max_output_bytes=_MAX_OUTPUT_BYTES,
+        )
+        if result.timed_out:
+            raise TimeoutError(f"the command did not finish within {timeout_sec or _NO_LIMIT_S} s")
+        if result.stdout is None and not result.is_error:
+            # The runtime sends the bare stdout of a command that exited 0 with an empty stderr.
+            return ExecResult(stdout=result.output, stderr="", return_code=0)
+        if result.exit_code is None:
+            raise RuntimeError(f"the runtime reported no exit code: {result.output[:2000]}")
+        return ExecResult(stdout=result.stdout, stderr=result.stderr, return_code=result.exit_code)
+
+    def _image_workdir(self) -> str:
+        return self._pool.image_config(self.sandbox).get("WorkingDir") or "/"
+
+    async def _as_root(self, command: str, *, cwd: str = "/", timeout_sec: float | None = None) -> None:
+        """Run ``command`` as root. Raises ``RuntimeError`` with its output unless it exits 0."""
+        limit = None if timeout_sec is None else int(timeout_sec)
+        result = await self.exec(command, cwd=cwd, timeout_sec=limit, user="root")
+        if result.return_code != 0:
+            output = result.stderr or result.stdout
+            raise RuntimeError(f"exit {result.return_code} from {command!r}: {output}")
+
+    # --- Files ---
+
+    async def upload_file(self, source_path: Path | str, target_path: str) -> None:
+        await self._as_root(f"mkdir -p {shlex.quote(str(PurePosixPath(target_path).parent))}")
+        await self._pool.upload_file(self.sandbox, source_path, str(target_path))
+
+    async def upload_dir(self, source_dir: Path | str, target_dir: str) -> None:
+        """Copy the contents of ``source_dir`` into ``target_dir``, as one archive, owned by root."""
+        archive = f"/tmp/sprout-{uuid4().hex}.tar.gz"
+        with tempfile.TemporaryDirectory() as staging:
+            packed = Path(staging) / "files.tar.gz"
+            with tarfile.open(packed, "w:gz") as tar:
+                tar.add(source_dir, arcname=".")
+            await self._pool.upload_file(self.sandbox, packed, archive)
+        target = shlex.quote(str(target_dir))
+        await self._as_root(
+            f"mkdir -p {target} && tar -xzf {archive} --no-same-owner -C {target}; "
+            f"code=$?; rm -f {archive}; exit $code"
+        )
+
+    async def download_file(self, source_path: str, target_path: Path | str) -> None:
+        Path(target_path).parent.mkdir(parents=True, exist_ok=True)
+        await self._pool.download_file(self.sandbox, source_path, target_path)
+
+    async def download_dir(self, source_dir: str, target_dir: Path | str) -> None:
+        await self.download_dir_with_exclusions(source_dir=source_dir, target_dir=target_dir, exclude=[])
+
+    # --- Network and snapshots ---
+
+    async def _apply_network_policy(self, network_policy: NetworkPolicy) -> None:
+        await self._pool.set_network(self.sandbox, network_policy.network_mode != NetworkMode.NO_NETWORK)
+
+    async def take_snapshot(self, name: str) -> str | None:
+        """The id of a new read-only snapshot of the disk, or None if the capture failed.
+
+        Commands keep running meanwhile. The trial goes on after a failure, which the log explains."""
+        try:
+            return (await self._pool.snapshot(self.sandbox, name=name)).id
+        except (PodmanError, OSError) as error:
+            self.logger.warning(f"snapshot {name} of {self.session_id} failed: {error}")
+            return None
+
+
+def _check_source(snapshot: object, run_id: object, step: object) -> None:
+    """Raise ``ValueError`` unless the three options of a resume are all absent, or all valid."""
+    if snapshot is None and run_id is None and step is None:
+        return
+    if not isinstance(snapshot, str) or not snapshot:
+        raise ValueError(f"a resume needs the id of a snapshot, got snapshot={snapshot!r}")
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError(f"a resume needs the run that made the snapshot, got source_run_id={run_id!r}")
+    if type(step) is not int or step < 1:
+        raise ValueError(f"a resume needs the step of the snapshot, 1 or more, got source_step={step!r}")
