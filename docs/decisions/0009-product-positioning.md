@@ -1,6 +1,6 @@
 # ADR-0009: SPROUT is a snapshot and resume platform for external agent harnesses
 
-Status: Proposed · Date: 2026-12-11
+Status: Accepted · Date: 2026-12-11
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -11,23 +11,26 @@ Status: Proposed · Date: 2026-12-11
 
 | Stays | Moves out | Dropped | New |
 | --- | --- | --- | --- |
-| Per-step snapshot and resume | Failure review, BPO, Shepherd, Qwen experiments | Own harness | Harbor integration (ADR-0010) |
+| Per-step snapshot and resume | Failure review, BPO, Shepherd, Qwen experiments | Own harness | Harbor integration, rewritten (ADR-0010) |
 | Database-free runs | Harbor and SWE-rebench graders | Multi-agent | Generic message insertion |
 | mini-swe-agent | Miles adapter | OpenCollab, for now | Public interface, raw records |
-| Harbor adapter (deletion paused) | RL training export | | |
+| | RL training export | | |
 
 **Decisions**
 
 - D1 [DECIDE] Must the first release support `pip install`, or only a source checkout? (source: PM)
   Options: checkout now, wheel later / both now · Recommended: checkout now · Revert cost: low · Gives up: use without a clone
+  Decided: checkout now
 - D2 [DECIDE] Two unverified assumptions. (a) Other harnesses, like Claude Code and Codex, can save and resume every step at low cost. (b) An RL plugin can read logprob on Harbor from raw records, without RL code in core. Prototype first? (source: PM, EM)
   Options: prototype now / accept, prototype each later · Recommended: accept · Revert cost: a new ADR narrows harnesses or redesigns records · Gives up: early warning of failure
-- D3 [DECIDE] What happens to `feat/sprout-harness`, our own harness for RL training? Its ADR-0008 is Accepted. (source: PM, EM)
+  Decided: accept
+- D3 [DECIDE] What happens to `feat/sprout-harness`, our own RL-training harness? Its ADR-0008 is Accepted. (source: PM, EM)
   Options: keep unmerged / delete / merge · Recommended: keep unmerged · Revert cost: very low · Gives up: its RL experiment on main
+  Decided: keep unmerged
 - D4 [CONFIRM] User said: 「对接多种 agent harness，但并不是多 agent」「不需要去自建自己的 harness」「runtime 可能不一定需要」. Here: runtime stays for now, every sandbox command needs it.
 - D5 [CONFIRM] User said: 「harbor 这种比较popular的通用format」「Portman 和 BTRFS 作为呃默认的」. Here: Harbor comes first, with OpenHands. Podman is default, microVM the alternative.
 - D6 [CONFIRM] User said: 「可以去 resume」「作为一个 interface」「上层插件不应该在这个repo里面」. Here: snapshot and resume are core, message insertion only an interface. "Moves out" goes to one plugin repo once the interface is stable.
-- D7 [CONFIRM] User said: 「比较 generic 的一个 interface」「保持底层和上层的分离抽象」. Here: all trainers, Miles included, use one interface. Core must hold no logprob or reward.
+- D7 [CONFIRM] User said: 「比较 generic 的一个 interface」「保持底层和上层的分离抽象」. Here: all trainers use one interface. Core must hold no logprob or reward.
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 6b73b753d27d1829630f0f840e11d749f4f49dac -->
