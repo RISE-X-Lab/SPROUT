@@ -303,7 +303,8 @@ def read_trajectory(path: Path) -> Trajectory:
             header["run_id"] = event["run_id"]
         if kind == FORK_ORIGIN:
             origin = Origin(
-                parent_journal=str(event.get("parent_journal") or ""),
+                # A resumed Harbor trial knows the run that it came from, not the path of its journal.
+                parent_journal=str(event.get("parent_journal") or event.get("source_run_id") or ""),
                 branch_step=int(event.get("branch_step") or 0),
                 snapshot_id=str(event.get("snapshot_id") or ""),
                 conversation_cut=str(event.get("conversation_cut") or ""),

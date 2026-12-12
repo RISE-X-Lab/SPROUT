@@ -30,7 +30,7 @@ from harbor.models.trial.paths import TrialPaths  # noqa: E402
 from sprout.harbor import PodmanEnvironment  # noqa: E402
 from sprout.harbor.environment import PERSISTENCE_DIR  # noqa: E402
 from sprout.worker.run.journal import read_journal  # noqa: E402
-from tests.harbor.model import last_reply, terminal_reply  # noqa: E402
+from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
 from tests.sprout_sandbox.harbor_trials import (  # noqa: E402
     harbor_reward,
     harbor_trial,
@@ -43,8 +43,6 @@ from tests.support.paths import HARBOR_SHELL_TASK, REPO, RUNTIME_BIN  # noqa: E4
 
 pytestmark = [pytest.mark.slow, pytest.mark.anyio]
 
-#: The release that the tests install. Harbor installs the latest one without a ``version``.
-OPENHANDS_VERSION = "1.68.0"
 PROVIDER_KEY = "provider-key-of-the-test"
 #: Four replies, so four steps. The second reply makes two calls, and only the third solves the task.
 REPLIES = [

@@ -8,6 +8,9 @@ each snapshot holds the conversation beside the files.
 The gateway keeps the provider's key: the sandbox gets a token that only the gateway accepts. The journal
 ``agent/trajectory.jsonl`` names each step and its snapshot, and ``python -m ops.report snapshots`` lists
 them. Harbor's ``agent/trajectory.json`` stays as it is.
+
+In an environment that started from the snapshot of step k, the agent continues the saved conversation
+with step k+1. It sends no instruction again, only the message of ``resume_message_file`` if there is one.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import asyncio
 import socket
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from harbor.agents.installed import openhands_sdk
@@ -36,10 +40,18 @@ _KEY, _BASE_URL = "LLM_API_KEY", "LLM_BASE_URL"
 #: How a container reaches this host. Podman maps the name to the host's outbound address.
 _HOST_NAME = "host.containers.internal"
 _INSTALLED = "/installed-agent"
+_MESSAGE = f"{_INSTALLED}/resume_message.txt"
 
 
 class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
     """Harbor's ``openhands-sdk`` agent on a ``PodmanEnvironment``, with one snapshot for each step."""
+
+    def __init__(self, *args: Any, resume_message_file: str | Path | None = None, **kwargs: Any) -> None:
+        """``resume_message_file`` is a file on this host. A resume adds its exact text as one user message.
+
+        It is a file because Harbor strips the value of an agent option and parses it as JSON."""
+        super().__init__(*args, **kwargs)
+        self._resume_message_file = resume_message_file
 
     @property
     def extra_env(self) -> dict[str, str]:
@@ -48,8 +60,13 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
         Harbor puts this environment on each command of the agent."""
         return {key: value for key, value in self._extra_env.items() if key not in (_KEY, _BASE_URL)}
 
+    async def setup(self, environment: BaseEnvironment) -> None:
+        # Not in ``install``, whose every error Harbor turns into a RuntimeError.
+        self._checked(environment)
+        await super().setup(environment)
+
     async def install(self, environment: BaseEnvironment) -> None:
-        sandbox = _checked(environment)
+        sandbox = self._checked(environment)
         # Harbor gives the venv to the default user, or to root. An image with another User needs its own.
         with sandbox.with_default_user(sandbox.run_user.partition(":")[0]):
             await super().install(environment)
@@ -61,18 +78,35 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         """Run OpenHands through a gateway of its own, and capture each step.
 
-        Raises ``ValueError`` without ``LLM_BASE_URL``, and for an agent phase without a network."""
-        sandbox = _checked(environment)
+        Raises ``ValueError`` without ``LLM_BASE_URL``, for an agent phase without a network, and for a
+        ``resume_message_file`` in an environment that did not start from a snapshot."""
+        sandbox = self._checked(environment)
         base_url = self._get_env(_BASE_URL)
         if not base_url:
             raise ValueError(f"set {_BASE_URL} to the provider's OpenAI-compatible endpoint")
         table = RoutingTable(
             {DEFAULT_ROUTE: ModelRoute(base_url=endpoint(base_url), api_key=self._get_env(_KEY))}
         )
+        variables = {"SPROUT_PERSISTENCE_DIR": PERSISTENCE_DIR}
+        if sandbox.snapshot:
+            variables["SPROUT_RESUME_MODE"] = "1"
+        if self._resume_message_file:
+            await sandbox.upload_file(self._resume_message_file, _MESSAGE)
+            # The copy has the mode of the file on this host, and the agent's user can be another one.
+            await sandbox.exec(f"chmod a+r {_MESSAGE}", user="root")
+            variables["SPROUT_RESUME_MESSAGE_FILE"] = _MESSAGE
         sandbox_id = sandbox.sandbox.require_id()
         with JournalWriter(
             self.logs_dir / "trajectory.jsonl", agent_id=self.name(), sandbox_id=sandbox_id
         ) as journal:
+            if sandbox.snapshot:
+                journal.emit(
+                    "fork.origin",
+                    snapshot_id=sandbox.snapshot,
+                    source_run_id=sandbox.source_run_id,
+                    source_step=sandbox.source_step,
+                    branch_step=sandbox.source_step,
+                )
             journal.emit(
                 SANDBOX_CREATED,
                 sandbox_id=sandbox_id,
@@ -89,18 +123,18 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
             )
             token = table.mint(self.name(), run_id=journal.run_id)
             policy = StepCheckpointPolicy(
-                journal=journal, take_snapshot=_snapshots_of(sandbox), session_ckpt=PERSISTENCE_DIR
+                journal=journal,
+                take_snapshot=_snapshots_of(sandbox),
+                session_ckpt=PERSISTENCE_DIR,
+                first_step=(sandbox.source_step or 0) + 1,
             )
             gateway = GatewayServer(table, journal=journal, host=_host_address(), request_policy=policy)
             gateway.start()
-            connection = {
-                _KEY: token.token,
-                _BASE_URL: f"http://{_HOST_NAME}:{urlsplit(gateway.base_url).port}/v1",
-                "SPROUT_PERSISTENCE_DIR": PERSISTENCE_DIR,
-            }
+            variables[_KEY] = token.token
+            variables[_BASE_URL] = f"http://{_HOST_NAME}:{urlsplit(gateway.base_url).port}/v1"
             status = "failed"
             try:
-                with sandbox.scoped_exec_env(connection):
+                with sandbox.scoped_exec_env(variables):
                     await super().run(instruction, environment, context)
                 await asyncio.to_thread(policy.capture_final)
                 status = "completed"
@@ -110,14 +144,17 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
                 await asyncio.to_thread(gateway.stop)
                 journal.emit(RUN_FINISHED, status=status)
 
-
-def _checked(environment: BaseEnvironment) -> PodmanEnvironment:
-    """``environment`` if the agent can run in it. Raises ``ValueError`` if not."""
-    if not isinstance(environment, PodmanEnvironment):
-        raise ValueError("SproutOpenHandsSDK needs --env sprout.harbor:PodmanEnvironment")
-    if environment.network_policy.network_mode == NetworkMode.NO_NETWORK:
-        raise ValueError("OpenHands in the sandbox needs a network to reach its model; the task allows none")
-    return environment
+    def _checked(self, environment: BaseEnvironment) -> PodmanEnvironment:
+        """``environment`` if the agent can run in it. Raises ``ValueError`` if not."""
+        if not isinstance(environment, PodmanEnvironment):
+            raise ValueError("SproutOpenHandsSDK needs --env sprout.harbor:PodmanEnvironment")
+        if environment.network_policy.network_mode == NetworkMode.NO_NETWORK:
+            raise ValueError(
+                "OpenHands in the sandbox needs a network to reach its model; the task allows none"
+            )
+        if self._resume_message_file and not environment.snapshot:
+            raise ValueError("resume_message_file needs a resume; give the environment a snapshot")
+        return environment
 
 
 def _snapshots_of(sandbox: PodmanEnvironment) -> Callable[[str], str | None]:

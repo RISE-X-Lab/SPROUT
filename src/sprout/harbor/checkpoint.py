@@ -28,16 +28,22 @@ class StepCheckpointPolicy:
     control: RunControl | None = None
 
     def __init__(
-        self, *, journal: JournalWriter, take_snapshot: Callable[[str], str | None], session_ckpt: str
+        self,
+        *,
+        journal: JournalWriter,
+        take_snapshot: Callable[[str], str | None],
+        session_ckpt: str,
+        first_step: int = 1,
     ) -> None:
         """``take_snapshot`` makes a snapshot with the given name, and returns its id, or None if it failed.
 
-        ``session_ckpt`` is the directory in the sandbox where the agent keeps its conversation."""
+        ``session_ckpt`` is the directory in the sandbox where the agent keeps its conversation.
+        ``first_step`` is the number of the first reply: k+1 after a resume from step k."""
         self._journal = journal
         self._take_snapshot = take_snapshot
         self._session_ckpt = session_ckpt
         self._lock = threading.Lock()
-        self._step = 0
+        self._step = first_step - 1
         #: The digest of the latest request, whose reply begins the next step. None before the first one.
         self._latest: str | None = None
         self._closed = False

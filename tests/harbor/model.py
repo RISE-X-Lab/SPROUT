@@ -6,6 +6,9 @@ from typing import Any
 
 from tests.support.http import chat_completion
 
+#: The release of the OpenHands SDK that the tests install. Harbor installs the latest one by default.
+OPENHANDS_VERSION = "1.68.0"
+
 
 def terminal_reply(*commands: str, content: str = "Working.") -> dict[str, Any]:
     """A reply with one ``terminal`` call for each of ``commands``."""

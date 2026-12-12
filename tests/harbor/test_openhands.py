@@ -1,20 +1,42 @@
-"""``SproutOpenHandsSDK`` on fakes: what it refuses, what the sandbox gets, and what its journal says.
+"""``SproutOpenHandsSDK`` on fakes, and its OpenHands runner on the real SDK with a scripted chat model.
 
-``test_live.py`` runs the real agent in a real sandbox.
+The fakes show what the agent refuses, what the sandbox gets, and what the journal says. The runner's
+tests are marked ``slow``: they install the SDK from PyPI. They run on this host without a sandbox, and
+copy its directories where a trial takes a snapshot. ``test_live.py`` runs the agent in a real sandbox.
 """
 
 from __future__ import annotations
+
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import venv
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
 pytest.importorskip("harbor", reason="install the harbor extra: pip install -e '.[harbor]'")
 
+from harbor.agents.installed import openhands_sdk  # noqa: E402
 from harbor.agents.installed.openhands_sdk import OpenHandsSDK  # noqa: E402
+from harbor.cli.utils import parse_kwargs  # noqa: E402
 from harbor.models.agent.context import AgentContext  # noqa: E402
 from harbor.models.task.config import NetworkMode, NetworkPolicy  # noqa: E402
 
 from sprout.harbor import SproutOpenHandsSDK, openhands  # noqa: E402
-from sprout.worker.run.journal import read_journal  # noqa: E402
+from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
+from sprout.worker.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable  # noqa: E402
+from sprout.worker.gateway.server import GatewayServer  # noqa: E402
+from sprout.worker.run.journal import JournalWriter, read_journal  # noqa: E402
+from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
+from tests.support.http import chat_server  # noqa: E402
 
 pytestmark = pytest.mark.anyio
 
@@ -90,3 +112,281 @@ async def test_a_run_that_fails_ends_its_journal_as_failed(agent, environment, m
     records = read_journal(tmp_path / "trajectory.jsonl")
     assert [record["type"] for record in records] == ["sandbox.created", "run.started", "run.finished"]
     assert records[-1]["status"] == "failed"
+
+
+# --- A resume ---
+
+
+async def test_a_message_without_a_resume_is_refused(tmp_path, environment):
+    agent = SproutOpenHandsSDK(logs_dir=tmp_path, resume_message_file=tmp_path / "message.txt")
+
+    for phase in (agent.setup(environment), agent.run("Solve the task.", environment, AgentContext())):
+        with pytest.raises(ValueError, match="resume_message_file needs a resume"):
+            await phase
+
+
+@pytest.mark.parametrize("with_message", [False, True])
+async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_journal(
+    tmp_path, monkeypatch, make_environment, fake_podman, podman_store, with_message
+):
+    source = {"snapshot": "sprout-0123456789ab-0002-step-2", "source_run_id": "run-1", "source_step": 2}
+    (podman_store / "snapshots" / source["snapshot"]).mkdir(parents=True)
+    (podman_store / "snapshots" / (source["snapshot"] + ".json")).write_text("{}")
+    message = tmp_path / "message.txt"
+    message.write_text("Go on.")
+    seen = {}
+
+    async def run(self, instruction, environment, context):
+        seen.update(environment._merge_env(None))
+
+    monkeypatch.setattr(OpenHandsSDK, "run", run)
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    agent = SproutOpenHandsSDK(
+        logs_dir=tmp_path, extra_env=CONNECTION, resume_message_file=message if with_message else None
+    )
+    resumed = make_environment(**source)
+    await resumed.start(force_build=False)
+
+    await agent.run("Solve the task.", resumed, AgentContext())
+
+    in_sandbox = "/installed-agent/resume_message.txt"
+    copies = [call[1:] for call in fake_podman.calls() if call[0] == "cp"]
+    origin = read_journal(tmp_path / "trajectory.jsonl")[0]
+    assert seen["SPROUT_RESUME_MODE"] == "1"
+    assert seen.get("SPROUT_RESUME_MESSAGE_FILE") == (in_sandbox if with_message else None)
+    assert copies == [[str(message), f"{resumed.sandbox.sandbox_id}:{in_sandbox}"]] * with_message
+    assert origin["type"] == "fork.origin"
+    assert {key: origin[key] for key in ("snapshot_id", "source_run_id", "source_step", "branch_step")} == {
+        "snapshot_id": source["snapshot"],
+        "source_run_id": "run-1",
+        "source_step": 2,
+        "branch_step": 2,
+    }
+    await resumed.stop(delete=True)
+
+
+# --- The runner, on the real SDK ---
+
+INSTRUCTION = "Write three lines to log.txt."
+#: Three replies with a tool call and a last one, so four steps. Each call adds its own line to a file.
+REPLIES = [*(terminal_reply(f"echo line-{n} >> log.txt") for n in (1, 2, 3)), last_reply()]
+#: The messages that Harbor's command line would change: it strips a value, and parses it as JSON.
+MESSAGES = [
+    "Stop editing config; inspect tests/test_app.py and fix the failing assertion.",
+    '{"hint": true, "step": 2}',
+    "  Re-run pytest -q\nCheck exit code.",
+    "One line.\r\nAnd one more.\r\n",
+]
+
+
+@dataclass(frozen=True)
+class Run:
+    """One finished run of the runner. ``snapshots`` holds a copy of the disk for each step."""
+
+    requests: list[dict[str, Any]]
+    trajectory: dict[str, Any]
+    snapshots: Path
+    log: list[str]
+
+
+class Runner:
+    """The runner in the place of a sandbox: on one disk of this host, behind the gateway of a trial."""
+
+    def __init__(self, root: Path, python: Path) -> None:
+        self._root, self._python = root, python
+        shutil.copy(
+            Path(openhands_sdk.__file__).with_name("openhands_sdk_runner.py"), root / "harbor_runner.py"
+        )
+        shutil.copy(Path(openhands.__file__).with_name("openhands_runner.py"), root / "run_agent.py")
+
+    def run(self, replies: list[Any], *, snapshot: Path | None = None, message: str | None = None) -> Run:
+        """Run on an empty disk, or on ``snapshot`` at the path where it was taken, as a sandbox does."""
+        output = Path(tempfile.mkdtemp(prefix="run-", dir=self._root))
+        disk = self._root / "disk"
+        shutil.rmtree(disk, ignore_errors=True)
+        variables = {}
+        if snapshot:
+            shutil.copytree(snapshot, disk)
+            variables["SPROUT_RESUME_MODE"] = "1"
+        for name in ("workspace", "home"):
+            (disk / name).mkdir(parents=True, exist_ok=True)
+        if message is not None:
+            (output / "message.txt").write_bytes(message.encode())
+            variables["SPROUT_RESUME_MESSAGE_FILE"] = str(output / "message.txt")
+
+        def take_snapshot(name: str) -> str:
+            shutil.copytree(disk, output / "snapshots" / name)
+            return name
+
+        with chat_server(replies) as model, JournalWriter(output / "trajectory.jsonl") as journal:
+            table = RoutingTable({DEFAULT_ROUTE: ModelRoute(base_url=model.url, api_key="key")})
+            policy = StepCheckpointPolicy(
+                journal=journal,
+                take_snapshot=take_snapshot,
+                session_ckpt="conversation",
+                first_step=int(snapshot.name.removeprefix("step-")) + 1 if snapshot else 1,
+            )
+            with GatewayServer(table, journal=journal, request_policy=policy) as gateway:
+                environment = {
+                    "PATH": os.environ["PATH"],
+                    "HOME": str(disk / "home"),
+                    "TMUX_TMPDIR": str(output),
+                    "LLM_MODEL": "openai/scripted",
+                    "LLM_API_KEY": table.mint("agent", run_id=journal.run_id).token,
+                    "LLM_BASE_URL": gateway.base_url + "/v1",
+                    "SPROUT_PERSISTENCE_DIR": str(disk / "conversation"),
+                    **variables,
+                }
+                command = [
+                    str(self._python), str(self._root / "run_agent.py"),
+                    "--instruction", INSTRUCTION,
+                    "--logs-dir", str(output),
+                    "--trajectory-path", str(output / "trajectory.json"),
+                ]  # fmt: skip
+                done = subprocess.run(
+                    command,
+                    cwd=disk / "workspace",
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+            assert done.returncode == 0, done.stdout + done.stderr
+            policy.capture_final()
+        return Run(
+            requests=model.requests,
+            trajectory=json.loads((output / "trajectory.json").read_text()),
+            snapshots=output / "snapshots",
+            log=(disk / "workspace" / "log.txt").read_text().splitlines(),
+        )
+
+
+@pytest.fixture(scope="module")
+def runner(tmp_path_factory) -> Runner:
+    """The runner on the Python of a new venv with the OpenHands SDK."""
+    environment = tmp_path_factory.mktemp("openhands-venv")
+    venv.create(environment, with_pip=True)
+    python = environment / "bin" / "python"
+    packages = [f"openhands-sdk=={OPENHANDS_VERSION}", f"openhands-tools=={OPENHANDS_VERSION}", "fastapi"]
+    subprocess.run([python, "-m", "pip", "install", "-q", *packages], check=True, timeout=900)
+    return Runner(tmp_path_factory.mktemp("host"), python)
+
+
+@pytest.fixture(scope="module")
+def first(runner) -> Run:
+    """The run that each resume continues: ``REPLIES`` from an empty disk."""
+    return runner.run(REPLIES)
+
+
+def files_below(directory: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(directory)): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+
+def called_tools(trajectory: dict[str, Any]) -> list[str]:
+    return [call["tool_call_id"] for step in trajectory["steps"] for call in step.get("tool_calls", [])]
+
+
+@pytest.mark.slow
+def test_a_resume_from_step_2_sends_the_request_that_followed_it_and_runs_no_tool_again(runner, first):
+    """The trajectory and the token counts go on from those of the first run."""
+    resumed = runner.run(REPLIES[2:], snapshot=first.snapshots / "step-2")
+
+    assert len(resumed.requests) == 2
+    assert resumed.requests[0]["messages"] == first.requests[2]["messages"]
+    assert resumed.log == ["line-1", "line-2", "line-3"]
+    assert sorted(p.name for p in resumed.snapshots.iterdir()) == ["step-3", "step-4"]
+    assert called_tools(resumed.trajectory)[:2] == called_tools(first.trajectory)[:2]
+    assert len(called_tools(resumed.trajectory)) == 3
+    assert resumed.trajectory["final_metrics"] == first.trajectory["final_metrics"]
+    assert resumed.trajectory["final_metrics"]["total_prompt_tokens"] == 11 * len(REPLIES)
+
+
+@pytest.mark.slow
+def test_a_resume_from_the_final_step_asks_the_model_nothing_and_keeps_the_whole_history(runner, first):
+    resumed = runner.run([], snapshot=first.snapshots / "step-4")
+
+    assert (resumed.requests, resumed.log) == ([], ["line-1", "line-2", "line-3"])
+    assert called_tools(resumed.trajectory) == called_tools(first.trajectory)
+    assert resumed.trajectory["final_metrics"] == first.trajectory["final_metrics"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("message", MESSAGES, ids=["sentence", "json", "spaces-and-newline", "crlf"])
+@pytest.mark.parametrize("step", [2, 4], ids=["after-a-tool-result", "after-the-final-step"])
+def test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step(runner, first, step, message):
+    """After step 4 the conversation was finished, and the message wakes it."""
+    snapshot = first.snapshots / f"step-{step}"
+    before = files_below(snapshot)
+
+    resumed = runner.run([last_reply()], snapshot=snapshot, message=message)
+
+    [request] = resumed.requests
+    *history, added = request["messages"]
+    if step == 2:
+        assert history == first.requests[2]["messages"]
+        assert history[-1]["role"] == "tool"
+    else:
+        assert history[:-1] == first.requests[3]["messages"]
+        assert history[-1]["role"] == "assistant"
+    assert (added["role"], text_of(added)) == ("user", message)
+    assert resumed.log == [f"line-{n}" for n in range(1, min(step, 3) + 1)]
+    assert files_below(snapshot) == before
+
+
+def text_of(message: dict[str, Any]) -> str:
+    """The text of a chat message with one text part, or with a plain string."""
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    [part] = content
+    return str(part["text"])
+
+
+def test_harbors_command_line_would_change_a_message_but_not_the_path_of_its_file():
+    """So the message is in a file. These are the samples of UC-3."""
+    inline = [parse_kwargs([f"message={message}"])["message"] for message in MESSAGES]
+    path = parse_kwargs(["resume_message_file=notes/message.txt"])
+
+    assert [sent == message for sent, message in zip(inline, MESSAGES, strict=True)] == [
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert path == {"resume_message_file": "notes/message.txt"}
+
+
+@pytest.mark.parametrize("message", MESSAGES, ids=["sentence", "json", "spaces-and-newline", "crlf"])
+def test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file(
+    tmp_path, monkeypatch, message
+):
+    sent = run_with_a_stand_in(monkeypatch, tmp_path, SPROUT_RESUME_MODE="1", message=message)
+
+    assert sent == [message]
+
+
+def test_the_runner_sends_nothing_on_a_resume_without_a_message(tmp_path, monkeypatch):
+    assert run_with_a_stand_in(monkeypatch, tmp_path, SPROUT_RESUME_MODE="1") == []
+
+
+def test_the_runner_sends_the_instruction_of_a_new_trial(tmp_path, monkeypatch):
+    assert run_with_a_stand_in(monkeypatch, tmp_path) == [INSTRUCTION]
+
+
+def run_with_a_stand_in(
+    monkeypatch, directory: Path, message: str | None = None, **variables: str
+) -> list[str]:
+    """What the runner sends to a conversation that only records it. The SDK is not installed here."""
+    sent: list[str] = []
+    stand_in = ModuleType("harbor_runner")
+    stand_in.Conversation = lambda **options: SimpleNamespace(send_message=sent.append)
+    stand_in.main = lambda: stand_in.Conversation(agent=None).send_message(INSTRUCTION)
+    monkeypatch.setitem(sys.modules, "harbor_runner", stand_in)
+    monkeypatch.setenv("SPROUT_PERSISTENCE_DIR", str(directory))
+    if message is not None:
+        (directory / "message.txt").write_bytes(message.encode())
+        variables["SPROUT_RESUME_MESSAGE_FILE"] = str(directory / "message.txt")
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    runpy.run_path(str(Path(openhands.__file__).with_name("openhands_runner.py")), run_name="__main__")
+    return sent

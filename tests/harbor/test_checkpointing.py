@@ -73,13 +73,16 @@ class Run:
 
 
 @contextmanager
-def running(tmp_path: Path, sandbox: Sandbox, *replies: Any) -> Iterator[Run]:
+def running(tmp_path: Path, sandbox: Sandbox, *replies: Any, first_step: int = 1) -> Iterator[Run]:
     path = tmp_path / "trajectory.jsonl"
     with chat_server(list(replies)) as provider, JournalWriter(path, run_id="run-1") as journal:
         table = RoutingTable({DEFAULT_ROUTE: ModelRoute(base_url=provider.url, api_key="key")})
         token = table.mint("agent", run_id="run-1").token
         policy = StepCheckpointPolicy(
-            journal=journal, take_snapshot=sandbox.take_snapshot, session_ckpt="/conversation"
+            journal=journal,
+            take_snapshot=sandbox.take_snapshot,
+            session_ckpt="/conversation",
+            first_step=first_step,
         )
         with GatewayServer(table, journal=journal, request_policy=policy) as server:
             yield Run(Agent(server.base_url, token, sandbox), policy, path)
@@ -161,6 +164,18 @@ def test_a_failed_snapshot_names_no_snapshot_and_the_request_goes_on(tmp_path):
             (2, "", False, "failed"),
             (3, "sbx-step-3", True, "captured"),
         ]
+
+
+def test_a_resume_from_step_2_captures_step_3_next(tmp_path):
+    """Its first request is the one after step 2, whose snapshot exists already."""
+    sandbox = Sandbox()
+    with running(tmp_path, sandbox, terminal_reply("c"), last_reply(), first_step=3) as run:
+        run.agent.turn()
+        run.agent.turn()
+        run.policy.capture_final()
+
+        assert sandbox.events == ["tool call", "step-3", "step-4"]
+        assert run.checkpoints("step", "final") == [(3, False), (4, True)]
 
 
 def test_a_run_without_a_model_request_has_no_final_step(tmp_path):

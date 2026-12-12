@@ -2,11 +2,12 @@
 
 Harbor makes one environment for the agent, and one more for a separate verifier. Each starts a
 container from the task's prebuilt image, or from the FROM image of a Dockerfile that a sandbox can
-replay. It never builds an image. The constructor refuses a task that it cannot run, before a container
-exists. ``take_snapshot`` captures the disk of the sandbox while a command runs in it.
+replay. The agent's can also start from a snapshot of an earlier trial. The environment never builds
+an image. The constructor refuses a task that it cannot run, before a container exists.
+``take_snapshot`` captures the disk of the sandbox while a command runs in it.
 
 The runtime in the container is root. A command runs as the user that Harbor names, else as the image's
-``User``. ``<trial>/<session id>.podman.json`` records the sandbox, its store and its image.
+``User``. ``<trial>/<session id>.podman.json`` records the sandbox, its store and its origin.
 """
 
 from __future__ import annotations
@@ -65,9 +66,11 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         ``store`` defaults to ``default_podman_store()``, and ``runtime_bin`` to the checkout's binary.
         ``snapshot``, ``source_run_id`` and ``source_step`` go together. A separate verifier ignores them."""
         super().__init__(*args, **kwargs)
-        self.snapshot = None if self.is_separate_verifier else snapshot
-        if not self.is_separate_verifier:
-            _check_source(snapshot, source_run_id, source_step)
+        self._ignored_snapshot = snapshot if self.is_separate_verifier else None
+        if self.is_separate_verifier:
+            snapshot = source_run_id = source_step = None
+        _check_source(snapshot, source_run_id, source_step)
+        self.snapshot, self.source_run_id, self.source_step = snapshot, source_run_id, source_step
         self._sandbox: Sandbox | None = None
         self._pool = PodmanPool(
             Path(store or default_podman_store()).expanduser(),
@@ -131,7 +134,9 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
 
     @property
     def image(self) -> str:
-        """The image that a new sandbox starts from."""
+        """The snapshot or the image that a new sandbox starts from."""
+        if self.snapshot:
+            return self.snapshot
         return self._overlay.base if self._overlay else str(self.task_env_config.docker_image)
 
     @property
@@ -141,10 +146,16 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         return str(self._resolve_user(None) or image_user or "root")
 
     async def start(self, force_build: bool) -> None:
+        """Start the sandbox. One from a snapshot has the task's files already, so it gets none.
+
+        Raises ``ValueError`` for a forced build, and for a snapshot that the store does not hold."""
         if force_build:
             raise ValueError("Sprout never builds an image; run the trial without force_build")
-        if self.snapshot:
-            raise NotImplementedError("a start from a snapshot is not implemented yet (ADR-0010, UC-2)")
+        snapshots = self._pool.store.snapshots
+        if self.snapshot and self.snapshot not in {
+            path.name for path in snapshots.iterdir() if path.is_dir()
+        }:
+            raise ValueError(f"{snapshots} holds no snapshot {self.snapshot!r}")
         resources = {"cpu": self._effective_cpus, "memory_mb": self._effective_memory_mb}
         self._sandbox = await self._pool.spawn(
             self.image, resources={key: value for key, value in resources.items() if value is not None}
@@ -152,6 +163,8 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         self._write_receipt()
         directories = [*self._mount_targets(), PERSISTENCE_DIR]
         await self._as_root(self._ensure_dirs_command(directories))
+        if self.snapshot:
+            return
         if self._overlay:
             await self._replay(self._overlay)
         await self._upload_environment_dir_after_start()
@@ -164,13 +177,18 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
 
     def _write_receipt(self) -> None:
         """Record what started. ``ops.report`` finds the agent's receipt by its sandbox or null overlay."""
+        overlay = None if self.snapshot else self._overlay
         receipt = {
             "backend": "podman",
             "sandbox_id": self.sandbox.require_id(),
             "store": str(self.store),
             "image": self.image,
-            "overlay": self._overlay and {"base": self._overlay.base, "runs": list(self._overlay.runs)},
+            "overlay": overlay and {"base": overlay.base, "runs": list(overlay.runs)},
+            "snapshot": self.snapshot,
+            "source_run_id": self.source_run_id,
+            "source_step": self.source_step,
             "is_separate_verifier": self.is_separate_verifier,
+            "ignored_snapshot": self._ignored_snapshot,
         }
         path = self.trial_paths.trial_dir / f"{self.session_id}.podman.json"
         path.write_text(json.dumps(receipt, indent=2) + "\n")

@@ -7,9 +7,11 @@ upstream:
   verified_versions:
     sdk: "0.22.0"
   exact_version: true
+# It turns --environment-kwarg and --agent-kwarg into the options of both classes: source_step
+# arrives as an int, and a message would lose its spaces, so resume_message_file names a file.
 python_api:
-  module: harbor.trial.trial
-  exports: [Trial]
+  module: harbor.cli.utils
+  exports: [parse_kwargs]
 classes:
   - module: harbor.trial.trial
     cls: Trial
@@ -22,7 +24,7 @@ classes:
               _mount_targets, _ensure_dirs_command, _upload_environment_dir_after_start]
   - module: harbor.agents.installed.openhands_sdk
     cls: OpenHandsSDK
-    methods: [name, install, run, version, extra_env, _get_env, populate_context_post_run]
+    methods: [name, setup, install, run, version, extra_env, _get_env, populate_context_post_run]
   - module: harbor.models.trial.config
     cls: TrialConfig
     methods: [model_validate]

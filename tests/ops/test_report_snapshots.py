@@ -214,8 +214,8 @@ def test_the_text_report_counts_the_records_of_each_journal_and_of_all_journals(
     ]
 
 
-def harbor_trial(tmp_path, *captures):
-    """A Harbor trial whose journal has one checkpoint for each (step, snapshot id) of ``captures``."""
+def harbor_trial(tmp_path, *captures, head=()):
+    """A Harbor trial whose journal has ``head``, then a checkpoint for each (step, snapshot id)."""
     trial = tmp_path / "out" / "trials" / "shell-task__1"
     tail = [
         {
@@ -230,7 +230,7 @@ def harbor_trial(tmp_path, *captures):
         }
         for step, snapshot_id in captures
     ]
-    write_journal(trial / "agent" / "trajectory.jsonl", turns=[], sandbox="hbr", tail=tuple(tail))
+    write_journal(trial / "agent" / "trajectory.jsonl", turns=[], sandbox="hbr", tail=(*head, *tail))
     write_json(trial / "config.json", {"trial_name": trial.name})
     write_json(trial / "agent" / "trajectory.json", {"schema_version": "ATIF-v1.5", "steps": []})
     return trial
@@ -260,6 +260,19 @@ def test_the_text_of_a_harbor_trial_warns_about_harbors_step_numbers_and_gives_a
     assert "SPROUT step != Harbor trajectory.json step_id" in text
     failed = next(line for line in text.splitlines() if " failed " in line)
     assert failed.split()[:2] == ["-", "2"]
+
+
+def test_a_resumed_harbor_trial_names_the_run_and_the_step_that_it_came_from(tmp_path, capsys):
+    origin = {
+        "type": "fork.origin",
+        "snapshot_id": "src-step-2",
+        "source_run_id": "run-1",
+        "source_step": 2,
+        "branch_step": 2,
+    }
+    trial = harbor_trial(tmp_path, (3, "hbr-step-3"), head=(origin,))
+
+    assert snapshots(capsys, trial)["journals"][0]["note"] == "branch of run-1@2 from src-step-2"
 
 
 def test_a_journal_of_the_worker_has_no_warning_about_harbors_step_numbers(tmp_path, capsys):
