@@ -17,7 +17,7 @@ Status: Proposed · Date: 2026-12-11
   Options: accept and start / revise first / defer · Recommended: accept and start · Revert cost: medium (code rollback or new ADR) · Gives up: the old, tested adapter, and what D7, D8 and D9 exclude.
   Accepting this ADR starts the work. It replaces ADR-0003's plan to delete the adapter and Harbor dependency once rewards match on three datasets. The old adapter goes without that check, the dependency stays, and the new adapter supplies reference rewards.
 - D2 [CONFIRM] You said: 「harbor 的代码我们重新写，不参照以前的」. We rewrite only the adapter, and delete the old one in the same PR. Sprout's task reader and grader stay.
-- D3 [CONFIRM] You said: 「本机重装一下环境」. Live tests and acceptance run there, then we remove only what we installed. Model: Qwen3 Coder Next on AWS Bedrock (us-west-2), $0.03–$0.11 per acceptance run (Engineer's estimate).
+- D3 [CONFIRM] You said: 「本机重装一下环境」. Live tests and acceptance run there, then we remove only what we installed. Model: Qwen3 Coder Next on AWS Bedrock (us-west-2), three trials, $0.03–$0.11 each (Engineer's estimate).
 - D4 [CONFIRM] You said: 「可以approve」. Users change `--env` and `--agent`, not Harbor's code.
 - D5 [CONFIRM] You said, about inserting a turn: 「它可以是作为一个 interface 一样的一个东西」. Sprout delivers the message verbatim, and never writes or chooses it.
 - D6 [FYI] That message comes from a file. Harbor's command line can change text. (Source: Engineer)
@@ -61,6 +61,7 @@ repository.
 - E24 → D10: `experiments/e124-podman-harbor/artifacts/e2_report.json:9-13`: two sandboxes with a token got 200, and one without a token got 401. The server was a `ThreadingHTTPServer` (`experiments/e124-podman-harbor/run_e2.py:90`), not `GatewayServer`.
 - E25 → D10: `experiments/e3-openhands-resume/artifacts/comparison_report.json:52-83`: the first request after a resume had the same messages as the held request, and step 3 ran one time. The only other difference was the workspace path in the `tools` field. The model was a mock HTTP server (`experiments/e3-openhands-resume/run_e3.py:4`).
 - E26 → D10: `experiments/e124-podman-harbor/artifacts/e4_report.json:14-19`: the shared and the separate verifier each gave reward 1.0 from one snapshot. The agent was `nop` (`experiments/e124-podman-harbor/run_e4.py:227`). The environment was the old adapter (`experiments/e124-podman-harbor/run_e4.py:229`) with an added `snapshot` option (`experiments/e124-podman-harbor/run_e4.py:235`), so this result does not cover the new one.
+- E27 → D3: The cost is an estimate, not a measurement. The Engineer used 50k–200k input tokens at $0.50 for each million and 2k–6k output tokens at $1.20 for each million, for one OpenHands trial of 3–10 steps. The prices come from a web search on 2026-12-11. The acceptance (C13) has three trials: one fresh, one direct resume and one resume with a message.
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
