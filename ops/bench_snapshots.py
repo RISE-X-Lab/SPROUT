@@ -8,8 +8,7 @@ snapshot, a 4 KiB file written, and 100 MiB of new, incompressible data written.
 snapshots are disk-only. Before it exits, the script deletes the snapshots that it took and
 then the sandbox.
 
-    python ops/bench_snapshots.py --store ~/sprout-btrfs \\
-        --runtime-bin runtime/sprout-runtime --image <image>
+    python ops/bench_snapshots.py --store ~/sprout-btrfs --image <image>
 
 The figures are for an idle host. Under the load of a batch, the same call waits for the
 disk writes of the other sandboxes.
@@ -37,15 +36,16 @@ RESOURCES = {"cpu": 2, "memory_mb": 8192}
 
 
 async def shell(sandbox, command: str) -> None:
-    result = await sandbox.call("shell", command=command, timeout=120)
-    if result.is_error or result.exit_code not in (None, 0):
-        raise RuntimeError(f"{command!r} failed in the sandbox: {result.output[:500]}")
+    result = await sandbox.exec(command, timeout=120)
+    if result.timed_out or result.exit_code != 0:
+        detail = result.stderr or result.stdout
+        raise RuntimeError(f"{command!r} failed in the sandbox: {detail[:500]}")
 
 
 async def ready(sandbox, seconds: float = 120) -> None:
-    """Wait until the runtime in ``sandbox`` answers, for at most ``seconds``.
+    """Wait until ``sandbox`` accepts ``podman exec``, for at most ``seconds``.
 
-    A new sandbox can still be booting. After the deadline, the last error propagates.
+    A new sandbox can still be starting. After the deadline, the last error propagates.
     """
     deadline = time.monotonic() + seconds
     while True:
@@ -81,7 +81,7 @@ async def bench(pool, sandbox, repeat: int, taken: list[str]) -> list[dict]:
 
 
 async def run(args) -> list[dict]:
-    pool = PodmanPool(args.store, args.runtime_bin)
+    pool = PodmanPool(args.store)
     sandbox = await pool.spawn_from_image(args.image, resources=RESOURCES)
     taken: list[str] = []
     try:
@@ -109,7 +109,6 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--backend", choices=("podman",), default="podman")
     parser.add_argument("--image", required=True, help="an OCI image reference, e.g. a task's docker_image")
-    parser.add_argument("--runtime-bin", required=True)
     parser.add_argument("--store", help="podman: the btrfs store")
     parser.add_argument("--repeat", type=int, default=10, help="snapshots per kind of step")
     parser.add_argument("--output", type=Path, help="also write every sample here, as JSON")

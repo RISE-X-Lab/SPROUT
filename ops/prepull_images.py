@@ -53,7 +53,7 @@ def done_images(state: Path, backend: str) -> set:
     return done
 
 
-def pull_one_podman(image: str, runtime_bin: str, store: str) -> dict:
+def pull_one_podman(image: str, store: str) -> dict:
     """Pull ``image``, extract its base into ``store``, and return the state record.
 
     No container starts. A failure returns a record with ``ok`` false, not an exception.
@@ -61,7 +61,7 @@ def pull_one_podman(image: str, runtime_bin: str, store: str) -> dict:
     started = time.time()
 
     async def prepare() -> Path:
-        pool = PodmanPool(store, runtime_bin)
+        pool = PodmanPool(store)
         try:
             return await pool.prepare(image)
         finally:
@@ -93,7 +93,6 @@ def main() -> int:
     # 2 overlaps conversion (CPU) with pulling (network). Eight parallel pulls of uncached
     # images exceeded Docker Hub's anonymous rate limit and failed 49 of 125 instances.
     parser.add_argument("--workers", type=int, default=2)
-    parser.add_argument("--runtime-bin", default="runtime/sprout-runtime")
     parser.add_argument(
         "--backend",
         choices=BACKENDS,
@@ -119,11 +118,10 @@ def main() -> int:
     )
     args.state.parent.mkdir(parents=True, exist_ok=True)
 
-    runtime_bin = str(Path(args.runtime_bin).resolve())
     store = str(args.store.expanduser().resolve())
 
     def pull_one(image: str) -> dict:
-        return pull_one_podman(image, runtime_bin, store)
+        return pull_one_podman(image, store)
 
     failures = []
     with (

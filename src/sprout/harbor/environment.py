@@ -6,8 +6,8 @@ replay. The agent's can also start from a snapshot of an earlier trial. The envi
 an image. The constructor refuses a task that it cannot run, before a container exists.
 ``take_snapshot`` captures the disk of the sandbox while a command runs in it.
 
-The runtime in the container is root. A command runs as the user that Harbor names, else as the image's
-``User``. ``<trial>/<session id>.podman.json`` records the sandbox, its store and its origin.
+Commands run via ``podman exec`` as the user that Harbor names, else as the image's ``User``.
+``<trial>/<session id>.podman.json`` records the sandbox, its store and its origin.
 """
 
 from __future__ import annotations
@@ -27,15 +27,12 @@ from harbor.models.task.config import NetworkMode, NetworkPolicy
 from harbor.models.trial.paths import EnvironmentPaths
 
 from sprout.harbor.overlay import ImageOverlay, overlay_for
-from sprout.harbor.shell import shell_command
 from sprout_sandbox import PodmanPool, Sandbox
 from sprout_sandbox.btrfs_store import default_podman_store
 from sprout_sandbox.podman_cli import PodmanError
 
 #: Where OpenHands keeps its conversation, inside the rootfs, so that each snapshot holds it.
 PERSISTENCE_DIR = "/var/lib/sprout-openhands"
-#: The runtime binary of a source checkout, for a caller that names none.
-_CHECKOUT_RUNTIME = Path(__file__).resolve().parents[3] / "runtime" / "sprout-runtime"
 _PATHS = EnvironmentPaths()
 #: The mounts that Harbor makes itself. Harbor copies these directories, so they need no host mount.
 _LOG_DIRS = frozenset(
@@ -54,7 +51,6 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         self,
         *args: Any,
         store: str | Path | None = None,
-        runtime_bin: str | Path | None = None,
         podman_bin: str | None = None,
         snapshot: str | None = None,
         source_run_id: str | None = None,
@@ -63,8 +59,8 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
     ) -> None:
         """Check the task and the options. Raises ``ValueError`` for what the environment cannot run.
 
-        ``store`` defaults to ``default_podman_store()``, and ``runtime_bin`` to the checkout's binary.
-        ``snapshot``, ``source_run_id`` and ``source_step`` go together. A separate verifier ignores them."""
+        ``store`` defaults to ``default_podman_store()``. ``snapshot``, ``source_run_id`` and
+        ``source_step`` go together. A separate verifier ignores them."""
         super().__init__(*args, **kwargs)
         self._ignored_snapshot = snapshot if self.is_separate_verifier else None
         if self.is_separate_verifier:
@@ -74,7 +70,6 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         self._sandbox: Sandbox | None = None
         self._pool = PodmanPool(
             Path(store or default_podman_store()).expanduser(),
-            Path(runtime_bin or _CHECKOUT_RUNTIME).expanduser(),
             podman_bin=podman_bin,
             allow_internet=not self._network_disabled,
         )
@@ -217,30 +212,30 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         timeout_sec: int | None = None,
         user: str | int | None = None,
     ) -> ExecResult:
-        """Run ``command`` with bash, and return its output and exit code.
+        """Run ``command`` with bash via ``podman exec``, and return its output and exit code.
 
-        Raises ``TimeoutError`` after ``timeout_sec``, and ``RuntimeError`` if the runtime reports no exit
-        code. ``cwd`` defaults to the task's ``workdir``, else the image's ``WorkingDir``."""
+        Raises ``TimeoutError`` after ``timeout_sec``, and ``PodmanError`` if the container is not
+        running. ``cwd`` defaults to the task's ``workdir``, else the image's ``WorkingDir``."""
         account = user if user is not None else self.run_user
         variables = self._merge_env(env) or {}
         if account not in ("root", "0", 0) and "HOME" not in variables:
-            # The runtime is root, and runuser keeps its HOME. Docker sets HOME from the passwd entry.
+            # podman exec -u keeps an explicit image HOME=/root; derive HOME from passwd instead.
             command = f'export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"\n{command}'
         directory = cwd or self.task_env_config.workdir or self._image_workdir()
-        result = await self.sandbox.call(
-            "shell",
-            command=shell_command(command, directory, variables, account),
-            timeout=timeout_sec or _NO_LIMIT_S,
+        limit = timeout_sec or _NO_LIMIT_S
+        outcome = await self._pool.exec(
+            self.sandbox,
+            command,
+            cwd=directory,
+            env=variables,
+            user=account,
+            shell="/bin/bash",
+            timeout=limit,
             max_output_bytes=_MAX_OUTPUT_BYTES,
         )
-        if result.timed_out:
-            raise TimeoutError(f"the command did not finish within {timeout_sec or _NO_LIMIT_S} s")
-        if result.stdout is None and not result.is_error:
-            # The runtime sends the bare stdout of a command that exited 0 with an empty stderr.
-            return ExecResult(stdout=result.output, stderr="", return_code=0)
-        if result.exit_code is None:
-            raise RuntimeError(f"the runtime reported no exit code: {result.output[:2000]}")
-        return ExecResult(stdout=result.stdout, stderr=result.stderr, return_code=result.exit_code)
+        if outcome.timed_out:
+            raise TimeoutError(f"the command did not finish within {limit} s")
+        return ExecResult(stdout=outcome.stdout, stderr=outcome.stderr, return_code=outcome.exit_code)
 
     def _image_workdir(self) -> str:
         return self._pool.image_config(self.sandbox).get("WorkingDir") or "/"

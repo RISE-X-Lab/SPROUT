@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Set up this host for Sprout's podman backend, then prove that it works: podman 6 for this
-# user, a btrfs store, the Python package and the runtime binary.
+# user, a btrfs store and the Python package.
 #
 #   ops/setup_podman.sh [--store DIR] [--image FILE] [--size SIZE]
 #                       [--podman-prefix DIR] [--podman-version TAG] [--share-images DIR|none]
@@ -57,8 +57,8 @@ GAPS=0
 gap()  { GAPS=$((GAPS + 1)); todo "$@"; }
 
 # --- 1. packages ------------------------------------------------------------
-echo "[1/7] packages"
-PACKAGES=(btrfs-progs uidmap nftables golang-go curl ca-certificates gnupg)
+echo "[1/6] packages"
+PACKAGES=(btrfs-progs uidmap nftables curl ca-certificates gnupg)
 MISSING=()
 for pkg in "${PACKAGES[@]}"; do
     dpkg -s "$pkg" >/dev/null 2>&1 || MISSING+=("$pkg")
@@ -78,7 +78,7 @@ else
 fi
 
 # --- 2. podman --------------------------------------------------------------
-echo "[2/7] podman $VERSION under $PREFIX"
+echo "[2/6] podman $VERSION under $PREFIX"
 # This podman has its own configuration, storage, run root and locks. Two podmans of one user
 # must not share state. They share only the per-user rootless pause process.
 case "$(uname -m)" in
@@ -273,7 +273,7 @@ else
 fi
 
 # --- 3. rootless prerequisites ---------------------------------------------
-echo "[3/7] rootless podman prerequisites"
+echo "[3/6] rootless podman prerequisites"
 # A file owned by an id outside the subordinate ranges fails the pull ("insufficient UIDs or
 # GIDs"). npm keeps publishers' uids (1516583083 in a SWE-bench Pro image). So take nearly 2^32 ids.
 SUB_FIRST=100000 SUB_LAST=4294000000 SUB_ENOUGH=4000000000
@@ -332,7 +332,7 @@ if [[ -x $PODMAN ]]; then
 fi
 
 # --- 4. the btrfs store -----------------------------------------------------
-echo "[4/7] btrfs store at $STORE"
+echo "[4/6] btrfs store at $STORE"
 store_ready() {
     local opts
     opts=$(findmnt -no FSTYPE,OPTIONS --target "$STORE" 2>/dev/null || true)
@@ -348,7 +348,7 @@ else
 fi
 
 # --- 5. python --------------------------------------------------------------
-echo "[5/7] python package"
+echo "[5/6] python package"
 PY=$ROOT/.venv/bin/python
 if [[ $SKIP_PYTHON -eq 1 ]]; then
     ok "skipped (--skip-python)"
@@ -362,23 +362,8 @@ else
     ok "installed into .venv"
 fi
 
-# --- 6. the runtime ---------------------------------------------------------
-echo "[6/7] runtime binary"
-RUNTIME=$ROOT/runtime/sprout-runtime
-if [[ -x $RUNTIME && $RUNTIME -nt $ROOT/runtime/main.go ]] && \
-   ! find "$ROOT/runtime" -name '*.go' -newer "$RUNTIME" | grep -q .; then
-    ok "$RUNTIME is newer than every Go source"
-elif [[ $CHECK -eq 1 ]]; then
-    gap "runtime: (cd runtime && go generate ./... && go build -o sprout-runtime .)"
-else
-    # Go 1.21+ downloads the newer toolchain that go.mod names (GOTOOLCHAIN=auto). go generate
-    # downloads the ripgrep release that the binary embeds.
-    (cd "$ROOT/runtime" && go generate ./... && go build -o sprout-runtime .)
-    ok "built $RUNTIME"
-fi
-
-# --- 7. prove it ------------------------------------------------------------
-echo "[7/7] verification"
+# --- 6. prove it ------------------------------------------------------------
+echo "[6/6] verification"
 HOW="SPROUT_PODMAN_BIN=$PODMAN SPROUT_PODMAN_STORE=$STORE $ROOT/.venv/bin/python -m pytest -m slow tests/sprout_sandbox/test_podman_live.py -s"
 if [[ $GAPS -gt 0 ]]; then
     echo "  skipped: $GAPS gap(s) above"
