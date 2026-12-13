@@ -2,10 +2,10 @@
 
 It answers the commands that ``sprout_sandbox.btrfs_store.BtrfsStore`` runs, with the output of
 btrfs-progs 6.6: `subvolume create`, `subvolume snapshot [-r]`, `subvolume delete` and
-`property set`. A snapshot is a full copy of its source. Nothing is read-only: `property set`
-changes nothing, and a write into a read-only snapshot succeeds. It appends each subvolume that it
-makes to ``btrfs.subvolumes`` in the records directory ``$FAKE_TOOLS_DIR``, where the fake podman's
-`unshare find` finds nested subvolumes. ``tests/support/test_fakes.py`` runs the same calls against
+`property set`. A snapshot copies its source while leaving each outermost nested subvolume as an
+empty directory recorded in ``btrfs.omitted``. Nothing is read-only: `property set` changes nothing,
+and a write into a read-only snapshot succeeds. Each subvolume made goes into ``btrfs.subvolumes`` in
+the records directory ``$FAKE_TOOLS_DIR``, where the fake podman's `unshare find` checks both files.
 the real btrfs. ``tests.support.tools.FakeBtrfs`` sets the knob:
 
     FAKE_BTRFS_FAIL   subcommands (create, snapshot, delete, set) that exit 1 with an error
@@ -31,7 +31,7 @@ def main(argv: list[str]) -> int:
         print("Create subvolume '%s'" % argv[2])
     elif argv[:2] == ["subvolume", "snapshot"]:
         source, destination = [arg for arg in argv[2:] if arg != "-r"]
-        shutil.copytree(source, destination, symlinks=True)
+        _snapshot(records, Path(source), Path(destination))
         _made(records, destination)
         readonly = "readonly " if "-r" in argv else ""
         print("Create a %ssnapshot of '%s' in '%s'" % (readonly, source, destination))
@@ -54,6 +54,30 @@ def _record(records: Path, argv: list[str]) -> None:
 def _made(records: Path, subvolume: str) -> None:
     with open(records / "btrfs.subvolumes", "a") as made:
         made.write(subvolume + "\n")
+
+
+def _snapshot(records: Path, source: Path, destination: Path) -> None:
+    """Copy ``source`` to ``destination``, leaving each outermost nested subvolume empty and recorded."""
+    nested = _nested_subvolumes(records, source)
+    outermost = [sub for sub in nested if not any(other in sub.parents for other in nested)]
+    omitted = set(outermost)
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        return set(names) if Path(directory) in omitted else set()
+
+    shutil.copytree(source, destination, symlinks=True, ignore=ignore)
+    if outermost:
+        with open(records / "btrfs.omitted", "a") as omitted_log:
+            for sub in outermost:
+                omitted_log.write(str(destination / sub.relative_to(source)) + "\n")
+
+
+def _nested_subvolumes(records: Path, source: Path) -> list[Path]:
+    path = records / "btrfs.subvolumes"
+    if not path.exists():
+        return []
+    made = {Path(line) for line in path.read_text().splitlines() if line}
+    return sorted(sub for sub in made if source in sub.parents and sub.is_dir())
 
 
 if __name__ == "__main__":

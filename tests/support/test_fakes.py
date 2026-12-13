@@ -166,6 +166,26 @@ def test_a_subvolume_made_inside_a_rootfs_is_found_as_nested(side):
     assert nested == [rootfs / "inner"]
 
 
+def test_a_snapshot_shows_a_nested_subvolume_as_omitted(side):
+    store = BtrfsStore(side.store)
+    rootfs, snap = store.sandboxes / "sandbox", store.snapshots / "snap"
+    asyncio.run(store.create(rootfs))
+    asyncio.run(store.create(rootfs / "inner"))
+    asyncio.run(store.create(rootfs / "inner" / "deeper"))
+    (rootfs / "inner" / "kept.txt").write_text("inner\n")
+    (rootfs / "plain").mkdir()
+    (rootfs / "plain" / "ok.txt").write_text("ok\n")
+
+    asyncio.run(store.snapshot(rootfs, snap, read_only=True))
+
+    assert (snap / "inner").is_dir() and list((snap / "inner").iterdir()) == []
+    assert (snap / "plain" / "ok.txt").read_text() == "ok\n"
+    assert asyncio.run(store.nested_subvolumes(snap, in_snapshot=True, podman_bin=side.podman_bin)) == [
+        snap / "inner"
+    ]
+    assert asyncio.run(store.nested_subvolumes(snap, podman_bin=side.podman_bin)) == []
+
+
 def test_discarding_a_rootfs_deletes_the_subvolumes_inside_it(side):
     store = BtrfsStore(side.store)
     rootfs = store.sandboxes / "sandbox"

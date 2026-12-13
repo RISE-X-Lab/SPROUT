@@ -52,6 +52,13 @@ SYNCED_WRITES = (
     "cd /tmp && for n in 1 2 3; do echo content $n > $n.txt && sync $n.txt . && touch $n.synced; "
     "until test -e $n.go; do sleep 0.05; done; done; echo finished"
 )
+#: Copies and deletes a directory tree without a pause until ``/tmp/churn.stop`` appears.
+CHURN_FILES = (
+    "tree=$(python3 -c 'import email, os; print(os.path.dirname(email.__file__))'); "
+    "setsid sh -c 'touch /tmp/churn.ready; while [ ! -e /tmp/churn.stop ]; do "
+    'cp -r "$1" /tmp/churn 2>/dev/null; rm -rf /tmp/churn; done\' _ "$tree" >/dev/null 2>&1 </dev/null & '
+    "until test -e /tmp/churn.ready; do sleep 0.05; done"
+)
 #: BTRFS_IOC_SUBVOL_CREATE on a directory: _IOW(0x94, 14, struct btrfs_ioctl_vol_args), a 64-bit fd and
 #: a 4088-byte name. Any btrfs user can make a subvolume, so a process in the container can too.
 MAKE_SUBVOLUME = (
@@ -472,3 +479,20 @@ async def test_a_destroy_deletes_a_subvolume_made_inside_the_sandbox(live_pools)
     await pool.destroy(sandbox)
 
     assert (sid in entries(pool.store.sandboxes), pool.list()) == (False, [])
+
+
+async def test_each_snapshot_succeeds_while_a_process_deletes_files(live_pools):
+    """A background process deleting files during snapshots must not make any step lose its snapshot."""
+    pool = live_pools()
+    sandbox = await pool.spawn(LIVE_IMAGE)
+    await checked(sandbox, CHURN_FILES)
+    taken = []
+    try:
+        for _ in range(150):
+            snapshot = await pool.snapshot(sandbox)
+            taken.append(snapshot.id)
+            await pool.delete_snapshot(snapshot.id)
+    finally:
+        await shell(sandbox, "touch /tmp/churn.stop")
+
+    assert len(taken) == 150
