@@ -1,6 +1,6 @@
 # ADR-0011: Hide the provider's key in relayed errors, and take snapshots while files disappear
 
-Status: Proposed · Stage: ready · Date: 2026-12-12
+Status: Accepted · Date: 2026-12-13
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -14,7 +14,8 @@ Status: Proposed · Stage: ready · Date: 2026-12-12
 
 **Decisions**
 - D1 [DECIDE] Do we make both repairs now, in one pull request (0.5–1 day)? (Source: EM)
-  Options: both / only the key / defer · Recommended: both · Revert cost: low (code rollback) · Gives up: some speed. The Engineer measured 0.05–0.11 seconds more for each step, because the check reads a new copy.
+  Options: both / only the key / defer · Revert cost: low (code rollback) · Gives up: some speed. The Engineer measured 0.05–0.11 seconds more for each step, because the check reads a new copy.
+  Decided: both (「按推荐处理」)
 - D2 [CONFIRM] You said: 「worker 心跳超时应该是extension 应该干的」. This ADR does not change the worker heartbeat. That repair belongs to an extension.
 - D3 [FYI] The null-character repair is not in this ADR either. It changes the task queue, which `refactor` removes. (Source: EM)
 - D4 [FYI] The key repair helps a person who debugs or shares a trial directory after a provider error. A fake provider showed the leak. Nobody tested a real provider. (Source: PM, Repro Reviewer)
