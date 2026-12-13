@@ -1,0 +1,24 @@
+$ python3 docs/evidence/0012-refactor-minimal-core/part1/prototype_podman_exec.py --check 7 --image both
+podman_bin=/home/mengyang/.local/opt/podman/bin/podman (podman version 6.1.3)
+btrfs=btrfs-progs v6.6.3 store=/home/mengyang/sprout-btrfs
+--- Check 7: 20/20 concurrent btrfs snapshots during running podman exec [debian] ---
+  snapshots_verified=20/20 writer_rc=0 writer_stdout='finished' writer_elapsed_s=7.387 post_state='running 0 false'
+  snapshot_latency_ms: min=45.3 median=47.2 max=52.4
+  RESULT: PASS
+
+--- Check 7: 20/20 concurrent btrfs snapshots during running podman exec [alpine] ---
+  snapshots_verified=20/20 writer_rc=0 writer_stdout='finished' writer_elapsed_s=7.146 post_state='running 0 false'
+  snapshot_latency_ms: min=36.9 median=38.6 max=39.8
+  RESULT: PASS
+
+--- Cleanup verification ---
+  added_resources={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  removed_preexisting={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  cleanup_check=PASS (zero leftovers, pre-existing bases and snapshots untouched)
+
+--- Summary ---
+  Check 7 (concurrent_snapshots) [debian]: PASS
+  Check 7 (concurrent_snapshots) [alpine]: PASS
+OVERALL: PASS
+
+[exit code: 0]

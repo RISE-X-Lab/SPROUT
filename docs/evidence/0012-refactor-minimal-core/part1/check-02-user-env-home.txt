@@ -1,0 +1,40 @@
+$ python3 docs/evidence/0012-refactor-minimal-core/part1/prototype_podman_exec.py --check 2 --image both
+podman_bin=/home/mengyang/.local/opt/podman/bin/podman (podman version 6.1.3)
+btrfs=btrfs-progs v6.6.3 store=/home/mengyang/sprout-btrfs
+--- Check 2: User, group, workdir, env & HOME [debian: docker.io/library/python:3.11-slim] ---
+  image_tools: /bin/bash=yes getent=/usr/bin/getent
+  [default-env] -u root      -w /             -> rc=0 un=root uid=0 gid=0 pwd=/ home=/root path_set=yes custom=hello world 'quoted' $literal lang=C.UTF-8 pyver=3.11.18
+  [default-env] -u nobody    -w /tmp          -> rc=0 un=nobody uid=65534 gid=65534 pwd=/tmp home=/nonexistent path_set=yes custom=hello world 'quoted' $literal lang=C.UTF-8 pyver=3.11.18
+  [default-env] -u appuser   -w /tmp/worktest -> rc=0 un=appuser uid=1001 gid=1001 pwd=/tmp/worktest home=/home/appuser path_set=yes custom=hello world 'quoted' $literal lang=C.UTF-8 pyver=3.11.18
+  [default-env] -u 1001      -w /tmp/worktest -> rc=0 un=appuser uid=1001 gid=1001 pwd=/tmp/worktest home=/home/appuser path_set=yes custom=hello world 'quoted' $literal lang=C.UTF-8 pyver=3.11.18
+  [default-env] -u 1001:1002 -w /tmp/worktest -> rc=0 un=appuser uid=1001 gid=1002 pwd=/tmp/worktest home=/home/appuser path_set=yes custom=hello world 'quoted' $literal lang=C.UTF-8 pyver=3.11.18
+  [image-HOME=/root] raw -u appuser        -> rc=0 HOME=/root
+  [image-HOME=/root] raw -u 1001:1002      -> rc=0 HOME=/root
+  [image-HOME=/root] with getent export    -> rc=0 HOME=/home/appuser
+  [image-HOME=/root] explicit -e HOME=...  -> rc=0 HOME=/custom/home
+  RESULT: PASS
+
+--- Check 2: User, group, workdir, env & HOME [alpine: docker.io/library/alpine:3.20] ---
+  image_tools: /bin/bash=no getent=/usr/bin/getent
+  [default-env] -u root      -w /             -> rc=0 un=root uid=0 gid=0 pwd=/ home=/root path_set=yes custom=hello world 'quoted' $literal lang=<unset> pyver=<unset>
+  [default-env] -u nobody    -w /tmp          -> rc=0 un=nobody uid=65534 gid=65534 pwd=/tmp home=/ path_set=yes custom=hello world 'quoted' $literal lang=<unset> pyver=<unset>
+  [default-env] -u appuser   -w /tmp/worktest -> rc=0 un=appuser uid=1001 gid=1001 pwd=/tmp/worktest home=/home/appuser path_set=yes custom=hello world 'quoted' $literal lang=<unset> pyver=<unset>
+  [default-env] -u 1001      -w /tmp/worktest -> rc=0 un=appuser uid=1001 gid=1001 pwd=/tmp/worktest home=/home/appuser path_set=yes custom=hello world 'quoted' $literal lang=<unset> pyver=<unset>
+  [default-env] -u 1001:1002 -w /tmp/worktest -> rc=0 un=appuser uid=1001 gid=1002 pwd=/tmp/worktest home=/home/appuser path_set=yes custom=hello world 'quoted' $literal lang=<unset> pyver=<unset>
+  [image-HOME=/root] raw -u appuser        -> rc=0 HOME=/root
+  [image-HOME=/root] raw -u 1001:1002      -> rc=0 HOME=/root
+  [image-HOME=/root] with getent export    -> rc=0 HOME=/home/appuser
+  [image-HOME=/root] explicit -e HOME=...  -> rc=0 HOME=/custom/home
+  RESULT: PASS
+
+--- Cleanup verification ---
+  added_resources={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  removed_preexisting={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  cleanup_check=PASS (zero leftovers, pre-existing bases and snapshots untouched)
+
+--- Summary ---
+  Check 2 (user_env_home       ) [debian]: PASS
+  Check 2 (user_env_home       ) [alpine]: PASS
+OVERALL: PASS
+
+[exit code: 0]

@@ -1,0 +1,26 @@
+$ python3 docs/evidence/0012-refactor-minimal-core/part1/prototype_podman_exec.py --check 5 --image both
+podman_bin=/home/mengyang/.local/opt/podman/bin/podman (podman version 6.1.3)
+btrfs=btrfs-progs v6.6.3 store=/home/mengyang/sprout-btrfs
+--- Check 5: Per-stream 40/60 bounded truncation [debian] ---
+  unit_boundaries: PASS (clamping [1024, 64MiB], exact <=max overlap, 40/60 marker at max+1)
+  [asymmetric] rc=0 stdout_bytes=8206 stdout_trunc=True stderr_bytes=10 stderr_trunc=False ok=True
+  [>64MiB dual-stream] rc=0 elapsed_s=0.236 stdout_bytes=73400338 (70.00 MiB) stderr_bytes=73400338 (70.00 MiB) peak_py_mem_mib=6.16 cur_py_mem_mib=2.00 ok=True
+  RESULT: PASS
+
+--- Check 5: Per-stream 40/60 bounded truncation [alpine] ---
+  unit_boundaries: PASS (clamping [1024, 64MiB], exact <=max overlap, 40/60 marker at max+1)
+  [asymmetric] rc=0 stdout_bytes=8206 stdout_trunc=True stderr_bytes=10 stderr_trunc=False ok=True
+  [>64MiB dual-stream] rc=0 elapsed_s=0.282 stdout_bytes=73400338 (70.00 MiB) stderr_bytes=73400338 (70.00 MiB) peak_py_mem_mib=6.21 cur_py_mem_mib=2.00 ok=True
+  RESULT: PASS
+
+--- Cleanup verification ---
+  added_resources={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  removed_preexisting={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  cleanup_check=PASS (zero leftovers, pre-existing bases and snapshots untouched)
+
+--- Summary ---
+  Check 5 (bounded_streams     ) [debian]: PASS
+  Check 5 (bounded_streams     ) [alpine]: PASS
+OVERALL: PASS
+
+[exit code: 0]

@@ -1,0 +1,32 @@
+$ python3 docs/evidence/0012-refactor-minimal-core/part1/prototype_podman_exec.py --check 1 --image both
+podman_bin=/home/mengyang/.local/opt/podman/bin/podman (podman version 6.1.3)
+btrfs=btrfs-progs v6.6.3 store=/home/mengyang/sprout-btrfs
+--- Check 1: Keepalive & fast teardown [debian: docker.io/library/python:3.11-slim] ---
+  start_elapsed_s=0.224 status=running pid=896794
+  mounts=[]
+  pid1_cmdline="/bin/sh -c trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"
+  exec_probe=rc=0 stdout='keepalive-ok'
+  podman_stop_elapsed_s=0.264 post_stop_state='exited 0 false'
+  rm_f_probe=rc=0 stdout='ready-for-rm' podman_rm_f_elapsed_s=0.282
+  RESULT: PASS
+
+--- Check 1: Keepalive & fast teardown [alpine: docker.io/library/alpine:3.20] ---
+  start_elapsed_s=0.216 status=running pid=897504
+  mounts=[]
+  pid1_cmdline="/bin/sh -c trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"
+  exec_probe=rc=0 stdout='keepalive-ok'
+  podman_stop_elapsed_s=0.283 post_stop_state='exited 0 false'
+  rm_f_probe=rc=0 stdout='ready-for-rm' podman_rm_f_elapsed_s=0.286
+  RESULT: PASS
+
+--- Cleanup verification ---
+  added_resources={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  removed_preexisting={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  cleanup_check=PASS (zero leftovers, pre-existing bases and snapshots untouched)
+
+--- Summary ---
+  Check 1 (keepalive           ) [debian]: PASS
+  Check 1 (keepalive           ) [alpine]: PASS
+OVERALL: PASS
+
+[exit code: 0]

@@ -1,0 +1,64 @@
+$ python3 docs/evidence/0012-refactor-minimal-core/part1/prototype_podman_exec.py --podman-bin /usr/bin/podman --check 3,4 --image both
+podman_bin=/usr/bin/podman (podman version 4.9.3)
+btrfs=btrfs-progs v6.6.3 store=/home/mengyang/sprout-btrfs
+--- Check 3: Exit codes, stream separation & dead/OOM disambiguation [debian] ---
+  exit_0: rc=0 stdout='zero-out\n' stderr=''
+  exit_7: rc=7 stdout='seven-out\n' stderr='seven-err\n'
+  signal_KILL: rc=137 (expected 137)
+  signal_TERM: rc=143 (expected 143)
+  stream_sep: rc=0 stdout='out-1\nout-utf8-你好\nout-2\n' stderr='err-1\nerr-utf8-世界\n'
+  cmd_exit_125_live: rc=125 stderr='cmd-125-err\n' container_state='running 0 false'
+  cmd_exit_255_live: rc=255 stderr='cmd-255-err\n' container_state='running 0 false'
+  exec_on_dead_ctr: rc=255 elapsed_s=0.292 stderr='Error: can only create exec sessions on running containers: container state improper' container_state='exited 137 false'
+  oom_exec_test: rc=137 container_state='running 0 false' conmon_oom_marker=False stderr=''
+  RESULT: PASS
+
+--- Check 3: Exit codes, stream separation & dead/OOM disambiguation [alpine] ---
+  exit_0: rc=0 stdout='zero-out\n' stderr=''
+  exit_7: rc=7 stdout='seven-out\n' stderr='seven-err\n'
+  signal_KILL: rc=137 (expected 137)
+  signal_TERM: rc=143 (expected 143)
+  stream_sep: rc=0 stdout='out-1\nout-utf8-你好\nout-2\n' stderr='err-1\nerr-utf8-世界\n'
+  cmd_exit_125_live: rc=125 stderr='cmd-125-err\n' container_state='running 0 false'
+  cmd_exit_255_live: rc=255 stderr='cmd-255-err\n' container_state='running 0 false'
+  exec_on_dead_ctr: rc=255 elapsed_s=0.327 stderr='Error: can only create exec sessions on running containers: container state improper' container_state='exited 137 false'
+  oom_exec_test: rc=137 container_state='running 0 false' conmon_oom_marker=False stderr=''
+  RESULT: PASS
+
+--- Check 4: Timeout & process-group kill [debian] (podman=/usr/bin/podman) ---
+  native_pgid_check: shell_pid=8 state=R ppid=8 pgrp=8 sid=8
+  kill_diagnostic: "kill\nls: cannot access '/bin/kill': No such file or directory\nls: cannot access '/usr/bin/kill': No such file or directory"
+  [primary/workload-A] timed_out=True elapsed_s=1.181 pgid=22 bg_pid='28' proc_state='DEAD'
+  [primary/workload-B] timed_out=True elapsed_s=1.138 pgid=47 ch_pid='53' gc_pid='54' ch=DEAD gc=DEAD
+  [primary/workload-C-pipe] timed_out=True elapsed_s=1.170 pgid=85 pipe_pid='93' proc_state='DEAD'
+  [primary/non-root-fd3-closed] rc=0 pgid=112 stdout='out-ok\nFD3_CLOSED'
+  [primary/non-root-timeout] timed_out=True elapsed_s=1.158 pgid=119 nr_pid='125' proc_state='DEAD'
+  [post-timeout] rc=0 stdout='post-timeout-healthy'
+  [fallback-comparison] rc=137 elapsed_s=1.125 fb_pid='157' proc_state='DEAD'
+  RESULT: PASS
+
+--- Check 4: Timeout & process-group kill [alpine] (podman=/usr/bin/podman) ---
+  native_pgid_check: shell_pid=8 state=R ppid=8 pgrp=8 sid=8
+  kill_diagnostic: 'kill\nls: /usr/bin/kill: No such file or directory\nlrwxrwxrwx    1 root     root            12 Apr 15  2026 /bin/kill -> /bin/busybox'
+  [primary/workload-A] timed_out=True elapsed_s=1.161 pgid=22 bg_pid='28' proc_state='DEAD'
+  [primary/workload-B] timed_out=True elapsed_s=1.131 pgid=47 ch_pid='53' gc_pid='54' ch=DEAD gc=DEAD
+  [primary/workload-C-pipe] timed_out=True elapsed_s=1.180 pgid=85 pipe_pid='93' proc_state='DEAD'
+  [primary/non-root-fd3-closed] rc=0 pgid=112 stdout='out-ok\nFD3_CLOSED'
+  [primary/non-root-timeout] timed_out=True elapsed_s=1.151 pgid=119 nr_pid='125' proc_state='DEAD'
+  [post-timeout] rc=0 stdout='post-timeout-healthy'
+  [fallback-comparison] rc=137 elapsed_s=1.147 fb_pid='158' proc_state='ALIVE'
+  RESULT: PASS
+
+--- Cleanup verification ---
+  added_resources={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  removed_preexisting={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  cleanup_check=PASS (zero leftovers, pre-existing bases and snapshots untouched)
+
+--- Summary ---
+  Check 3 (exit_streams        ) [debian]: PASS
+  Check 3 (exit_streams        ) [alpine]: PASS
+  Check 4 (timeout_pgid        ) [debian]: PASS
+  Check 4 (timeout_pgid        ) [alpine]: PASS
+OVERALL: PASS
+
+[exit code: 0]

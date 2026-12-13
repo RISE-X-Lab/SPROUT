@@ -1,0 +1,28 @@
+$ python3 docs/evidence/0012-refactor-minimal-core/part1/prototype_podman_exec.py --check 6 --image both
+podman_bin=/home/mengyang/.local/opt/podman/bin/podman (podman version 6.1.3)
+btrfs=btrfs-progs v6.6.3 store=/home/mengyang/sprout-btrfs
+--- Check 6: Offline container & live network toggle [debian] ---
+  [initial-offline] exec_rc=0 exec_out='offline-exec-ok' egress='offline' (0.149s)
+  [toggle-connect-1] toggle_s=0.085 exec_rc=0 egress='online' (0.130s)
+  [toggle-disconnect] toggle_s=0.134 exec_rc=0 egress='offline' (0.115s)
+  [toggle-connect-2] toggle_s=0.088 egress='online' (0.132s)
+  RESULT: PASS
+
+--- Check 6: Offline container & live network toggle [alpine] ---
+  [initial-offline] exec_rc=0 exec_out='offline-exec-ok' egress='offline' (0.159s)
+  [toggle-connect-1] toggle_s=0.093 exec_rc=0 egress='online' (0.118s)
+  [toggle-disconnect] toggle_s=0.111 exec_rc=0 egress='offline' (0.164s)
+  [toggle-connect-2] toggle_s=0.087 egress='online' (0.118s)
+  RESULT: PASS
+
+--- Cleanup verification ---
+  added_resources={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  removed_preexisting={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  cleanup_check=PASS (zero leftovers, pre-existing bases and snapshots untouched)
+
+--- Summary ---
+  Check 6 (offline_network     ) [debian]: PASS
+  Check 6 (offline_network     ) [alpine]: PASS
+OVERALL: PASS
+
+[exit code: 0]

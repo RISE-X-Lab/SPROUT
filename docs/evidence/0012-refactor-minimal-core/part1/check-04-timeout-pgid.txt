@@ -1,0 +1,38 @@
+$ python3 docs/evidence/0012-refactor-minimal-core/part1/prototype_podman_exec.py --check 4 --image both
+podman_bin=/home/mengyang/.local/opt/podman/bin/podman (podman version 6.1.3)
+btrfs=btrfs-progs v6.6.3 store=/home/mengyang/sprout-btrfs
+--- Check 4: Timeout & process-group kill [debian] (podman=/home/mengyang/.local/opt/podman/bin/podman) ---
+  native_pgid_check: shell_pid=8 state=R ppid=8 pgrp=8 sid=8
+  kill_diagnostic: "kill\nls: cannot access '/bin/kill': No such file or directory\nls: cannot access '/usr/bin/kill': No such file or directory"
+  [primary/workload-A] timed_out=True elapsed_s=1.151 pgid=22 bg_pid='28' proc_state='DEAD'
+  [primary/workload-B] timed_out=True elapsed_s=1.146 pgid=47 ch_pid='53' gc_pid='54' ch=DEAD gc=DEAD
+  [primary/workload-C-pipe] timed_out=True elapsed_s=1.150 pgid=85 pipe_pid='93' proc_state='DEAD'
+  [primary/non-root-fd3-closed] rc=0 pgid=112 stdout='out-ok\nFD3_CLOSED'
+  [primary/non-root-timeout] timed_out=True elapsed_s=1.146 pgid=119 nr_pid='125' proc_state='DEAD'
+  [post-timeout] rc=0 stdout='post-timeout-healthy'
+  [fallback-comparison] rc=137 elapsed_s=1.136 fb_pid='157' proc_state='DEAD'
+  RESULT: PASS
+
+--- Check 4: Timeout & process-group kill [alpine] (podman=/home/mengyang/.local/opt/podman/bin/podman) ---
+  native_pgid_check: shell_pid=8 state=R ppid=8 pgrp=8 sid=8
+  kill_diagnostic: 'kill\nls: /usr/bin/kill: No such file or directory\nlrwxrwxrwx    1 root     root            12 Apr 15  2026 /bin/kill -> /bin/busybox'
+  [primary/workload-A] timed_out=True elapsed_s=1.165 pgid=22 bg_pid='28' proc_state='DEAD'
+  [primary/workload-B] timed_out=True elapsed_s=1.152 pgid=47 ch_pid='53' gc_pid='54' ch=DEAD gc=DEAD
+  [primary/workload-C-pipe] timed_out=True elapsed_s=1.149 pgid=86 pipe_pid='94' proc_state='DEAD'
+  [primary/non-root-fd3-closed] rc=0 pgid=113 stdout='out-ok\nFD3_CLOSED'
+  [primary/non-root-timeout] timed_out=True elapsed_s=1.147 pgid=120 nr_pid='126' proc_state='DEAD'
+  [post-timeout] rc=0 stdout='post-timeout-healthy'
+  [fallback-comparison] rc=137 elapsed_s=1.113 fb_pid='159' proc_state='ALIVE'
+  RESULT: PASS
+
+--- Cleanup verification ---
+  added_resources={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  removed_preexisting={'containers': [], 'networks': [], 'sandboxes': [], 'snapshots': [], 'bases': []}
+  cleanup_check=PASS (zero leftovers, pre-existing bases and snapshots untouched)
+
+--- Summary ---
+  Check 4 (timeout_pgid        ) [debian]: PASS
+  Check 4 (timeout_pgid        ) [alpine]: PASS
+OVERALL: PASS
+
+[exit code: 0]
