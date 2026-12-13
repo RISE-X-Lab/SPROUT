@@ -410,10 +410,15 @@ class ProtoSandbox:
         if pgid_via_fd3:
             r_fd, w_fd = os.pipe()
             podman_args += ["--preserve-fds", "1", self.sandbox_id]
-            # Start a fresh session/process-group, report container PGID on FD 3, close FD 3,
-            # then exec the user's shell command so the shell inherits the PGID.
-            inner = f'printf "%s\\n" "$$" >&3; exec 3>&-; exec {shlex.quote(chosen_shell)} -c {shlex.quote(command)}'
-            podman_args += ["setsid", "/bin/sh", "-c", inner]
+            # `runc exec` already starts the exec'd process in its own session and process group
+            # (pid == pgrp == sid > 1). Calling `setsid` without `-w` forks and detaches, and
+            # busybox `setsid` has no `-w`. Instead, report `$$` directly on FD 3, close FD 3 so
+            # children never inherit it, and `exec` the target shell in-place (preserving PGID).
+            inner = (
+                f'printf "%s\\n" "$$" >&3; exec 3>&-; '
+                f'exec {shlex.quote(chosen_shell)} -c {shlex.quote(command)}'
+            )
+            podman_args += ["/bin/sh", "-c", inner]
             if w_fd == 3:
                 spawn_argv = podman_args
                 pass_fds = (3,)
@@ -466,7 +471,7 @@ class ProtoSandbox:
                     pgid = await asyncio.wait_for(pgid_task, timeout=0.5)
                 except TimeoutError:
                     pgid_task.cancel()
-            if pgid is not None:
+            if pgid is not None and pgid > 1:
                 if kill_via_sh_builtin:
                     kill_argv = [
                         self.podman_bin,
@@ -782,24 +787,29 @@ async def check_3_exit_streams(podman_bin: str, store: Path, image_key: str) -> 
         ):
             passed = False
 
-        # 3e: in-container command returning 125 while container is running
-        r_125_live = await sb.exec("echo cmd-125-err >&2; exit 125")
+        # 3e: in-container commands returning 125 and 255 while container is running
+        r_125_live = await sb.exec("echo cmd-125-err >&2; exit 125", pgid_via_fd3=True)
+        r_255_live = await sb.exec("echo cmd-255-err >&2; exit 255", pgid_via_fd3=True)
         st_live = await sb.state()
         lines.append(
             f"  cmd_exit_125_live: rc={r_125_live.exit_code} stderr={r_125_live.stderr!r} container_state={st_live!r}"
         )
-        if r_125_live.exit_code != 125 or not st_live.startswith("running "):
+        lines.append(
+            f"  cmd_exit_255_live: rc={r_255_live.exit_code} stderr={r_255_live.stderr!r} container_state={st_live!r}"
+        )
+        if r_125_live.exit_code != 125 or r_255_live.exit_code != 255 or not st_live.startswith("running "):
             passed = False
 
-        # 3f: podman exec against a stopped/killed container -> disambiguated by inspect state!
+        # 3f: podman exec against a stopped/killed container (with pgid_via_fd3=True) -> no hang, disambiguated by inspect state!
         await run_host([podman_bin, "kill", sb.sandbox_id], cwd=store)
-        r_dead = await sb.exec("echo should-not-run")
+        r_dead = await sb.exec("echo should-not-run", pgid_via_fd3=True)
         st_dead = await sb.state()
         lines.append(
-            f"  exec_on_dead_ctr: rc={r_dead.exit_code} stderr={r_dead.stderr.strip()!r} container_state={st_dead!r}"
+            f"  exec_on_dead_ctr: rc={r_dead.exit_code} elapsed_s={r_dead.elapsed_s:.3f} "
+            f"stderr={r_dead.stderr.strip()!r} container_state={st_dead!r}"
         )
-        # Disambiguation check: exit code is 125/126 (non-zero podman error) AND container state is NOT running
-        if r_dead.exit_code == 0 or st_dead.startswith("running "):
+        # Disambiguation check: exit code is in (125, 255) AND container state is NOT running
+        if r_dead.exit_code not in (125, 255) or st_dead.startswith("running "):
             passed = False
     finally:
         await sb.cleanup()
@@ -846,11 +856,21 @@ async def check_4_timeout_pgid(podman_bin: str, store: Path, image_key: str) -> 
     try:
         await sb.start()
 
-        # Diagnostic check: does external `kill` binary exist in container?
-        ext_kill = await sb.exec("command -v kill && ls -l /bin/kill /usr/bin/kill 2>&1 || true", shell="/bin/sh")
+        # Diagnostic check 1: confirm native OCI exec process is its own PGID & SID leader (> 1)
+        pgrp_chk = await sb.exec(
+            'pid=$$; stat=$(cat /proc/self/stat); after=${stat#*) }; '
+            'set -- $after; echo "shell_pid=$pid state=$1 ppid=$2 pgrp=$3 sid=$4"',
+            shell="/bin/sh",
+        )
+        lines.append(f"  native_pgid_check: {pgrp_chk.stdout.strip()}")
+
+        # Diagnostic check 2: does external `kill` binary exist in container?
+        ext_kill = await sb.exec(
+            "command -v kill && ls -l /bin/kill /usr/bin/kill 2>&1 || true", shell="/bin/sh"
+        )
         lines.append(f"  kill_diagnostic: {ext_kill.stdout.strip()!r}")
 
-        # Test 4a: Primary mechanism (setsid + --preserve-fds 1 FD 3 + /bin/sh -c "kill -KILL -<pgid>")
+        # Test 4a: Primary mechanism (native OCI session/PGID + --preserve-fds 1 FD 3 + /bin/sh -c "kill -KILL -<pgid>")
         # Workload A: Spec exact command `sleep 300 & echo $! > /tmp/bg.pid; wait`
         r_a = await sb.exec(
             "sleep 300 & echo $! > /tmp/bg.pid; wait",
@@ -871,6 +891,7 @@ async def check_4_timeout_pgid(podman_bin: str, store: Path, image_key: str) -> 
             not r_a.timed_out
             or r_a.elapsed_s > 3.0
             or r_a.pgid is None
+            or r_a.pgid <= 1
             or not bg_pid.isdigit()
             or bg_alive.stdout.strip() != "DEAD"
         ):
@@ -884,24 +905,89 @@ async def check_4_timeout_pgid(podman_bin: str, store: Path, image_key: str) -> 
             pgid_via_fd3=True,
             kill_via_sh_builtin=True,
         )
-        pids_res = await sb.exec("echo ch=$(cat /tmp/ch.pid) gc=$(cat /tmp/gc.pid)")
         ch_pid = (await sb.exec("cat /tmp/ch.pid")).stdout.strip()
         gc_pid = (await sb.exec("cat /tmp/gc.pid")).stdout.strip()
         ch_state = (await sb.exec(f"test -d /proc/{shlex.quote(ch_pid)} && echo ALIVE || echo DEAD")).stdout.strip()
         gc_state = (await sb.exec(f"test -d /proc/{shlex.quote(gc_pid)} && echo ALIVE || echo DEAD")).stdout.strip()
         lines.append(
             f"  [primary/workload-B] timed_out={r_b.timed_out} elapsed_s={r_b.elapsed_s:.3f} "
-            f"pgid={r_b.pgid} {pids_res.stdout.strip()} ch={ch_state} gc={gc_state}"
+            f"pgid={r_b.pgid} ch_pid={ch_pid!r} gc_pid={gc_pid!r} ch={ch_state} gc={gc_state}"
         )
         if (
             not r_b.timed_out
             or r_b.elapsed_s > 3.0
             or r_b.pgid is None
+            or r_b.pgid <= 1
             or ch_state != "DEAD"
             or gc_state != "DEAD"
         ):
             passed = False
             lines.append("  FAIL: primary mechanism failed Workload B (grandchild / SIGTERM trap)")
+
+        # Test 4c: Primary mechanism with pipeline holding stdout open (`sleep 300 | cat`)
+        r_c = await sb.exec(
+            "(sleep 300 & echo $! > /tmp/pipe_sleep.pid; wait) | cat",
+            timeout=1.0,
+            pgid_via_fd3=True,
+            kill_via_sh_builtin=True,
+        )
+        pipe_pid = (await sb.exec("cat /tmp/pipe_sleep.pid")).stdout.strip()
+        pipe_state = (
+            await sb.exec(f"test -d /proc/{shlex.quote(pipe_pid)} && echo ALIVE || echo DEAD")
+        ).stdout.strip()
+        lines.append(
+            f"  [primary/workload-C-pipe] timed_out={r_c.timed_out} elapsed_s={r_c.elapsed_s:.3f} "
+            f"pgid={r_c.pgid} pipe_pid={pipe_pid!r} proc_state={pipe_state!r}"
+        )
+        if (
+            not r_c.timed_out
+            or r_c.elapsed_s > 3.0
+            or r_c.pgid is None
+            or r_c.pgid <= 1
+            or pipe_state != "DEAD"
+        ):
+            passed = False
+            lines.append("  FAIL: primary mechanism failed Workload C (pipeline holding stdout)")
+
+        # Test 4d: Primary mechanism under non-root user (`-u nobody`) + FD 3 isolation check
+        r_fd3_closed = await sb.exec(
+            "echo out-ok; (echo leak >&3) 2>/dev/null && echo FD3_OPEN || echo FD3_CLOSED",
+            user="nobody",
+            cwd="/tmp",
+            timeout=5.0,
+            pgid_via_fd3=True,
+        )
+        r_nonroot = await sb.exec(
+            "sleep 300 & echo $! > /tmp/nr_bg.pid; wait",
+            user="nobody",
+            cwd="/tmp",
+            timeout=1.0,
+            pgid_via_fd3=True,
+            kill_via_sh_builtin=True,
+        )
+        nr_pid = (await sb.exec("cat /tmp/nr_bg.pid")).stdout.strip()
+        nr_state = (
+            await sb.exec(f"test -d /proc/{shlex.quote(nr_pid)} && echo ALIVE || echo DEAD")
+        ).stdout.strip()
+        lines.append(
+            f"  [primary/non-root-fd3-closed] rc={r_fd3_closed.exit_code} pgid={r_fd3_closed.pgid} "
+            f"stdout={r_fd3_closed.stdout.strip()!r}"
+        )
+        lines.append(
+            f"  [primary/non-root-timeout] timed_out={r_nonroot.timed_out} elapsed_s={r_nonroot.elapsed_s:.3f} "
+            f"pgid={r_nonroot.pgid} nr_pid={nr_pid!r} proc_state={nr_state!r}"
+        )
+        if (
+            r_fd3_closed.exit_code != 0
+            or "FD3_CLOSED" not in r_fd3_closed.stdout
+            or not r_nonroot.timed_out
+            or r_nonroot.elapsed_s > 3.0
+            or r_nonroot.pgid is None
+            or r_nonroot.pgid <= 1
+            or nr_state != "DEAD"
+        ):
+            passed = False
+            lines.append("  FAIL: primary mechanism failed non-root user check")
 
         # Verify container still healthy after timeout kills
         healthy = await sb.exec("echo post-timeout-healthy")
@@ -909,7 +995,7 @@ async def check_4_timeout_pgid(podman_bin: str, store: Path, image_key: str) -> 
         if healthy.exit_code != 0 or healthy.stdout.strip() != "post-timeout-healthy":
             passed = False
 
-        # Test 4c (informational comparison): Fallback `timeout` utility behavior
+        # Test 4e (informational comparison): Fallback `timeout` utility behavior
         fb_cmd = (
             f"timeout -k 2 -s KILL 1 {cfg['shell']} -c 'sleep 300 & echo $! > /tmp/fb.pid; wait'"
             if image_key == "debian"
