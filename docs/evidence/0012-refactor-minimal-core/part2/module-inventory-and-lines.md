@@ -1,7 +1,7 @@
 # ADR-0012 Part 2: Module Inventory and `src/` Line Counts
 
 - **Baseline**: `origin/refactor` (`199851eff06f1cdc9ba67332a94054c5a2147e58`)
-- **Code commit**: `0873d4a` (`feat/0012-refactor-minimal-core-part2`)
+- **Code commit**: `cf947a9` (`feat/0012-refactor-minimal-core-part2`)
 - **Total `src/` size**: `145` modules / `28,244` lines → `30` modules / `4,136` lines (`-115` modules, `-24,108` lines, `-85.4%`)
 
 ## Package Summary (Before vs After)
@@ -25,7 +25,7 @@
 
 ## Renamed and Moved Modules (ADR-0012 E21)
 
-| Before (`199851e`) | After (`0873d4a`) | Scope Note |
+| Before (`199851e`) | After (`cf947a9`) | Scope Note |
 | --- | --- | --- |
 | `src/sprout/worker/gateway/{__init__,auth,completions,routing,server}.py` | `src/sprout/gateway/` | Imports updated; `endpoint()` inlined into `routing.py`; `completions.py` kept (ADR-0011 E3) |
 | `src/sprout/contract/sampling.py::endpoint` | `src/sprout/gateway/routing.py::endpoint` | Inlined directly into `routing.py` |

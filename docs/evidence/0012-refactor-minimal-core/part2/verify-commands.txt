@@ -1,4 +1,16 @@
-Code commit: 0873d4a (branch: feat/0012-refactor-minimal-core-part2)
+Code commit: cf947a9 (branch: feat/0012-refactor-minimal-core-part2)
+
+$ echo '{}' > src/sprout/run/defaults.json && git add -N src/sprout/run/defaults.json && gate/checks/src_layout.py
+src/sprout/run/defaults.json: not Python source (only .py files belong in src/)
+[exit code: 1]
+(temporary src/sprout/run/defaults.json reset and removed after check)
+
+$ git grep -n -E 'sprout\.worker|resources/' -- gate/ src/sprout_sandbox/podman_pool.py src/sprout_sandbox/podman_containers.py
+[exit code: 1]
+
+$ python3 -c "import sprout.run.sweep; from sprout.run.reap import PodmanClient; print(sprout.run.sweep.sweep.__name__, PodmanClient.__name__)"
+sweep PodmanClient
+[exit code: 0]
 
 $ ./gate/run.sh
 gate: pass  gate/checks/comment_length.py
@@ -23,7 +35,7 @@ $ python3 -m pytest -q
 ........................................................................ [100%]
 =============================== warnings summary ===============================
 [...]
-542 passed, 34 skipped, 3 warnings in 131.90s (0:02:11)
+542 passed, 34 skipped, 3 warnings in 131.43s (0:02:11)
 [exit code: 0]
 
 $ python3 ops/contracts/ci_check.py --slot harbor
@@ -82,20 +94,9 @@ $ python3 ops/contracts/ci_check.py --slot harbor
 49 checks, 0 failures, 0 skipped
 [exit code: 0]
 
-$ python3 -m pytest tests/repo/test_layering.py -v
-[...]
-collecting ... collected 8 items
-
-tests/repo/test_layering.py::test_each_package_imports_only_the_packages_below_it[sprout_sandbox] PASSED [ 12%]
-tests/repo/test_layering.py::test_each_package_imports_only_the_packages_below_it[sprout] PASSED [ 25%]
-tests/repo/test_layering.py::test_each_package_imports_only_the_packages_below_it[run] PASSED [ 37%]
-tests/repo/test_layering.py::test_each_package_imports_only_the_packages_below_it[gateway] PASSED [ 50%]
-tests/repo/test_layering.py::test_each_package_imports_only_the_packages_below_it[harbor] PASSED [ 62%]
-tests/repo/test_layering.py::test_each_package_under_src_sprout_has_a_row_in_the_layering_table PASSED [ 75%]
-tests/repo/test_layering.py::test_importing_the_run_package_loads_no_other_module PASSED [ 87%]
-tests/repo/test_layering.py::test_removed_packages_are_absent_and_unimported PASSED [100%]
-
-============================== 8 passed in 0.07s ===============================
+$ python3 -m pytest tests/repo/test_layering.py tests/ops/test_gate.py tests/run/test_cleanup_commands.py tests/run/test_podman_client.py tests/run/test_doctor.py -q
+........................................................................ [100%]
+72 passed in 2.70s
 [exit code: 0]
 
 $ gh pr list --repo RISE-X-Lab/SPROUT --state all --base main --search "ADR-0012 in:title"
