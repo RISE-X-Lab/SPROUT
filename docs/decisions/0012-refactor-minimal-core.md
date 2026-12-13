@@ -1,6 +1,6 @@
 # ADR-0012: A minimal snapshot and resume core for Harbor, on a separate `refactor` branch
 
-Status: Proposed · Stage: spec · Date: 2026-12-13
+Status: Proposed · Stage: ready · Date: 2026-12-13
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -10,7 +10,7 @@ Status: Proposed · Stage: spec · Date: 2026-12-13
 **What changes vs. today**
 | Stays | Moves out | Dropped | New |
 | --- | --- | --- | --- |
-| Harbor, OpenHands, Podman, btrfs; microVM, mini-swe-agent (D3–D5) | Only on `main`: worker, Run Store, review, search, experiments, graders, RL | Go runtime, own harness, multi-agent | `sprout snapshots`, `resume`, `sweep`, `doctor`, `reap` |
+| Harbor, OpenHands, Podman, btrfs | Only on `main`: worker, Run Store, review, search, experiments, graders, RL; microVM, mini-swe-agent (D3–D5) | Go runtime, own harness, multi-agent | `sprout snapshots`, `resume`, `sweep`, `doctor`, `reap` |
 
 **Decisions**
 - D1 [DECIDE] Build this on `refactor` (5–9.5 days), replacing ADR-0009? (Source: EM)
@@ -93,12 +93,13 @@ Effort deltas of the options that are not recommended, one line each (Source: En
 - E33 → D5: `round one`: add `SproutMiniSweAgent`, a subclass of Harbor's `MiniSWEAgent`, with a persistence runner in the sandbox (E9), route `OPENAI_BASE_URL` through `GatewayServer` and `StepCheckpointPolicy`, extend `sprout resume`, pin `MiniSWEAgent` in `ops/contracts/harbor.yaml`, and add unit and live tests (UC-6, C12). +2–3 days.
 - E34 → D6: `checkout only`: drop `tests/packaging/test_wheel.py` (C6) and the separate wheel check without Go. `sprout` runs only from an editable checkout. `pyproject.toml` still drops the removed extras and `force-include` in steps 2 and 3. −0.5 day (in step 4).
 - E35 → D7: `round one`: extend `GatewayServer` (`src/sprout/worker/gateway/server.py:345-353`, which is `src/sprout/gateway/server.py` after step 2) to keep redacted request and response bodies (with the key redaction of ADR-0011), and add a sixth subcommand `sprout export` (C4 grows from 5 to 6 commands) that joins the lineage of resumed trials, with unit and live tests. +1.5–2.5 days.
+- E36 → D1, D4: PM-SPROUT's [UC 确认] of 2026-12-13 (quoted): UC-1 to UC-8 「合理」, 「缺少的 use case：无」. On a `sprout resume` check before the start for an assistant message at the final step of an ended trial: 「**不作为 UC-8 的硬性要求**，运行后由 ADR-0013 C8 报错已满足 UC-8」; EM leaves it out of this round (fewer special branches). On D4: removing microVM code from `refactor` 「在用户在 D4 明确拍板同意的前提下，对 UC-6 用户可以接受」, because `MicroVMPool` needs `sprout-runtime` (E24) and `main` keeps it.
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
 
 The PM confirmed UC-1 to UC-8. Their parameters are copied from the PM's requests of 2026-12-12 (UC-1 to UC-6) and 2026-12-13 (UC-7, UC-8). "Step <n>" is a step in E3.
-The test paths after each → are from the Engineer's spec (Source: Engineer). The PM checks the UC lines again with these test paths before Stage ready. The spec's behavior changes map to these lines (Source: Engineer): B1 to C7, B2 to C8, B3 to C9, B4 to C10, B5 to C11, B6 to C13, B7 to C14 and B8 to C6. UC-6 (C12) leaves this ADR with the recommended options of D4 and D5.
+The test paths after each → are from the Engineer's spec (Source: Engineer). The PM confirmed the UC lines again with these test paths on 2026-12-13 (E36). The spec's behavior changes map to these lines (Source: Engineer): B1 to C7, B2 to C8, B3 to C9, B4 to C10, B5 to C11, B6 to C13, B7 to C14 and B8 to C6. UC-6 (C12) leaves this ADR with the recommended options of D4 and D5.
 
 - C1: `refactor` has no `runtime/` directory, and no file in `src/` or `pyproject.toml` names `sprout-runtime` → test: missing, added by step 3 (`tests/repo/test_no_runtime.py`)
 - C2: No module in `src/` imports `sprout.worker`, `sprout.runstore`, `sprout.services`, `sprout.search`, `sprout.eval` or `sprout.rl_driver`, and these directories do not exist → test: missing, added by step 2 (`tests/repo/test_layering.py::test_removed_packages_are_absent_and_unimported`)
