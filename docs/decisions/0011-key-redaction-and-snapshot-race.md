@@ -5,12 +5,12 @@ Status: Proposed · Stage: draft · Date: 2026-12-12
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
 
-**Positioning / change (one sentence).** Two core repairs: the sandbox no longer receives the provider's key from a relayed error, and a step no longer loses its snapshot because a background process deletes files.
+**Positioning / change (one sentence).** Two core repairs: the sandbox and the journal no longer receive the provider's key from an error, and a step no longer loses its snapshot because a background process deletes files.
 
 **What changes vs. today**
 | Stays | Moves out | Dropped | New |
 | --- | --- | --- | --- |
-| The journal hides the key. Sprout refuses a snapshot that would miss files. | Nothing | The exception about the key in the Harbor guide | The agent also gets the error without the key. Sprout takes the snapshot first, then checks that copy. |
+| The journal hides a key that a provider repeats. Sprout refuses a snapshot that would miss files. | Nothing | The exception about the key in the Harbor guide | No error shows the key, from a provider or from Sprout. Sprout takes the snapshot first, then checks that copy. |
 
 **Decisions**
 - D1 [DECIDE] Do we make both repairs now, in one pull request (0.5–1 day)? (Source: EM)
@@ -21,7 +21,7 @@ Status: Proposed · Stage: draft · Date: 2026-12-12
 - D5 [FYI] The snapshot repair helps a person who resumes from a step while a build, an install or a service runs in the background. In one test, 2 of 123 steps had no snapshot. (Source: Repro Reviewer)
 - D6 [FYI] The work starts after PR #5 merges, because it deletes a paragraph that PR #5 adds. (Source: EM)
 - D7 [FYI] Two limits stay. Sprout hides only the complete key, not a masked or encoded one. Trial files that exist today do not change. (Source: EM)
-- D8 [FYI] We found a second leak. If the key contains a line break, Sprout's own error message shows the key to the sandbox and the journal. This ADR does not repair it. The PM must first judge the use case. (Source: EM)
+- D8 [FYI] The key repair covers two cases. The provider repeats the key in its error. Or the key contains a line break, for example from a secret file, and Sprout's own error shows it. In the second case the request still fails, with a readable reason. (Source: PM)
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 6b73b753d27d1829630f0f840e11d749f4f49dac -->
@@ -45,16 +45,15 @@ https://github.com/RISE-X-Lab/SPROUT/pull/5#issuecomment-7663208872.
 - E13 → D4: A run of the gateway at this commit, with a fake provider that answers 401 and repeats the key: the agent's body had the full key, and the journal had `[redacted]`. The review, finding 7, found the key in `result.json`, `exception.txt` and `agent/openhands_sdk.txt` of the trial.
 - E14 → D5: The review, finding 2: 121 of 123 steps had a snapshot while a background process copied and deleted a directory. An earlier run lost 1 of 83 snapshots, and 1 of 40 during `pip install --force-reinstall`. The failed steps correctly had an empty snapshot ID.
 - E15 → D6: `docs/HARBOR_PLUGIN.md:142-145` at commit `8af8dd3` (PR #5) has the paragraph that starts with "There is one exception". ADR-0010 C18 does not let PR #5 change `src/sprout_sandbox/` or the gateway. PR #5 also changes `tests/sprout_sandbox/test_podman_live.py`, which C5 extends.
-- E16 → D8: A run of the gateway at this commit with a key that ends in a line break: `httpx` refused the header before it sent a request. `src/sprout/worker/gateway/server.py:261-269` put the text of that exception, with the full key, into the journal and into the 502 body for the agent. Until a repair of this case, the sentence in the Harbor guide that Sprout does not put the key into the sandbox is not correct for such a key.
+- E16 → D8: A run of the gateway at this commit with a key that ends in a line break: `httpx` refused the header before it sent a request. `src/sprout/worker/gateway/server.py:261-269` put the text of that exception, with the full key, into the journal and into the 502 body for the agent. The text shows the line break as an escape, so a replacement of the exact key value does not match. The repair must also match the key without the line break.
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
 
-UC-1 is the use case of ADR-0010. The PM gave UC-11 to another case in the review of PR #5. UC-12 is
-new: the PM confirmed it, and the EM gave it the next free
-number. "Added" and "extended" name the work of the ADR-0011 pull request.
+UC-1 is the use case of ADR-0010. The PM gave UC-11 to another case in the review of PR #5. UC-12 and
+UC-13 are new. The PM confirmed UC-1, UC-12 and UC-13 for this ADR, with their parameters. "Added" and "extended" name the work of the ADR-0011 pull request.
 
-- C1 (UC-12, confirmed by the PM): An AI researcher or evaluation engineer who uses Harbor and SPROUT to connect to an OpenAI-compatible model endpoint, and who debugs or shares the trial directory after a failure, when the upstream provider repeats the full API key in its error response. The PM gave no parameters. From the review: status 401 and the body `{"error": {"message": "Incorrect API key provided: <key>"}}`. From E3: the same error in a body with status 200. Expected: the agent gets the same status and body, with `[redacted]` in place of the key → `tests/worker/gateway/test_server.py` (test: missing, added by the ADR-0011 pull request)
+- C1 (UC-12, confirmed by the PM): An AI researcher or evaluation engineer who uses Harbor and SPROUT to connect to an OpenAI-compatible model endpoint, and who debugs or shares the trial directory after a failure, when the upstream provider repeats the full API key in its error response. Parameters: `api_key: "sk-FAKE-provider-key-0123456789"`, `upstream_status: [401, 200]`, `upstream_body: {"error": {"message": "Incorrect API key provided: sk-FAKE-provider-key-0123456789"}}`. Expected: the agent gets the same status and body, with `[redacted]` in place of the key → `tests/worker/gateway/test_server.py` (test: missing, added by the ADR-0011 pull request)
 - C2 (UC-12, confirmed by the PM): The trial directory of such a failure does not contain the key. Parameters: the commands of finding 7 in the review, with its fake model in the scenario `echo-key` → the commands and their output in the ADR-0011 pull request. `grep -rlF "$LLM_API_KEY" out/key` prints nothing
 - C3: A provider's body without the key reaches the agent byte for byte, with its status and its headers → `tests/worker/gateway/test_server.py::test_the_providers_status_body_and_headers_come_back_to_the_agent`
 - C4: The journal record of a provider's error keeps its detail and does not contain the key → `tests/worker/gateway/test_server.py::test_a_provider_error_is_journaled_with_its_detail_and_without_the_route_key`
@@ -65,3 +64,4 @@ number. "Added" and "extended" name the work of the ADR-0011 pull request.
 - C9: The Harbor guide no longer has the exception about the key → `git grep -n "There is one exception" docs/HARBOR_PLUGIN.md` in the ADR-0011 pull request prints nothing
 - C10: The task queue does not change → `git diff --stat origin/main...HEAD -- src/sprout/runstore src/sprout/worker/manager.py src/sprout/worker/attempts.py` in the ADR-0011 pull request prints nothing
 - C11: The time of a snapshot is known before the merge. Parameters: `ops/bench_snapshots.py --backend podman`, one image with at least 100k inodes, before and after the change → both outputs in the ADR-0011 pull request
+- C12 (UC-13, confirmed by the PM): An AI researcher or evaluation engineer who uses Harbor and SPROUT to connect to an OpenAI-compatible model endpoint reads `LLM_API_KEY` from a secret file or an environment variable, and its value ends in a line break. The model request fails, and they read the error, or debug or share the trial directory and the journal. Parameters: `api_key: "sk-FAKE-provider-key-0123456789\n"`, `upstream_url: "http://127.0.0.1:28461/v1"`, `model: "openai/scripted"`. Expected: the provider gets 0 requests. The gateway answers 502 with `error.type` `api_error`, and the journal has an event with status `upstream_error`. The message keeps a readable reason, for example `Illegal header value`, with `[redacted]` in place of the key. No response, trial file or journal contains the key, with or without its line break → `tests/worker/gateway/test_server.py` (test: missing, added by the ADR-0011 pull request), and for the trial files, the commands and their output in the ADR-0011 pull request
