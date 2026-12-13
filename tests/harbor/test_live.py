@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
@@ -51,6 +52,8 @@ REPLIES = [
     terminal_reply("printf 'ready\\n' > /app/answer.txt"),
     last_reply(),
 ]
+#: What a trial that resumes from step 2 asks for: the third reply of ``REPLIES``, and the last one.
+RESUMED_REPLIES = REPLIES[2:]
 #: The files of ``/app`` in the snapshot of each step.
 FILES_OF_STEP = {
     1: {"one.txt"},
@@ -83,12 +86,15 @@ class OpenHandsTrial:
         return [record for record in records if record["type"] == "checkpoint.captured"]
 
     def snapshot(self, step: int) -> Path:
-        return self.store / "snapshots" / self.checkpoints[step - 1]["snapshot_id"]
+        [snapshot_id] = [c["snapshot_id"] for c in self.checkpoints if c["step"] == step]
+        return self.store / "snapshots" / snapshot_id
 
 
-def openhands_trial(output: Path, *, task: Path, store: Path) -> OpenHandsTrial:
-    """The trial that ``harbor trial start`` runs on ``task`` with a model that answers ``REPLIES``."""
-    with chat_server(REPLIES) as model:
+def openhands_trial(
+    output: Path, *, task: Path, store: Path, replies: list[Any] = REPLIES, options: tuple[str, ...] = ()
+) -> OpenHandsTrial:
+    """The trial that ``harbor trial start`` runs on ``task`` with a model that answers ``replies``."""
+    with chat_server(replies) as model:
         command = [
             str(Path(sys.executable).with_name("harbor")), "trial", "start",
             "--path", str(task),
@@ -100,6 +106,7 @@ def openhands_trial(output: Path, *, task: Path, store: Path) -> OpenHandsTrial:
             "--model", "openai/scripted",
             "--trials-dir", str(output),
             "--trial-name", "openhands",
+            *options,
         ]  # fmt: skip
         environment = {**os.environ, "LLM_API_KEY": PROVIDER_KEY, "LLM_BASE_URL": model.url + "/v1"}
         run = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=900)
@@ -119,6 +126,37 @@ def live_store() -> Iterator[Path]:
 @pytest.fixture(scope="module")
 def trial(live_store: Path, tmp_path_factory: pytest.TempPathFactory) -> OpenHandsTrial:
     return openhands_trial(tmp_path_factory.mktemp("openhands"), task=HARBOR_SHELL_TASK, store=live_store)
+
+
+def separate_verifier_task(directory: Path) -> Path:
+    """A copy of the fixture task whose verifier gets ``/app/answer.txt`` in a container of its own."""
+    task = Path(shutil.copytree(HARBOR_SHELL_TASK, directory / "shell-task"))
+    config = (task / "task.toml").read_text()
+    config = config.replace("[verifier]", '[verifier]\nenvironment_mode = "separate"')
+    (task / "task.toml").write_text('artifacts = ["/app/answer.txt"]\n' + config)
+    dockerfile = "FROM python:3.11-slim\nCOPY test.sh /tests/\nRUN chmod +x /tests/test.sh\n"
+    (task / "tests" / "Dockerfile").write_text(dockerfile)
+    return task
+
+
+@pytest.fixture(scope="module")
+def resumed(trial: OpenHandsTrial, tmp_path_factory: pytest.TempPathFactory) -> dict[str, OpenHandsTrial]:
+    """Two trials from the snapshot of step 2 of ``trial``, one for each way to run the verifier."""
+    snapshot = trial.checkpoints[1]["snapshot_id"]
+    run_id = read_journal(trial.directory / "agent" / "trajectory.jsonl")[0]["run_id"]
+    options = [f"snapshot={snapshot}", f"source_run_id={run_id}", "source_step=2"]
+    directory = tmp_path_factory.mktemp("resumed")
+    tasks = {"shared": HARBOR_SHELL_TASK, "separate": separate_verifier_task(directory)}
+    return {
+        mode: openhands_trial(
+            directory / mode,
+            task=task,
+            store=trial.store,
+            replies=RESUMED_REPLIES,
+            options=tuple(word for option in options for word in ("--environment-kwarg", option)),
+        )
+        for mode, task in tasks.items()
+    }
 
 
 @pytest.fixture
@@ -216,6 +254,48 @@ def test_an_openhands_trial_leaves_only_its_snapshots(trial):
 
     assert receipt(trial.directory)["sandbox_id"] not in left.sandboxes | left.networks | left.sockets
     assert kept <= left.snapshots
+
+
+@pytest.mark.parametrize("mode", ["shared", "separate"])
+def test_a_resumed_trial_goes_on_after_step_2_and_harbor_verifies_it_again(trial, resumed, mode):
+    run = resumed[mode]
+    steps = [(c["step"], c["captured"], c["final"]) for c in run.checkpoints]
+
+    assert harbor_reward(run.directory) == 1.0
+    assert len(run.requests) == len(RESUMED_REPLIES)
+    assert run.requests[0]["messages"] == trial.requests[2]["messages"]
+    assert steps == [(3, True, False), (4, True, True)]
+    assert {path.name for path in (run.snapshot(4) / "app").iterdir()} == FILES_OF_STEP[4]
+
+
+def test_only_the_agent_of_a_resumed_trial_starts_from_the_snapshot(trial, resumed):
+    """The separate verifier starts from the image of the task, and its receipt says what it ignored."""
+    snapshot = trial.checkpoints[1]["snapshot_id"]
+    receipts = [json.loads(path.read_text()) for path in resumed["separate"].directory.glob("*.podman.json")]
+    origin = read_journal(resumed["separate"].directory / "agent" / "trajectory.jsonl")[0]
+
+    [agent] = [r for r in receipts if not r["is_separate_verifier"]]
+    [verifier] = [r for r in receipts if r["is_separate_verifier"]]
+    assert (agent["snapshot"], agent["source_step"], agent["ignored_snapshot"]) == (snapshot, 2, None)
+    assert (verifier["snapshot"], verifier["source_step"], verifier["ignored_snapshot"]) == (
+        None,
+        None,
+        snapshot,
+    )
+    assert verifier["image"] == "python:3.11-slim"
+    assert (origin["type"], origin["snapshot_id"]) == ("fork.origin", snapshot)
+    assert origin["source_run_id"] == agent["source_run_id"]
+
+
+def test_two_resumes_leave_their_snapshot_read_only_and_as_it_was(trial, resumed):
+    snapshot = trial.snapshot(2)
+    read_only = subprocess.run(
+        ["btrfs", "property", "get", str(snapshot), "ro"], capture_output=True, text=True, check=True
+    )
+
+    assert len(resumed) == 2
+    assert read_only.stdout.strip() == "ro=true"
+    assert {path.name for path in (snapshot / "app").iterdir()} == FILES_OF_STEP[2]
 
 
 def test_trials_of_oracle_and_nop_score_1_and_0_and_leave_nothing(live_store, tmp_path):

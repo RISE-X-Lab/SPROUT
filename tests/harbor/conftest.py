@@ -32,6 +32,12 @@ AGENT_MOUNTS = log_mounts("verifier", "agent", "artifacts")
 VERIFIER_MOUNTS = log_mounts("verifier")
 
 
+def commands(runtimes: Any, environment: PodmanEnvironment) -> list[str]:  # noqa: F811
+    """The shell line of each command that the runtime of ``environment`` got, in order."""
+    bodies = runtimes.of(environment.sandbox.sandbox_id).bodies()
+    return [body["params"]["arguments"]["command"] for body in bodies if body["method"] == "tools/call"]
+
+
 @pytest.fixture
 def make_environment(
     tmp_path: Path,

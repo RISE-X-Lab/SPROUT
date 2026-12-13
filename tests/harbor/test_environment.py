@@ -14,19 +14,19 @@ pytest.importorskip("harbor", reason="install the harbor extra: pip install -e '
 from harbor.cli.utils import parse_kwargs  # noqa: E402
 
 from sprout.harbor.environment import PERSISTENCE_DIR  # noqa: E402
-from tests.harbor.conftest import AGENT_MOUNTS, IMAGE, VERIFIER_MOUNTS, log_mounts  # noqa: E402
+from tests.harbor.conftest import (  # noqa: E402
+    AGENT_MOUNTS,
+    IMAGE,
+    VERIFIER_MOUNTS,
+    commands,
+    log_mounts,
+)
 from tests.sprout_sandbox.fake_runtime import Reply, rpc_result  # noqa: E402
 
 pytestmark = pytest.mark.anyio
 
 SNAPSHOT = "sprout-0123456789ab-0002-step-2"
 RESUME = {"snapshot": SNAPSHOT, "source_run_id": "run-1", "source_step": 2}
-
-
-def commands(runtimes, environment) -> list[str]:
-    """The shell line of each command that the runtime of ``environment`` got, in order."""
-    bodies = runtimes.of(environment.sandbox.sandbox_id).bodies()
-    return [body["params"]["arguments"]["command"] for body in bodies if body["method"] == "tools/call"]
 
 
 def outcome(**fields) -> Reply:

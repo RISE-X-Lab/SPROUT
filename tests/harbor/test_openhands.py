@@ -35,6 +35,7 @@ from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
 from sprout.worker.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable  # noqa: E402
 from sprout.worker.gateway.server import GatewayServer  # noqa: E402
 from sprout.worker.run.journal import JournalWriter, read_journal  # noqa: E402
+from tests.harbor.conftest import commands  # noqa: E402
 from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
 from tests.support.http import chat_server  # noqa: E402
 
@@ -127,7 +128,7 @@ async def test_a_message_without_a_resume_is_refused(tmp_path, environment):
 
 @pytest.mark.parametrize("with_message", [False, True])
 async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_journal(
-    tmp_path, monkeypatch, make_environment, fake_podman, podman_store, with_message
+    tmp_path, monkeypatch, make_environment, fake_podman, runtimes, podman_store, with_message
 ):
     source = {"snapshot": "sprout-0123456789ab-0002-step-2", "source_run_id": "run-1", "source_step": 2}
     (podman_store / "snapshots" / source["snapshot"]).mkdir(parents=True)
@@ -155,6 +156,7 @@ async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_jour
     assert seen["SPROUT_RESUME_MODE"] == "1"
     assert seen.get("SPROUT_RESUME_MESSAGE_FILE") == (in_sandbox if with_message else None)
     assert copies == [[str(message), f"{resumed.sandbox.sandbox_id}:{in_sandbox}"]] * with_message
+    assert any("chmod a+r" in line for line in commands(runtimes, resumed)) is with_message
     assert origin["type"] == "fork.origin"
     assert {key: origin[key] for key in ("snapshot_id", "source_run_id", "source_step", "branch_step")} == {
         "snapshot_id": source["snapshot"],

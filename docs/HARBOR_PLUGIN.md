@@ -8,15 +8,15 @@ has two parts that a Harbor user names on Harbor's command line:
 | `sprout.harbor:PodmanEnvironment` | Harbor's environment. Each trial runs in a podman container whose rootfs is a btrfs subvolume. |
 | `sprout.harbor:SproutOpenHandsSDK` | Harbor's `openhands-sdk` agent, with a disk snapshot after each reply of the model |
 
-[ADR-0010](decisions/0010-harbor-openhands-resume.md) gives the reasons and the limits. Not
-all of it is built: a trial cannot start from a snapshot yet.
+A new trial can start from any of these snapshots.
+[ADR-0010](decisions/0010-harbor-openhands-resume.md) gives the reasons and the limits.
 
 The same environment gives the reference rewards that the worker's `harbor` grade must equal.
 Evaluations and the task gate do not use it. They submit Run Store jobs
 ([evaluation](EVALUATION.md)), and the worker runs each task's verifier itself.
 
-Read this document to run an OpenHands trial with a snapshot for each step, or if you change
-the worker's `harbor` grade, the podman sandbox or the Harbor pin.
+Read this document to run an OpenHands trial with a snapshot for each step, to start a trial
+from such a step, or if you change the worker's `harbor` grade, the podman sandbox or the Harbor pin.
 
 ## Run an OpenHands trial
 
@@ -70,7 +70,67 @@ prints.
 If a snapshot fails, the trial goes on. The report then shows the step with the reason
 `failed`, without a snapshot id, and no run can start from it.
 
-### The provider's key stays outside the sandbox
+## Start a trial from a step
+
+A resumed trial is a new Harbor trial. Its sandbox starts from the snapshot of step k, and
+OpenHands continues the saved conversation with step k+1. It does not run the tool calls of
+steps 1 to k again. Then Harbor runs the verifier.
+
+Do these steps:
+
+1. List the steps of the source trial with `python -m ops.report snapshots <trial directory>`.
+   Select a step whose `branch-point` is `yes`. Note its snapshot id, its step number, and the
+   run id, which is the first word after `==`.
+2. Run the same task with the three options of a resume. The store must be the one that holds
+   the snapshot:
+
+   ```bash
+   harbor trial start --path <task directory> \
+       --env sprout.harbor:PodmanEnvironment \
+       --environment-kwarg snapshot=<snapshot id> \
+       --environment-kwarg source_run_id=<run id> \
+       --environment-kwarg source_step=<step> \
+       --agent sprout.harbor:SproutOpenHandsSDK \
+       --model openai/<model>
+   ```
+
+3. List the steps of the new trial in the same way. They start at k+1.
+
+The three options go together. Sprout raises `ValueError` if one is missing, and if the store
+does not hold the snapshot. The snapshot stays read-only, so any number of trials can start
+from it. A resume from the last step of a finished conversation asks the model nothing, unless
+you add a message.
+
+Harbor gives the options to a separate verifier too. The verifier ignores them and starts from
+its own image. A shared verifier runs in the resumed sandbox.
+
+### Add a message
+
+To add one user message before step k+1, write it to a UTF-8 file and add this option to the
+command of step 2:
+
+```bash
+--agent-kwarg resume_message_file=<path of the file on this host>
+```
+
+OpenHands gets the exact text of the file one time, directly after the history of step k.
+Sprout does not strip, parse, write or select the text. The message comes from a file because
+Harbor strips the value of an option and parses it as JSON. A message also continues a
+conversation that was finished. Without a resume, the option raises `ValueError`.
+
+### What a resume does not restore
+
+- **Processes.** A snapshot holds files and the conversation. It holds no background process and
+  no state of the agent's terminal: its current directory, its shell variables and an active
+  venv. OpenHands gets no notice of this. A task that needs a service from an earlier step can
+  score 0.
+- **A step whose snapshot failed.** No trial can start from it. Select another step.
+- **Separate costs.** The `agent/trajectory.json`, the token counts and the cost of the new
+  trial include steps 1 to k.
+- **Tasks with `[[steps]]`.** A resume continues one conversation, and Harbor starts such a task
+  again at its first step. Do not resume these tasks.
+
+## The provider's key stays outside the sandbox
 
 The agent's model requests go to a gateway in Harbor's process, and the gateway sends them to
 the provider. The sandbox gets the address of the gateway and a token that only this gateway
@@ -79,14 +139,14 @@ accepts. It never gets the provider's key or URL.
 The gateway also sees when the agent asks for its next reply. At that moment the tool calls
 of the last step are done, so the gateway takes the snapshot and then forwards the request.
 
-### What a trial writes
+## What a trial writes
 
 Harbor's own outputs are unchanged. Sprout adds these files to the trial directory:
 
 | File | What it holds |
 |---|---|
-| `agent/trajectory.jsonl` | the journal: the sandbox, each model request and one `checkpoint.captured` record for each step |
-| `<session id>.podman.json` | the receipt: `backend`, `sandbox_id`, `store`, `image`, `overlay` (the base and the `RUN` steps, or null) and `is_separate_verifier` |
+| `agent/trajectory.jsonl` | the journal: the sandbox, each model request and one `checkpoint.captured` record for each step. The journal of a resumed trial starts with `fork.origin`, which has `snapshot_id`, `source_run_id` and `source_step`. |
+| `<session id>.podman.json` | the receipt: `backend`, `sandbox_id`, `store`, `image`, `overlay` (the base and the `RUN` steps, or null), `snapshot`, `source_run_id`, `source_step`, `is_separate_verifier` and `ignored_snapshot`. In a resumed sandbox, `image` is the snapshot id. `ignored_snapshot` is the snapshot that a separate verifier did not use. |
 
 ## Harbor's trials are the reference for the harbor grade
 
@@ -121,6 +181,7 @@ Give each option as `--environment-kwarg <name>=<value>`, or in the `kwargs` of 
 |---|---|---|
 | `store` | `$SPROUT_PODMAN_STORE`, else `~/sprout-btrfs` | the btrfs directory that `ops/btrfs_store.sh` made |
 | `runtime_bin` | `runtime/sprout-runtime` of the checkout | the runtime binary. Each container gets it at `/usr/local/bin/sprout-runtime`. |
+| `snapshot`, `source_run_id`, `source_step` | none | the step to start from ([a resume](#start-a-trial-from-a-step)) |
 | `podman_bin` | the first of these: `$SPROUT_PODMAN_BIN`, the podman that `ops/setup_podman.sh` installed, `podman` on `PATH` | the podman binary |
 
 ## What the environment does
@@ -134,6 +195,9 @@ When Harbor starts the environment, the environment does these steps:
 3. As root, it makes the log directories of Harbor and the directory of the OpenHands
    conversation, with mode 777.
 4. It puts the task's files into the sandbox, as the table below says.
+
+In a resume, step 1 uses the snapshot in the place of an image, and the environment does not do
+step 4. The snapshot has the task's files already, with the agent's changes.
 
 | Condition | What the environment does |
 |---|---|
@@ -207,7 +271,8 @@ Each other instruction, such as `ENV`, `WORKDIR` or `USER`, and a second `FROM`,
 `Dockerfile` one that a sandbox cannot replay.
 
 `SproutOpenHandsSDK` raises `ValueError` in another environment than `PodmanEnvironment`,
-without `LLM_BASE_URL`, and for an agent phase without a network.
+without `LLM_BASE_URL`, for an agent phase without a network, and for a `resume_message_file`
+without a resume.
 
 ## Validate
 
@@ -231,6 +296,7 @@ Do these steps:
 
    ```bash
    python3 -m pytest tests/harbor/test_live.py -m slow
+   python3 -m pytest tests/harbor/test_openhands.py -m slow
    python3 -m pytest tests/sprout_sandbox/test_harbor_grade_live.py -m slow
    ```
 
@@ -249,7 +315,8 @@ The large tests of step 3 are marked `slow`. They need these things:
 - a btrfs store at `SPROUT_PODMAN_STORE` (default `~/sprout-btrfs`)
 - access to PyPI, because Harbor installs `openhands-sdk` in the sandbox
 
-Each of them skips with a reason when one of the first five is missing. They also skip when
+`tests/harbor/test_openhands.py` needs only Harbor and PyPI. Each of the others skips with a
+reason when one of the first five is missing. They also skip when
 the store is in use: when it has a live sandbox, or when a container with the label
 `sprout.managed=1` exists. A large test removes each container, network and subvolume that
 appears while it runs.
@@ -258,8 +325,11 @@ The tests check these behaviors:
 
 - `tests/harbor/test_live.py` runs an OpenHands trial through Harbor's command line, with a
   scripted model in the place of a provider. It checks each step, its snapshot and the report.
+  Then it starts two trials from step 2, one with a shared and one with a separate verifier.
   The file also runs Harbor's `oracle` and `nop` trials, which must score 1 and 0 and leave
   nothing behind. It checks an image whose `USER` is not root and the phase network policy too.
+- `tests/harbor/test_openhands.py` runs the OpenHands runner of the sandbox on the host, with the
+  real SDK. It checks the first model request after a resume, and each byte of an added message.
 - `tests/sprout_sandbox/test_harbor_grade_live.py` grades the worker's own `oracle` and
   `nop` rollouts of the same task with the `harbor` grade. It grades from the snapshot and
   in the kept sandbox, and compares the rewards with Harbor's.
