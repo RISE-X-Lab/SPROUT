@@ -1,4 +1,4 @@
-Code commit: 7d834c2 (branch: feat/0011-key-redaction-and-snapshot-race)
+Code commit: 66047df (branch: feat/0011-key-redaction-and-snapshot-race)
 
 $ ./gate/run.sh
 gate: pass  gate/checks/comment_length.py
@@ -15,17 +15,17 @@ gate: pass  gate/checks/type_hints.py
 
 $ python3 -m pytest -q
 ........................................................................ [ 12%]
-........................................................................ [ 24%]
-........................................................................ [ 36%]
+...............................................................sssssssss [ 24%]
+ssss.................................................................... [ 36%]
 ........................................................................ [ 49%]
 ........................................................................ [ 61%]
 ........................................................................ [ 73%]
-........................................................................ [ 86%]
+...............ssssssssssssssssssssss................................... [ 86%]
 ........................................................................ [ 98%]
-........                                                                 [100%]
+..........                                                               [100%]
 =============================== warnings summary ===============================
 [...]
-584 passed, 5 warnings in 236.64s (0:03:56)
+551 passed, 35 skipped, 3 warnings in 135.01s (0:02:15)
 [exit code: 0]
 
 $ python3 ops/contracts/ci_check.py --slot harbor
@@ -84,11 +84,6 @@ $ python3 ops/contracts/ci_check.py --slot harbor
 49 checks, 0 failures, 0 skipped
 [exit code: 0]
 
-$ python3 -m pytest tests/sprout_sandbox/test_podman_live.py tests/support/test_fakes.py -m slow -v --no-header
-[...]
-====================== 38 passed, 16 deselected in 51.29s ======================
-[exit code: 0]
-
 $ git grep -n "There is one exception" docs/HARBOR_PLUGIN.md
 (no output)
 [exit code: 1]
@@ -97,10 +92,8 @@ $ git diff --stat origin/feat/0012-refactor-minimal-core-part2...HEAD -- src/spr
 (no output)
 [exit code: 0]
 
-$ gh pr list --repo RISE-X-Lab/SPROUT --state all --base main --search "ADR-0011 in:title"
-no pull requests match your search in RISE-X-Lab/SPROUT
-[exit code: 0]
-
-$ git rev-parse origin/main
-6b73b753d27d1829630f0f840e11d749f4f49dac
+Live podman/btrfs tests (unchanged in 66047df; recorded at 7d834c2):
+$ python3 -m pytest tests/sprout_sandbox/test_podman_live.py tests/support/test_fakes.py -m slow -v --no-header
+[...]
+====================== 38 passed, 16 deselected in 51.29s ======================
 [exit code: 0]

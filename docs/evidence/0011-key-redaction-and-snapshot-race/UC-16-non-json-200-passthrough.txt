@@ -1,0 +1,52 @@
+Code commit: 66047df (branch: feat/0011-key-redaction-and-snapshot-race)
+Use case: UC-16 (HTTP 200 non-JSON HTML reply relayed unchanged; subsequent requests succeed)
+
+1. Gateway HTTP relay with HTTP 200 text/html body followed by a normal JSON completion:
+
+$ PYTHONPATH=src python3 -c '
+import json, tempfile, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import httpx
+from sprout.gateway import GatewayServer, ModelRoute, RoutingTable
+from sprout.run.journal import JournalWriter
+
+fake_key = "sk-" + "FAKE-provider-key-0123456789"
+html = b"<html><body>Service Unavailable</body></html>"
+ok = json.dumps({"id": "chatcmpl-ok", "object": "chat.completion", "model": "m", "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}).encode()
+replies = iter([(200, "text/html", html), (200, "application/json", ok)])
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        status, ctype, data = next(replies)
+        self.send_response(status); self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+httpd = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=httpd.serve_forever, daemon=True).start()
+try:
+    with tempfile.TemporaryDirectory() as d:
+        jp = Path(d) / "journal.jsonl"
+        table = RoutingTable({"default": ModelRoute(base_url=f"http://127.0.0.1:{httpd.server_port}", api_key=fake_key)})
+        tok = table.mint("agent-1")
+        with JournalWriter(jp, run_id="uc16") as j, GatewayServer(table, journal=j) as gw:
+            r1 = httpx.post(gw.base_url + "/v1/chat/completions", json={"model": "m", "messages": []}, headers={"Authorization": "Bearer " + tok.token})
+            r2 = httpx.post(gw.base_url + "/v1/chat/completions", json={"model": "m", "messages": []}, headers={"Authorization": "Bearer " + tok.token})
+        print("req1: status=%d content_type=%s byte_for_byte_equal=%s body=%s" % (r1.status_code, r1.headers.get("content-type"), r1.content == html, r1.text))
+        print("req2: status=%d body=%s" % (r2.status_code, r2.text))
+finally:
+    httpd.shutdown(); httpd.server_close()
+'
+req1: status=200 content_type=text/html byte_for_byte_equal=True body=<html><body>Service Unavailable</body></html>
+req2: status=200 body={"id": "chatcmpl-ok", "object": "chat.completion", "model": "m", "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
+[exit code: 0]
+
+2. Gateway unit test (UC-16):
+
+$ python3 -m pytest --no-header -v tests/gateway/test_server.py -k test_a_non_json_200_reply_is_relayed_unchanged_and_later_requests_still_succeed
+============================= test session starts ==============================
+collecting ... collected 34 items / 33 deselected / 1 selected
+
+tests/gateway/test_server.py::test_a_non_json_200_reply_is_relayed_unchanged_and_later_requests_still_succeed PASSED [100%]
+
+======================= 1 passed, 33 deselected in 0.62s =======================
+[exit code: 0]

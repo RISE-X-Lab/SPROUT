@@ -1,5 +1,5 @@
-Code commit: 7d834c2 (branch: feat/0011-key-redaction-and-snapshot-race)
-Use case: UC-13 (ADR-0011 C12)
+Code commit: 66047df (branch: feat/0011-key-redaction-and-snapshot-race)
+Use case: UC-13 (ADR-0011 C12) and C4 (Bearer prefix redaction)
 
 1. Gateway HTTP relay with key ending in a line break:
 
@@ -34,18 +34,19 @@ provider_requests=0 status=502 body={"error": {"type": "api_error", "message": "
 journal_status=upstream_error journal_error=LocalProtocolError: Illegal header value b'[redacted]\n' key_in_body=False key_in_journal=False
 [exit code: 0]
 
-2. Gateway unit test (C12):
+2. Gateway unit tests (C12, C4):
 
-$ python3 -m pytest --no-header -v tests/gateway/test_server.py -k test_a_key_with_a_line_break_fails_the_request_and_is_in_no_error
+$ python3 -m pytest --no-header -v tests/gateway/test_server.py -k "test_a_key_with_a_line_break_fails_the_request_and_is_in_no_error or test_a_provider_error_is_journaled_with_its_detail_and_without_the_route_key"
 ============================= test session starts ==============================
-collecting ... collected 32 items / 31 deselected / 1 selected
+collecting ... collected 34 items / 32 deselected / 2 selected
 
-tests/gateway/test_server.py::test_a_key_with_a_line_break_fails_the_request_and_is_in_no_error PASSED [100%]
+tests/gateway/test_server.py::test_a_key_with_a_line_break_fails_the_request_and_is_in_no_error PASSED [ 50%]
+tests/gateway/test_server.py::test_a_provider_error_is_journaled_with_its_detail_and_without_the_route_key PASSED [100%]
 
-======================= 1 passed, 31 deselected in 0.54s =======================
+======================= 2 passed, 32 deselected in 1.06s =======================
 [exit code: 0]
 
-3. Real Harbor trial with newline-terminated key (C12):
+3. Real Harbor trial with newline-terminated key (C12, recorded at 7d834c2):
 Parameters: upstream_url="http://127.0.0.1:28461/v1", model="openai/scripted",
 LLM_API_KEY="${FAKE_KEY}\n" where FAKE_KEY="sk-""FAKE-provider-key-0123456789".
 
