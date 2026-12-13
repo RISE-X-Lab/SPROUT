@@ -1,6 +1,6 @@
 # ADR-0011: Hide the provider's key in relayed errors, and take snapshots while files disappear
 
-Status: Proposed · Stage: draft · Date: 2026-12-12
+Status: Proposed · Stage: spec · Date: 2026-12-12
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -14,7 +14,7 @@ Status: Proposed · Stage: draft · Date: 2026-12-12
 
 **Decisions**
 - D1 [DECIDE] Do we make both repairs now, in one pull request (0.5–1 day)? (Source: EM)
-  Options: both / only the key / defer · Recommended: both · Revert cost: low (code rollback) · Gives up: perhaps some speed. The check reads a new copy at each step, and nobody has measured its time yet.
+  Options: both / only the key / defer · Recommended: both · Revert cost: low (code rollback) · Gives up: some speed. The Engineer measured 0.05–0.11 seconds more for each step, because the check reads a new copy.
 - D2 [CONFIRM] You said: 「worker 心跳超时应该是extension 应该干的」. This ADR does not change the worker heartbeat. That repair belongs to an extension.
 - D3 [FYI] The null-character repair is not in this ADR either. It changes the same task-queue module, and a single direct run does not use that module. (Source: EM)
 - D4 [FYI] The key repair helps a person who debugs or shares a trial directory after a provider error. A fake provider showed the leak. Nobody tested a real provider. (Source: PM, Repro Reviewer)
@@ -35,11 +35,11 @@ https://github.com/RISE-X-Lab/SPROUT/pull/5#issuecomment-7663208872.
 - E3 → D1: `src/sprout/worker/gateway/completions.py:1-7` says that OpenRouter can report a provider's failure in a body with status 200. So the replacement applies to each relayed body, without a branch on the status.
 - E4 → D1: `src/sprout_sandbox/podman_pool.py:310` searches the running rootfs for nested subvolumes, and `src/sprout_sandbox/podman_pool.py:321` takes the snapshot after that. `src/sprout_sandbox/btrfs_store.py:89-92` runs the search with `find`. `src/sprout_sandbox/podman_cli.py:65-69` raises for each exit code other than 0, and `find` exits 1 when a directory disappears during its walk.
 - E5 → D1: A read-only snapshot does not change, so a search in it has no such race. This order also closes a second gap: today, a subvolume that a process makes between the search and the snapshot stays unnoticed.
-- E6 → D1: The search cannot move without a change. `src/sprout_sandbox/btrfs_store.py:88-90` looks for inode 256. The manual `btrfs-subvolume(8)`, section "INODE NUMBERS", says that a nested subvolume is an empty directory with inode number 2 in a snapshot. A search for inode 256 in the snapshot finds nothing, and then accepts a snapshot that misses files.
+- E6 → D1: The search cannot move without a change. `src/sprout_sandbox/btrfs_store.py:88-90` looks for inode 256. The manual `btrfs-subvolume(8)`, section "INODE NUMBERS", says that a nested subvolume is an empty directory with inode number 2 in a snapshot. A search for inode 256 in the snapshot finds nothing, and then accepts a snapshot that misses files. The Engineer confirmed this on real btrfs (kernel 7.0.0-44, btrfs-progs 6.6.3): in a read-only snapshot, the search for inode 256 printed nothing, and the search for inode 2 found the nested subvolume, also inside a directory with mode 0700 of another user.
 - E7 → D1: `src/sprout_sandbox/btrfs_store.py:103` uses the same search to delete a rootfs. It needs inode 256, and it has no race, because `src/sprout_sandbox/podman_containers.py:265-273` removes the container first. So this search stays.
 - E8 → D1: A snapshot shows only the outermost nested subvolume, because that directory is empty in it. So the refusal names `/adv`, and no longer `/adv/deeper` too (`tests/sprout_sandbox/test_podman_pool.py:402-416`).
 - E9 → D1: Rejected alternatives for the snapshot: a retry hides the race and can fail again. `find -ignore_readdir_race` failed in 7 of 150 walks, and plain `find` in 5 of 150 (the review, finding 2). To accept exit code 1 would also hide a directory that `find` cannot read.
-- E10 → D1: `src/sprout_sandbox/btrfs_store.py:86` gives a tenth of a second for a search in a running rootfs of 100k inodes. No one measured a search in a new snapshot. `ops/bench_snapshots.py` times the full snapshot call.
+- E10 → D1: `src/sprout_sandbox/btrfs_store.py:86` gives a tenth of a second for a search in a running rootfs of 100k inodes. The Engineer measured the search plus the snapshot, as the median of 12 runs: 216 ms before and 268 ms after with 131,682 inodes, and 370 ms and 477 ms with 274,324 inodes. The data was a copy of host directories, and the disk cache was warm. With a process that deleted files all the time, the old search failed in 12 of 150 runs, and the new order in 0 of 150. `ops/bench_snapshots.py` times the full snapshot call.
 - E11 → D2: The heartbeat is in the queue worker (`src/sprout/worker/manager.py:49-108`) and in the Run Store (`src/sprout/runstore/store.py:312-327`). C10 keeps both out of this change.
 - E12 → D3: `src/sprout/worker/cli.py:262-273` opens the Run Store only for `python -m sprout.worker start`. `python -m sprout.worker run` (`src/sprout/worker/cli.py:64-111`) imports no Run Store module.
 - E13 → D4: A run of the gateway at this commit, with a fake provider that answers 401 and repeats the key: the agent's body had the full key, and the journal had `[redacted]`. The review, finding 7, found the key in `result.json`, `exception.txt` and `agent/openhands_sdk.txt` of the trial.
