@@ -151,7 +151,7 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
             raise ValueError("SproutOpenHandsSDK needs --env sprout.harbor:PodmanEnvironment")
         # Harbor runs each of these steps as one more agent phase. One sandbox holds one conversation.
         if TaskPaths(environment.environment_dir.parent).has_configured_steps():
-            raise ValueError("SproutOpenHandsSDK does not support a task with [[steps]]")
+            raise ValueError("SproutOpenHandsSDK does not support a multi-step task ([[steps]] in task.toml)")
         if environment.network_policy.network_mode == NetworkMode.NO_NETWORK:
             raise ValueError(
                 "OpenHands in the sandbox needs a network to reach its model; the task allows none"
