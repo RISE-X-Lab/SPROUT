@@ -30,6 +30,9 @@ classes:
     methods: [model_validate]
   - module: harbor.models.task.task
     cls: Task
+  - module: harbor.models.task.paths
+    cls: TaskPaths
+    methods: [has_configured_steps]
   - module: harbor.environments.capabilities
     cls: EnvironmentCapabilities
     fields: [disable_internet, dynamic_network_policy]

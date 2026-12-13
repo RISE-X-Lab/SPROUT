@@ -7,6 +7,7 @@ copy its directories where a trial takes a snapshot. ``test_live.py`` runs the a
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import runpy
@@ -20,6 +21,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 pytest.importorskip("harbor", reason="install the harbor extra: pip install -e '.[harbor]'")
@@ -27,8 +29,12 @@ pytest.importorskip("harbor", reason="install the harbor extra: pip install -e '
 from harbor.agents.installed import openhands_sdk  # noqa: E402
 from harbor.agents.installed.openhands_sdk import OpenHandsSDK  # noqa: E402
 from harbor.cli.utils import parse_kwargs  # noqa: E402
+from harbor.environments.docker.docker import DockerEnvironment  # noqa: E402
 from harbor.models.agent.context import AgentContext  # noqa: E402
 from harbor.models.task.config import NetworkMode, NetworkPolicy  # noqa: E402
+from harbor.models.trial.config import TrialConfig  # noqa: E402
+from harbor.models.trial.result import TrialResult  # noqa: E402
+from harbor.trial.trial import Trial  # noqa: E402
 
 from sprout.harbor import SproutOpenHandsSDK, openhands  # noqa: E402
 from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
@@ -37,7 +43,8 @@ from sprout.worker.gateway.server import GatewayServer  # noqa: E402
 from sprout.worker.run.journal import JournalWriter, read_journal  # noqa: E402
 from tests.harbor.conftest import commands  # noqa: E402
 from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
-from tests.support.http import chat_server  # noqa: E402
+from tests.support.http import chat_server, silent_endpoint  # noqa: E402
+from tests.support.paths import HARBOR_SHELL_TASK  # noqa: E402
 
 pytestmark = pytest.mark.anyio
 
@@ -68,6 +75,80 @@ def test_the_commands_of_the_agent_get_its_variables_without_the_providers_conne
 async def test_another_environment_is_refused(agent):
     with pytest.raises(ValueError, match="needs --env sprout.harbor:PodmanEnvironment"):
         await agent.run("Solve the task.", object(), AgentContext())
+
+
+async def trial_result(directory: Path, task: Path, environment: dict[str, Any]) -> TrialResult:
+    """The result of Harbor's trial of the agent on ``task``, as ``harbor trial start`` runs it."""
+    config = {
+        "task": {"path": str(task)},
+        "trial_name": "trial",
+        "trials_dir": str(directory / "trials"),
+        "agent": {
+            "name": "sprout.harbor:SproutOpenHandsSDK",
+            "model_name": "openai/m",
+            "env": CONNECTION,
+        },
+        "environment": environment,
+    }
+    trial = await Trial.create(TrialConfig.model_validate(config))
+    return await trial.run()
+
+
+async def test_a_trial_in_harbors_docker_environment_is_refused_before_openhands_is_installed(
+    tmp_path, monkeypatch
+):
+    """UC-11: the user names the agent, and leaves ``--env`` at Harbor's default."""
+    calls: list[str] = []
+
+    def recorded(name: str):
+        async def call(self, *args, **kwargs):
+            calls.append(f"{name} {args} {kwargs}")
+
+        return call
+
+    for name in ("start", "stop", "exec", "upload_file"):
+        monkeypatch.setattr(DockerEnvironment, name, recorded(name))
+
+    result = await trial_result(tmp_path, HARBOR_SHELL_TASK, {"type": "docker"})
+
+    assert result.exception_info.exception_type == "ValueError"
+    assert "needs --env sprout.harbor:PodmanEnvironment" in result.exception_info.exception_message
+    assert result.verifier_result is None
+    assert [call for call in calls if "openhands" in call or "installed-agent" in call] == []
+
+
+@pytest.mark.parametrize("is_resume", [False, True], ids=["a-new-trial", "a-resume"])
+async def test_a_task_with_steps_is_refused_before_openhands_is_installed(
+    tmp_path, fake_podman, podman_store, fake_runtime_bin, runtimes, is_resume
+):
+    """Harbor runs the agent one time for each of these steps, in one sandbox."""
+    task = tmp_path / "task"
+    (task / "environment").mkdir(parents=True)
+    (task / "task.toml").write_text(
+        '[environment]\ndocker_image = "python:3.11-slim"\n[[steps]]\nname = "a"\n[[steps]]\nname = "b"\n'
+    )
+    for step in ("a", "b"):
+        (task / "steps" / step / "tests").mkdir(parents=True)
+        (task / "steps" / step / "instruction.md").write_text(step)
+        (task / "steps" / step / "tests" / "test.sh").write_text("true\n")
+    options = {"store": str(podman_store), "runtime_bin": str(fake_runtime_bin)}
+    if is_resume:
+        snapshot = "sprout-0123456789ab-0001-step-1"
+        (podman_store / "snapshots" / snapshot).mkdir(parents=True)
+        (podman_store / "snapshots" / (snapshot + ".json")).write_text("{}")
+        options |= {"snapshot": snapshot, "source_run_id": "run-1", "source_step": 1}
+
+    result = await trial_result(
+        tmp_path, task, {"import_path": "sprout.harbor:PodmanEnvironment", "kwargs": options}
+    )
+
+    [receipt] = (tmp_path / "trials" / "trial").glob("*.podman.json")
+    bodies = runtimes.of(json.loads(receipt.read_text())["sandbox_id"]).bodies()
+    assert result.exception_info.exception_type == "ValueError"
+    assert "does not support a task with [[steps]]" in result.exception_info.exception_message
+    assert (result.verifier_result, result.step_results) == (None, None)
+    assert "openhands" not in json.dumps(bodies).replace(openhands.PERSISTENCE_DIR, "")
+    assert not list((tmp_path / "trials").rglob("trajectory.jsonl")), "the agent phase never began"
 
 
 async def test_a_task_without_a_network_is_refused(agent, make_environment):
@@ -113,6 +194,53 @@ async def test_a_run_that_fails_ends_its_journal_as_failed(agent, environment, m
     records = read_journal(tmp_path / "trajectory.jsonl")
     assert [record["type"] for record in records] == ["sandbox.created", "run.started", "run.finished"]
     assert records[-1]["status"] == "failed"
+
+
+async def test_an_agent_that_times_out_leaves_no_open_request_and_a_complete_journal(
+    environment, monkeypatch, tmp_path, capsys
+):
+    """The provider never answers. The journal has the request, and nothing is written after its end."""
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    answers: list[int] = []
+    over = asyncio.Event()
+
+    with silent_endpoint(1) as (url, opened):
+        agent = SproutOpenHandsSDK(
+            logs_dir=tmp_path,
+            model_name="openai/m",
+            extra_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": url + "/v1"},
+        )
+
+        async def run(self, instruction, environment, context):
+            variables = environment._merge_env(None)
+            client = httpx.AsyncClient(
+                base_url=variables["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+                headers={"Authorization": "Bearer " + variables["LLM_API_KEY"]},
+            )
+
+            async def ask() -> None:
+                # A client in the sandbox sends a failed request again, on the same connection.
+                for _ in range(2):
+                    response = await client.post("/chat/completions", json={"messages": []}, timeout=10)
+                    answers.append(response.status_code)
+                    await over.wait()
+
+            self.late_client = asyncio.create_task(ask())
+            assert await asyncio.to_thread(opened.wait, 5)
+            raise TimeoutError("the agent phase is over")
+
+        monkeypatch.setattr(OpenHandsSDK, "run", run)
+        with pytest.raises(TimeoutError):
+            await agent.run("Solve the task.", environment, AgentContext())
+        over.set()
+        await agent.late_client
+
+    records = read_journal(tmp_path / "trajectory.jsonl")
+    assert [(r["type"], r.get("status")) for r in records[-2:]] == [
+        ("gateway.request", "upstream_error"),
+        ("run.finished", "failed"),
+    ]
+    assert (answers, capsys.readouterr().err) == ([502, 400], "")
 
 
 # --- A resume ---

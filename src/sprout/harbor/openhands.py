@@ -26,6 +26,7 @@ from harbor.agents.installed import openhands_sdk
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import NetworkMode
+from harbor.models.task.paths import TaskPaths
 
 from sprout.contract.sampling import endpoint
 from sprout.harbor.checkpoint import StepCheckpointPolicy
@@ -148,6 +149,9 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
         """``environment`` if the agent can run in it. Raises ``ValueError`` if not."""
         if not isinstance(environment, PodmanEnvironment):
             raise ValueError("SproutOpenHandsSDK needs --env sprout.harbor:PodmanEnvironment")
+        # Harbor runs each of these steps as one more agent phase. One sandbox holds one conversation.
+        if TaskPaths(environment.environment_dir.parent).has_configured_steps():
+            raise ValueError("SproutOpenHandsSDK does not support a task with [[steps]]")
         if environment.network_policy.network_mode == NetworkMode.NO_NETWORK:
             raise ValueError(
                 "OpenHands in the sandbox needs a network to reach its model; the task allows none"

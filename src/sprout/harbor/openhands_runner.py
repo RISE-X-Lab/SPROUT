@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import functools
 import os
-import shutil
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -36,8 +35,6 @@ def main() -> None:
     if os.environ.get("SPROUT_RESUME_MODE") == "1":
         harbor_runner.Conversation = functools.partial(resumed, open_conversation)
     else:
-        # Each step of a multi-step task starts a new conversation, as with Harbor's own agent.
-        shutil.rmtree(directory / CONVERSATION_ID.hex, ignore_errors=True)
         harbor_runner.Conversation = open_conversation
     harbor_runner.main()
 
