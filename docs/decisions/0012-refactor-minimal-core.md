@@ -24,7 +24,7 @@ Status: Proposed · Stage: draft · Date: 2026-12-12
 - D5 [DECIDE] mini-swe-agent via Harbor: round one or next stage? (Source: PM)
   Options: next stage / round one · Recommended: next stage · Revert cost: low · Gives up: mini-swe-agent at once.
 - D6 [DECIDE] Add `pip install`, without a checkout or Go? (Source: PM)
-  Options: add it / checkout only · Recommended: add it · Revert cost: low · Gives up: starting without a clone and Go in round one.
+  Options: add it / checkout only · Recommended: add it · Revert cost: low · Gives up: skipping wheel packaging work in round one.
 - D7 [DECIDE] You wanted data export; none is here. When? (Source: EM)
   Options: later ADR / round one · Recommended: later ADR; Harbor writes trajectories · Revert cost: low · Gives up: raw model replies of earlier trials.
 - D8 [DECIDE] Where does `refactor` start? (Source: EM)
