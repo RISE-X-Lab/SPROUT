@@ -24,15 +24,7 @@ DOCUMENTS = [
     "README.md",
     "gate/README.md",
     "runtime/README.md",
-    "examples/qwen/PROTOCOL.md",
-    "docs/ARCHITECTURE.md",
-    "docs/EVALUATION.md",
-    "docs/EXPERIMENTS.md",
     "docs/HARBOR_PLUGIN.md",
-    "docs/MODEL_ENDPOINTS.md",
-    "docs/RL_DRIVER.md",
-    "docs/RUNSTORE.md",
-    "docs/SERVICES.md",
 ]
 #: The target of a Markdown link or image, or of an HTML src, srcset or href.
 LINK = re.compile(r"\]\(([^)\s]+)\)|(?:src|srcset|href)=\"([^\"]+)\"")

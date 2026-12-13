@@ -352,13 +352,13 @@ echo "[5/7] python package"
 PY=$ROOT/.venv/bin/python
 if [[ $SKIP_PYTHON -eq 1 ]]; then
     ok "skipped (--skip-python)"
-elif [[ -x $PY ]] && "$PY" -c 'import sprout, sprout_sandbox, minisweagent, harbor, pytest' >/dev/null 2>&1; then
-    ok ".venv has sprout with the mini, harbor and dev extras"
+elif [[ -x $PY ]] && "$PY" -c 'import sprout, sprout_sandbox, harbor, pytest' >/dev/null 2>&1; then
+    ok ".venv has sprout with the harbor and dev extras"
 elif [[ $CHECK -eq 1 ]]; then
-    gap "python: python3 -m venv .venv && .venv/bin/pip install -e '.[mini,harbor,dev]'"
+    gap "python: python3 -m venv .venv && .venv/bin/pip install -e '.[harbor,dev]'"
 else
     [[ -x $PY ]] || python3 -m venv "$ROOT/.venv"
-    "$ROOT/.venv/bin/pip" install -q -e "${ROOT}[mini,harbor,dev]"
+    "$ROOT/.venv/bin/pip" install -q -e "${ROOT}[harbor,dev]"
     ok "installed into .venv"
 fi
 
@@ -426,6 +426,6 @@ echo
 echo "  podman:  $PODMAN  ($("$PODMAN" --version 2>/dev/null))"
 echo "  store:   $STORE"
 echo "  Every Sprout entry point runs that podman: it is the default when it is installed here,"
-echo "  SPROUT_PODMAN_BIN names another, and \`python -m sprout.services env\` exports the choice:"
+echo "  and SPROUT_PODMAN_BIN / SPROUT_PODMAN_STORE override the defaults:"
 echo "    export SPROUT_PODMAN_BIN=$PODMAN"
-echo "    eval \"\$(python -m sprout.services env)\"   # after \`python -m sprout.services init\`; SPROUT_PODMAN_STORE too"
+echo "    export SPROUT_PODMAN_STORE=$STORE"

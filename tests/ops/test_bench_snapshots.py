@@ -53,7 +53,7 @@ def steps(samples):
 
 
 def test_bench_times_each_step_repeat_times_and_drops_the_warm_up():
-    samples = asyncio.run(bench(FakePool(), FakeSandbox(), 2, False, []))
+    samples = asyncio.run(bench(FakePool(), FakeSandbox(), 2, []))
 
     assert steps(samples) == [
         ("nothing written", True),
@@ -62,18 +62,6 @@ def test_bench_times_each_step_repeat_times_and_drops_the_warm_up():
         ("4 KiB written", True),
         ("100 MiB written", True),
         ("100 MiB written", True),
-    ]
-
-
-def test_a_full_bench_times_memory_snapshots_on_a_fresh_guest_and_after_the_writes():
-    samples = asyncio.run(bench(FakePool(), FakeSandbox(), 1, True, []))
-
-    assert steps(samples) == [
-        ("full (memory too), fresh guest", False),
-        ("nothing written", True),
-        ("4 KiB written", True),
-        ("100 MiB written", True),
-        ("full (memory too), after 1 GiB written", False),
     ]
 
 
@@ -82,7 +70,7 @@ def test_bench_lists_each_snapshot_it_took_before_a_step_failed():
     taken = []
 
     with pytest.raises(RuntimeError, match="No space left on device"):
-        asyncio.run(bench(FakePool(), FakeSandbox(fail_on="blob-"), 2, False, taken))
+        asyncio.run(bench(FakePool(), FakeSandbox(fail_on="blob-"), 2, taken))
 
     assert taken == ["snap-1", "snap-2", "snap-3", "snap-4", "snap-5"]
 

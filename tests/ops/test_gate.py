@@ -86,6 +86,8 @@ DOCS = {
     "docs/figures/plot.png": b"\x89PNG",
     "docs/decisions/README.md": "- [0001](0001-store.md)\n",
     "docs/decisions/0001-store.md": "# 1. Store\n",
+    "docs/evidence/0012-refactor-minimal-core/part2/verify.txt": "ok\n",
+    "docs/evidence/0012-refactor-minimal-core/part2/shot.png": b"\x89PNG",
 }
 
 
