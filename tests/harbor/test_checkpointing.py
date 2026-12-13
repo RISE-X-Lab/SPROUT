@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,8 @@ from sprout.worker.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTabl
 from sprout.worker.gateway.server import GatewayServer
 from sprout.worker.run.journal import JournalWriter, read_journal
 from tests.harbor.model import last_reply, terminal_reply
-from tests.support.http import chat_server
+from tests.support.http import chat_server, silent_endpoint
+from tests.support.waiting import wait_until
 
 TASK = {"role": "user", "content": "Solve the task."}
 
@@ -75,8 +78,16 @@ class Run:
 @contextmanager
 def running(tmp_path: Path, sandbox: Sandbox, *replies: Any, first_step: int = 1) -> Iterator[Run]:
     path = tmp_path / "trajectory.jsonl"
-    with chat_server(list(replies)) as provider, JournalWriter(path, run_id="run-1") as journal:
-        table = RoutingTable({DEFAULT_ROUTE: ModelRoute(base_url=provider.url, api_key="key")})
+    with chat_server(list(replies)) as provider:
+        with running_against(provider.url, path, sandbox, first_step=first_step) as run:
+            yield run
+
+
+@contextmanager
+def running_against(url: str, path: Path, sandbox: Sandbox, *, first_step: int = 1) -> Iterator[Run]:
+    """A run whose journal is ``path``, with the provider at ``url``."""
+    with JournalWriter(path, run_id="run-1") as journal:
+        table = RoutingTable({DEFAULT_ROUTE: ModelRoute(base_url=url, api_key="key")})
         token = table.mint("agent", run_id="run-1").token
         policy = StepCheckpointPolicy(
             journal=journal,
@@ -195,6 +206,53 @@ def test_an_agent_that_outlives_its_run_captures_nothing_more(tmp_path):
         assert run.agent.request().status_code == 400
 
     assert sandbox.events == ["tool call"]
+
+
+def test_the_end_of_a_run_cancels_an_unanswered_request_and_waits_for_its_record(tmp_path):
+    """The journal closes right after ``close``, so the record must be in it by then."""
+    path = tmp_path / "trajectory.jsonl"
+    with silent_endpoint(1) as (url, opened), ThreadPoolExecutor(max_workers=1) as pool:
+        with running_against(url, path, Sandbox()) as run:
+            pending = pool.submit(run.agent.request)
+            assert opened.wait(5), "the gateway did not forward the request"
+
+            run.policy.close()
+
+            [record] = [r for r in read_journal(path) if r["type"] == "gateway.request"]
+            assert pending.result(timeout=5).status_code == 502
+    assert (record["status"], record["error"]) == (
+        "upstream_error",
+        "RunAborted: the agent's run is over",
+    )
+
+
+def test_the_end_of_a_run_waits_for_a_capture_in_progress_and_the_request_behind_it(tmp_path):
+    capturing, go_on = threading.Event(), threading.Event()
+
+    class SlowSandbox(Sandbox):
+        def take_snapshot(self, name: str) -> str | None:
+            capturing.set()
+            assert go_on.wait(5)
+            return super().take_snapshot(name)
+
+    with running(tmp_path, SlowSandbox(), terminal_reply("a"), last_reply()) as run:
+        run.agent.turn()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending = pool.submit(run.agent.request)
+            assert capturing.wait(5)
+            closing = pool.submit(run.policy.close)
+            wait_until(lambda: run.policy.control.reason, what="the stop of the run")
+            assert not closing.done()
+            go_on.set()
+            closing.result(timeout=5)
+
+            assert run.checkpoints("step", "snapshot_id") == [(1, "sbx-step-1")]
+            statuses = [
+                r["status"]
+                for r in read_journal(tmp_path / "trajectory.jsonl")
+                if r["type"] == "gateway.request"
+            ]
+            assert (statuses, pending.result(timeout=5).status_code) == (["ok", "upstream_error"], 502)
 
 
 @pytest.mark.parametrize("change", [{"temperature": 0.5}, {"tools": []}], ids=str)

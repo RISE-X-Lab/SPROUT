@@ -6,6 +6,9 @@ moment holds the whole of step k. The last step has no next request, and ``captu
 
 Each step gets one ``checkpoint.captured`` record in the journal, with ``source`` ``gateway``. A failed
 capture gets an empty ``snapshot_id``, never the id of an earlier step, and the trial goes on.
+
+``close`` ends the run. It cancels a request that the provider has not answered, and returns when the
+journal has the gateway's record of it.
 """
 
 from __future__ import annotations
@@ -16,16 +19,18 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from sprout.worker.gateway.server import GATEWAY_EVENT
 from sprout.worker.run.control import RunControl
 from sprout.worker.run.events import CHECKPOINT_CAPTURED
 from sprout.worker.run.journal import JournalWriter
 
+#: Seconds that ``close`` waits for the record of a cancelled request. An agent that does not read the
+#: gateway's answer can delay it.
+_CANCEL_TIMEOUT_S = 10.0
+
 
 class StepCheckpointPolicy:
     """The ``RequestPolicy`` of a gateway that captures each step. It never changes a request."""
-
-    #: Nothing here stops a run. Harbor bounds the agent phase.
-    control: RunControl | None = None
 
     def __init__(
         self,
@@ -39,14 +44,18 @@ class StepCheckpointPolicy:
 
         ``session_ckpt`` is the directory in the sandbox where the agent keeps its conversation.
         ``first_step`` is the number of the first reply: k+1 after a resume from step k."""
+        #: Its stop cancels the request that the gateway forwards. Only ``close`` requests it.
+        self.control = RunControl()
         self._journal = journal
         self._take_snapshot = take_snapshot
         self._session_ckpt = session_ckpt
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
+        #: The requests that the gateway forwards now, and has not recorded.
+        self._open_requests = 0
         self._step = first_step - 1
         #: The digest of the latest request, whose reply begins the next step. None before the first one.
         self._latest: str | None = None
-        self._closed = False
+        journal.subscribe(self._count_recorded_request)
 
     def prepare_model_request(self, payload: dict[str, Any], /) -> dict[str, Any]:
         """Capture the step before this request, and return ``payload`` unchanged.
@@ -56,11 +65,12 @@ class StepCheckpointPolicy:
         messages = json.dumps(payload.get("messages"), sort_keys=True)
         digest = hashlib.sha256(messages.encode()).hexdigest()
         with self._lock:
-            if self._closed:
-                raise ValueError("the agent's run is over")
+            if self.control.reason is not None:
+                raise ValueError(self.control.reason)
             if self._latest is not None and digest != self._latest:
                 self._capture(final=False)
             self._latest = digest
+            self._open_requests += 1
         return payload
 
     def capture_final(self) -> None:
@@ -70,11 +80,20 @@ class StepCheckpointPolicy:
                 self._capture(final=True)
 
     def close(self) -> None:
-        """Wait for a capture in progress, and refuse each later request.
+        """Cancel each open request, and wait for its record and for a capture in progress.
 
-        An agent that outlives its timeout then makes no snapshot that the journal does not name."""
+        The sandbox can outlive the run, and OpenHands sends a cancelled request again. Such a late
+        request gets a 400, because its record and its snapshot would come after the end of the journal."""
+        self.control.request_stop("the agent's run is over")
         with self._lock:
-            self._closed = True
+            self._lock.wait_for(lambda: self._open_requests == 0, timeout=_CANCEL_TIMEOUT_S)
+
+    def _count_recorded_request(self, record: dict[str, Any]) -> None:
+        """The gateway writes one record for each request that it forwarded, also for a failed one."""
+        if record["type"] == GATEWAY_EVENT:
+            with self._lock:
+                self._open_requests -= 1
+                self._lock.notify_all()
 
     def _capture(self, *, final: bool) -> None:
         self._step += 1
