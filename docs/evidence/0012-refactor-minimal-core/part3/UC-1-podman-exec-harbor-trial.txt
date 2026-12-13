@@ -1,0 +1,83 @@
+# ADR-0012 Part 3 Evidence: UC-1 / C7 (Multi-step Harbor OpenHands trial with per-step btrfs snapshots and no `runtime/`)
+
+Code commit: `37416c458f1738f00986026b792989eebc93b2df`
+Params (ADR-0012 C7): `{runner: harbor, harness: openhands, backend: podman, runtime_bin: none, task_type: prebuilt_image_networked, min_steps: 3}`
+
+## 1. Live Harbor OpenHands suite (`tests/harbor/test_live.py -m slow -v`)
+
+Command:
+```bash
+python3 -m pytest tests/harbor/test_live.py -m slow -v
+```
+Exit code: `0`
+
+Output (host checkout prefix replaced with `/path/to/workspace`):
+```text
+============================= test session starts ==============================
+platform linux -- Python 3.13.13, pytest-9.2.0, pluggy-1.7.0 -- /path/to/workspace/venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /path/to/workspace/worktrees/0012-part3
+configfile: pyproject.toml
+plugins: platformdirs-4.14.10, anyio-4.16.0
+collecting ... collected 13 items
+
+tests/harbor/test_live.py::test_an_openhands_trial_ends_with_harbors_usual_outputs_and_the_verifiers_reward PASSED [  7%]
+tests/harbor/test_live.py::test_each_model_reply_is_one_step_with_a_snapshot_of_its_own PASSED [ 15%]
+tests/harbor/test_live.py::test_each_snapshot_has_the_files_and_the_conversation_of_its_step PASSED [ 23%]
+tests/harbor/test_live.py::test_the_providers_key_stays_out_of_the_sandbox_and_of_the_trial PASSED [ 30%]
+tests/harbor/test_live.py::test_the_journal_lists_the_snapshots_of_the_trial_in_the_store PASSED [ 38%]
+tests/harbor/test_live.py::test_an_openhands_trial_leaves_only_its_snapshots PASSED [ 46%]
+tests/harbor/test_live.py::test_a_resumed_trial_goes_on_after_step_2_and_harbor_verifies_it_again[shared] PASSED [ 53%]
+tests/harbor/test_live.py::test_a_resumed_trial_goes_on_after_step_2_and_harbor_verifies_it_again[separate] PASSED [ 61%]
+tests/harbor/test_live.py::test_only_the_agent_of_a_resumed_trial_starts_from_the_snapshot PASSED [ 69%]
+tests/harbor/test_live.py::test_two_resumes_leave_their_snapshot_read_only_and_as_it_was PASSED [ 76%]
+tests/harbor/test_live.py::test_trials_of_oracle_and_nop_score_1_and_0_and_leave_nothing PASSED [ 84%]
+tests/harbor/test_live.py::test_commands_run_as_the_images_user_who_can_write_the_conversation[asyncio] PASSED [ 92%]
+tests/harbor/test_live.py::test_the_network_policy_of_a_phase_applies_to_the_running_container[asyncio] PASSED [100%]
+
+[...]
+================== 13 passed, 2 warnings in 69.73s (0:01:09) ===================
+```
+
+## 2. Live Podman + btrfs sandbox suite (`tests/sprout_sandbox/test_podman_live.py -m slow -v`)
+
+Command:
+```bash
+python3 -m pytest tests/sprout_sandbox/test_podman_live.py -m slow -v
+```
+Exit code: `0`
+
+Output (host checkout prefix replaced with `/path/to/workspace`):
+```text
+============================= test session starts ==============================
+platform linux -- Python 3.13.13, pytest-9.2.0, pluggy-1.7.0 -- /path/to/workspace/venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /path/to/workspace/worktrees/0012-part3
+configfile: pyproject.toml
+plugins: platformdirs-4.14.10, anyio-4.16.0
+collecting ... collected 21 items
+
+tests/sprout_sandbox/test_podman_live.py::test_a_sandbox_runs_commands_as_root_with_the_images_environment[asyncio] PASSED [  4%]
+tests/sprout_sandbox/test_podman_live.py::test_the_shape_of_a_sandbox_reaches_its_container[asyncio] PASSED [  9%]
+tests/sprout_sandbox/test_podman_live.py::test_the_base_of_an_image_is_a_read_only_subvolume_named_after_the_image_id[asyncio] PASSED [ 14%]
+tests/sprout_sandbox/test_podman_live.py::test_a_snapshot_is_read_only_and_leaves_its_container_running[asyncio] PASSED [ 19%]
+tests/sprout_sandbox/test_podman_live.py::test_another_pool_snapshots_a_sandbox_while_its_command_runs[asyncio] PASSED [ 23%]
+tests/sprout_sandbox/test_podman_live.py::test_a_branch_has_the_files_of_its_parent_as_of_the_snapshot[asyncio] PASSED [ 28%]
+tests/sprout_sandbox/test_podman_live.py::test_the_writes_of_a_branch_stay_its_own[asyncio] PASSED [ 33%]
+tests/sprout_sandbox/test_podman_live.py::test_host_files_go_into_and_out_of_a_sandbox[asyncio] PASSED [ 38%]
+tests/sprout_sandbox/test_podman_live.py::test_a_teardown_leaves_no_container_network_sandbox_snapshot_or_run_directory[asyncio] PASSED [ 42%]
+tests/sprout_sandbox/test_podman_live.py::test_setting_the_network_of_a_sandbox_cuts_and_restores_its_egress_while_exec_keeps_answering[asyncio] PASSED [ 47%]
+tests/sprout_sandbox/test_podman_live.py::test_the_first_command_of_an_offline_sandbox_already_runs_offline[asyncio] PASSED [ 52%]
+tests/sprout_sandbox/test_podman_live.py::test_each_sandbox_is_alone_on_a_labeled_network_without_podman_dns[asyncio] PASSED [ 57%]
+tests/sprout_sandbox/test_podman_live.py::test_a_sandbox_resolves_names_through_the_resolvers_of_the_host[asyncio] PASSED [ 61%]
+tests/sprout_sandbox/test_podman_live.py::test_a_sandbox_cannot_reach_another_sandbox[asyncio] PASSED [ 66%]
+tests/sprout_sandbox/test_podman_live.py::test_destroying_a_sandbox_removes_its_network_and_keeps_the_others[asyncio] PASSED [ 71%]
+tests/sprout_sandbox/test_podman_live.py::test_exec_runs_as_root_or_non_root_in_the_workdir_of_an_image_whose_user_is_not_root[asyncio] PASSED [ 76%]
+tests/sprout_sandbox/test_podman_live.py::test_exec_timeout_kills_the_container_process_group[asyncio] PASSED [ 80%]
+tests/sprout_sandbox/test_podman_live.py::test_an_extracted_base_has_each_attribute_of_each_entry_of_its_image[asyncio] PASSED [ 85%]
+tests/sprout_sandbox/test_podman_live.py::test_a_branch_has_each_attribute_of_each_entry_of_its_snapshot[asyncio] PASSED [ 90%]
+tests/sprout_sandbox/test_podman_live.py::test_a_subvolume_made_inside_a_sandbox_refuses_its_snapshot[asyncio] PASSED [ 95%]
+tests/sprout_sandbox/test_podman_live.py::test_a_destroy_deletes_a_subvolume_made_inside_the_sandbox[asyncio] PASSED [100%]
+
+============================= 21 passed in 38.87s ==============================
+```
