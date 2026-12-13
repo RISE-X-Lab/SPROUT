@@ -18,7 +18,7 @@ Status: Accepted · Date: 2026-12-12
   This ADR replaces ADR-0003's plan to delete the adapter and Harbor dependency once rewards match on three datasets. The old adapter goes without that check, the dependency stays, and the new adapter supplies reference rewards.
   Decided: accept and start
 - D2 [CONFIRM] You said: 「harbor 的代码我们重新写，不参照以前的」. We rewrite only the adapter, and delete the old one in the same PR. Sprout's task reader and grader stay.
-- D3 [CONFIRM] You said: 「本机重装一下环境」. Live tests and acceptance run there, then we remove only what we installed. Model: a hosted model through an OpenAI-compatible endpoint, three trials (cost removed).
+- D3 [CONFIRM] You said: 「本机重装一下环境」. Live tests and acceptance run there, then we remove only what we installed. Model: a hosted model through an OpenAI-compatible endpoint, three trials (cost estimate in E27).
 - D4 [CONFIRM] You said: 「可以approve」. Users change `--env` and `--agent`, not Harbor's code.
 - D5 [CONFIRM] You said, about inserting a turn: 「它可以是作为一个 interface 一样的一个东西」. Sprout delivers the message verbatim, and never writes or chooses it.
 - D6 [FYI] That message comes from a file. Harbor's command line can change text. (Source: Engineer)
