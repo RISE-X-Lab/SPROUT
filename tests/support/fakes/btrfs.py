@@ -6,7 +6,8 @@ btrfs-progs 6.6: `subvolume create`, `subvolume snapshot [-r]`, `subvolume delet
 empty directory recorded in ``btrfs.omitted``. Nothing is read-only: `property set` changes nothing,
 and a write into a read-only snapshot succeeds. Each subvolume made goes into ``btrfs.subvolumes`` in
 the records directory ``$FAKE_TOOLS_DIR``, where the fake podman's `unshare find` checks both files.
-the real btrfs. ``tests.support.tools.FakeBtrfs`` sets the knob:
+``tests/support/test_fakes.py`` runs the same calls against the real btrfs.
+``tests.support.tools.FakeBtrfs`` sets the knob:
 
     FAKE_BTRFS_FAIL   subcommands (create, snapshot, delete, set) that exit 1 with an error
 """
