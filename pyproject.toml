@@ -53,5 +53,5 @@ ignore_missing_imports = true
 pythonpath = ["src", "."]
 testpaths = ["tests"]
 markers = [
-    "slow: needs live infrastructure (a reachable AgentENV and credentials, or podman with a btrfs store at SPROUT_PODMAN_STORE). Such tests skip themselves when it is absent; `-m \"not slow\"` excludes them outright.",
+    "slow: needs live infrastructure (podman with a btrfs store at SPROUT_PODMAN_STORE, or PyPI for live Harbor/wheel tests). Such tests skip themselves when it is absent; `-m \"not slow\"` excludes them outright.",
 ]

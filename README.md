@@ -47,7 +47,6 @@ source .venv/bin/activate
 - rootless podman 6, under `~/.local/opt/podman`
 - a btrfs store for the sandboxes, at `~/sprout-btrfs`
 - `.venv`, with the `harbor` and `dev` extras
-- the runtime binary, `runtime/sprout-runtime`
 
 The script uses sudo only for the packages, the btrfs store, and the cgroup and user id settings.
 
@@ -70,7 +69,6 @@ for resuming from any step, inserting a user message on resume, admission rules,
 | Guide | What it covers |
 | --- | --- |
 | [Harbor plugin](docs/HARBOR_PLUGIN.md) | Harbor trials on a Sprout Podman + btrfs sandbox: per-step snapshots, resuming from any step, and validation |
-| [Runtime](runtime/README.md) | The tools inside each sandbox |
 | [Gate](gate/README.md) | The checks that every commit must pass |
 | [Decisions](docs/decisions/README.md) | The architecture decisions that one revert cannot undo |
 
@@ -95,5 +93,5 @@ on stock rootless [podman](https://podman.io) over [btrfs](https://btrfs.readthe
 
 ## License
 
-[Apache License 2.0](LICENSE), for everything in this repository including the runtime and the
-Python SDK. [NOTICE](NOTICE) holds the copyright notice.
+[Apache License 2.0](LICENSE), for everything in this repository. [NOTICE](NOTICE) holds the
+copyright notice.
