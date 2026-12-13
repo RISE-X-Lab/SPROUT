@@ -1,6 +1,6 @@
 # ADR-0009: SPROUT is a snapshot and resume platform for external agent harnesses
 
-Status: Accepted · Date: 2026-12-11
+Status: Superseded by 0012 · Date: 2026-12-13
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
