@@ -1,36 +1,37 @@
 # ADR-0012: A minimal snapshot and resume core for Harbor, on a separate `refactor` branch
 
-Status: Proposed · Stage: draft · Date: 2026-12-12
+Status: Proposed · Stage: draft · Date: 2026-12-13
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
 
-**Positioning / change (one sentence).** On a new `refactor` branch, SPROUT becomes a small Harbor core: per-step snapshots, resume from any step with an optional verbatim message, one `sprout` command, no Go runtime. `main` stays.
+**Positioning / change (one sentence).** On a new `refactor` branch, SPROUT becomes a small Harbor core: per-step snapshots, resume from any step with an optional verbatim message, one `sprout` command.
 
 **What changes vs. today**
 | Stays | Moves out | Dropped | New |
 | --- | --- | --- | --- |
-| Harbor, OpenHands, Podman, btrfs; microVM, mini-swe-agent (D3–D5) | Only on `main`: worker, Run Store, review, search, experiments, graders, RL | Go runtime, own harness, multi-agent | `refactor`; `sprout snapshots`, `resume`, `sweep`, `doctor`, `reap` |
+| Harbor, OpenHands, Podman, btrfs; microVM, mini-swe-agent (D3–D5) | Only on `main`: worker, Run Store, review, search, experiments, graders, RL | Go runtime, own harness, multi-agent | `sprout snapshots`, `resume`, `sweep`, `doctor`, `reap` |
 
 **Decisions**
-- D1 [DECIDE] Build this on `refactor` (5 steps, 5–9 days), replacing ADR-0009? (Source: EM)
-  Options: accept / revise / defer · Recommended: accept · Revert cost: low (`main` keeps all) · Gives up: ADR-0009's plugin repo.
+- D1 [DECIDE] Build this on `refactor` (5 steps, 5.5–10 days), replacing ADR-0009? (Source: EM)
+  Options: accept / revise / defer · Recommended: accept · Revert cost: low · Gives up: ADR-0009's plugin repo.
 - D2 [DECIDE] Assumption: Podman runs Harbor commands without the runtime (user, exit code, timeout, offline, mid-command snapshot). Prototype first? (Source: PM, EM)
   Options: prototype first / accept · Recommended: prototype · Revert cost: low · Gives up: about 1 day.
 - D3 [DECIDE] If only Podman drops the runtime, what about microVM? (Source: PM)
-  Options: prototype both, defer microVM on failure / keep runtime for microVM / require both · Recommended: the first · Revert cost: low · Gives up: microVM without the runtime in round one.
-- D4 [DECIDE] Or: defer microVM and its prototype to a later ADR? (Source: EM)
-  Options: yes / no · Recommended: yes; no Harbor microVM path or microVM server exists yet · Revert cost: low · Gives up: an early microVM answer.
+  Options: prototype both, defer microVM on failure / keep runtime for microVM / require both · Recommended: the first · Revert cost: low · Gives up: a runtime-free microVM in round one.
+- D4 [DECIDE] Or: defer all microVM work to a later ADR? (Source: EM)
+  Options: yes / no · Recommended: yes; no microVM path exists yet · Revert cost: low · Gives up: an early microVM answer.
 - D5 [DECIDE] mini-swe-agent via Harbor: round one or next stage? (Source: PM)
   Options: next stage / round one · Recommended: next stage · Revert cost: low · Gives up: mini-swe-agent at once.
 - D6 [DECIDE] Add `pip install`, without a checkout or Go? (Source: PM)
   Options: add it / checkout only · Recommended: add it · Revert cost: low · Gives up: skipping wheel packaging work in round one.
 - D7 [DECIDE] You wanted data export; none is here. When? (Source: EM)
-  Options: later ADR / round one · Recommended: later ADR; Harbor writes trajectories · Revert cost: low · Gives up: raw model replies of earlier trials.
+  Options: later ADR / round one · Recommended: later ADR; Harbor writes trajectories · Revert cost: low · Gives up: earlier trials' raw replies.
 - D8 [DECIDE] Where does `refactor` start? (Source: EM)
-  Options: PR #5's branch now / `main` after PR #5 · Recommended: PR #5's branch now · Revert cost: low · Gives up: starting with ADR-0011's repairs.
+  Options: PR #5's branch now / `main` after PR #5 · Recommended: the first · Revert cost: low · Gives up: starting with ADR-0011's repairs.
 - D9 [CONFIRM] You said: 「先不要管 main branch」「runtime 的话我们不需要」「那就去掉呗」. Here: only `refactor` changes; no runtime, no `sprout.worker`.
-- D10 [FYI] ADR-0010 is the base. PR #5 and ADR-0011 continue to `main`. (Source: EM)
+- D10 [FYI] PR #5 and ADR-0011 continue to `main`. (Source: EM)
+- D11 [CONFIRM] You said: 「默认每步打 / 关闭完全不打」. Here: a per-trial switch; off, no resume from that trial.
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 199851eff06f1cdc9ba67332a94054c5a2147e58 -->
@@ -41,7 +42,7 @@ Paths without a prefix are at the commit above (the head of `feat/0010-harbor-op
 
 - E1 → D1: `docs/decisions/0009-product-positioning.md:16` (branch `adr/0009-product-positioning`, commit `0058cf5`) keeps mini-swe-agent as a direct run, `:30` keeps the runtime, and `:21` decides "checkout now". This ADR changes all three, so it supersedes ADR-0009 once accepted. Only then does ADR-0009's Status line change.
 - E2 → D1: The import closure of `sprout.harbor` is 39 modules and 4,316 lines of the 28,244 lines in `src/` (EM's static count at `8af8dd3`, the same tree before the history rewrite). Run Store, queue, search, eval and review are outside it. So most of the work is deletion.
-- E3 → D1: Steps, each one request: (1) prototype `podman exec` in place of the runtime, 0.5–1 day; (2) create `refactor`, delete what moves out, rename the reused worker parts, 1–2 days; (3) replace the runtime, 1–1.5 days; (4) the `sprout` command and, with D6, the wheel, 1–2 days; (5) live acceptance of UC-1 to UC-5 with a real model, 0.5–1 day. Steps 3 and 4 change different files and can run in parallel. Each PR targets `refactor`.
+- E3 → D1: Steps, each one request: (1) prototype `podman exec` in place of the runtime, 0.5–1 day; (2) create `refactor`, delete what moves out, rename the reused worker parts, 1–2 days; (3) replace the runtime, 1–1.5 days; (4) the `sprout` command, the snapshot switch of UC-7 and, with D6, the wheel, 1.25–2.5 days; (5) live acceptance of UC-1 to UC-5 and UC-7 with a real model, 0.75–1.5 days. UC-7 adds 0.5–1 day in total: 0.25–0.5 day in each of steps 4 and 5. Steps 3 and 4 change different files and can run in parallel. Each PR targets `refactor`.
 - E4 → D2: `src/sprout_sandbox/podman_containers.py:158-160` makes the runtime the entrypoint of each container, and `:184-202` waits until it answers `tools/list`. `src/sprout/harbor/environment.py:229-235` sends each Harbor command to the runtime's `shell` tool. `src/sprout_sandbox/podman_pool.py:64-69` refuses to start without the binary.
 - E5 → D2: `src/sprout_sandbox/podman_containers.py:170` serves the runtime on a Unix socket in a mounted directory, so an offline task does not need the container network today. `podman exec` does not need it either. A replacement must also end the process group at a timeout, limit the output size and keep stdout and stderr apart (EM's reading, not tested).
 - E6 → D2: `src/sprout_sandbox/podman_pool.py:320-321` takes the snapshot as a read-only btrfs snapshot of the rootfs. This path does not call the runtime. ADR-0010 E23 measured 20 of 20 good snapshots during a running command, with the runtime present.
@@ -54,11 +55,14 @@ Paths without a prefix are at the commit above (the head of `feat/0010-harbor-op
 - E13 → D9: `docs/HARBOR_PLUGIN.md:86-99` has the user copy three values from `ops.report`. EM ran `harbor trial start -c <trial>/config.json` with the three `--environment-kwarg` values under Harbor's `init=True`, without a container: the resume config was correct, but Harbor kept the source trial's name and ignored `--trial-name`. So `sprout resume` writes a renamed copy of the config. Harbor does not change.
 - E14 → D9: `src/sprout/harbor/openhands.py:34-37`, `src/sprout/harbor/checkpoint.py:22-25` and `src/sprout/harbor/environment.py:30-31` are the only imports from `sprout.worker`: the model gateway, the journal, the run control, the Dockerfile overlay and `shell_command`. With `sweep`, `reap` and `doctor`, about 2,000 of the 14,426 lines in `src/sprout/worker/` stay. They move to new package names, and the package `sprout.worker` goes away.
 - E15 → D9: `src/sprout/worker/run/reap.py:142-150` reclaims a sandbox that the ledger never saw only with `include_unknown`. A Harbor trial writes no ledger entry (EM's reading). So `sprout reap` must find Harbor's containers by their label.
+- E16 → D11: `src/sprout/harbor/checkpoint.py:67-80` takes a snapshot before each request that follows a model reply, and `capture_final` takes one at the end. There is no option to skip them, and `src/sprout/harbor/openhands.py:126-140` builds this policy for each run. The same policy also ends the run: `src/sprout/harbor/checkpoint.py:82-96` cancels open requests and waits for their gateway records. So the off switch keeps the policy and skips only the capture and its `checkpoint.captured` record (EM's reading). ADR-0013 also depends on this record count. The spec chooses whether the switch is an agent option or an environment option.
+- E17 → D11: `src/sprout_sandbox/podman_pool.py:320-321` writes each snapshot to `<store>/snapshots/`. A sandbox's own writable rootfs, also after a resume, goes to `<store>/sandboxes/` (`src/sprout_sandbox/podman_pool.py:176-179`) and is not a snapshot. So UC-7's "no new snapshot" is checked as no new entry in `<store>/snapshots/`.
+- E18 → D11: A simpler alternative for baselines is Harbor's own `openhands-sdk` agent, which needs no code. EM rejects it: it writes no SPROUT journal, so `sprout snapshots` has nothing to read, and it cannot run a resumed leaf branch, because only `SproutOpenHandsSDK` sets the resume mode (`src/sprout/harbor/openhands.py:92-93`).
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
 
-The PM confirmed UC-1 to UC-6. Their parameters are copied from the PM's request of 2026-12-12. "Step <n>" is a step in E3.
+The PM confirmed UC-1 to UC-7. Their parameters are copied from the PM's requests of 2026-12-12 (UC-1 to UC-6) and 2026-12-13 (UC-7). "Step <n>" is a step in E3.
 
 - C1: `refactor` has no `runtime/` directory, and no file in `src/` or `pyproject.toml` names `sprout-runtime` → test: missing, added by step 3 (`tests/repo/test_no_runtime.py`)
 - C2: No module in `src/` imports `sprout.worker`, `sprout.runstore`, `sprout.services`, `sprout.search`, `sprout.eval` or `sprout.rl_driver`, and these directories do not exist → test: missing, added by step 2 (a new rule in `tests/repo/test_layering.py`)
@@ -72,3 +76,4 @@ The PM confirmed UC-1 to UC-6. Their parameters are copied from the PM's request
 - C10 (UC-4): An algorithm researcher who debugs failed trajectories of long-horizon coding agents inserts one instruction, unchanged, at step k (or at the final step of an ended trial) and resumes. Params: `{command: "sprout resume", source_trial: "<trial_dir>", step: 2, message_file: "<utf8_message_file>", backend: podman}`. Expected: the bytes of the file arrive one time, 100% unchanged, after the tool result of step 2, the agent goes on, Harbor's verifier scores it, and the source snapshot does not change → `tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step`, plus step 5 (live, through `sprout resume`)
 - C11 (UC-5): An evaluation engineer who runs many Harbor resume experiments on one host checks Podman and btrfs before, deletes old trial snapshots after, and reclaims containers of dead processes, without `sprout.worker`. Params: `{commands: ["sprout doctor", "sprout sweep <trial_dir> --yes", "sprout reap --dry-run"], backend: podman, runtime_bin: none}`. Expected: `doctor` passes without `sprout-runtime`. `sweep` is a dry run by default and deletes the snapshots with `--yes`. `reap` lists or reclaims leftover sandboxes and exits 0 → test: missing, added by step 4 (`tests/cli/test_cleanup.py`)
 - C12 (UC-6): An evaluation engineer who needs snapshot and resume on microVM isolation or with mini-swe-agent switches the backend to `microvm` or the Harbor agent to `mini-swe-agent`, runs, and resumes at step k, without `sprout.worker` or the Run Store. Params: `{runner: harbor, backend: microvm_or_podman, harness: mini_swe_agent_or_openhands, step: 2, runtime_bin: none}`. Expected: the same per-step snapshot, list and resume behavior as Podman with OpenHands (depends on assumptions 2 and 4) → test: missing, added by the later ADR that D3, D4 and D5 call for
+- C13 (UC-7): An evaluation engineer who uses Harbor to evaluate coding agents runs a batch of baselines in SPROUT's Harbor Podman environment, or resumes from an existing snapshot a leaf branch that will not be forked again, and turns off all btrfs snapshots of this trial to save disk and overhead. Params: `{entry: harbor_trial_start_or_sprout_resume, harness: openhands, backend: podman, snapshots: false}`. Expected: without the switch, each step still gets a snapshot, as before. With the switch off, the trial ends normally and Harbor's verifier writes a `result.json` score, the btrfs store gets no new snapshot, and `sprout snapshots` exits 0 and shows no resumable snapshot. For a trial resumed from an existing snapshot, the source snapshot stays read-only and unchanged. Out: more modes (last step only, every N steps), and a trial with the switch off as the source of a later `sprout resume` → test: missing, added by step 4 (`tests/harbor/test_checkpointing.py`: with the switch off, no capture and no `checkpoint.captured` record, and the end of the run still waits for open requests; `tests/cli/test_snapshots.py`: a trial without snapshots exits 0 and says so; `tests/cli/test_resume.py`: the switch reaches the new trial's config) and step 5 (live: one `harbor trial start` and one `sprout resume` with the switch off, with the entries of `<store>/snapshots/` counted before and after). The default case is C7's live test, run without the switch.
