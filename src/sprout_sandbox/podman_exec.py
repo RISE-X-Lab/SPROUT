@@ -203,9 +203,7 @@ async def _container_state(podman_bin: str, container: str, cwd_host: Path | Non
     return "%s (exit %s)" % (status or "unknown", code or "?")
 
 
-def _build_spawn_argv(
-    podman_args: list[str], write_fd: int
-) -> tuple[list[str], tuple[int, ...]]:
+def _build_spawn_argv(podman_args: list[str], write_fd: int) -> tuple[list[str], tuple[int, ...]]:
     """Map ``write_fd`` onto FD 3 so ``podman exec --preserve-fds 1`` passes it into the container."""
     if write_fd == 3:
         return podman_args, (3,)

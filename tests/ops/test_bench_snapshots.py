@@ -9,13 +9,7 @@ import pytest
 
 from ops import bench_snapshots
 from ops.bench_snapshots import bench
-
-
-@dataclass(frozen=True)
-class Result:
-    is_error: bool
-    exit_code: int | None
-    output: str
+from sprout_sandbox import ExecOutcome
 
 
 @dataclass(frozen=True)
@@ -24,15 +18,23 @@ class Snapshot:
 
 
 class FakeSandbox:
-    """A sandbox whose shell runs nothing. A command that contains ``fail_on`` fails with exit 1."""
+    """A sandbox whose exec runs nothing. A command that contains ``fail_on`` fails with exit 1."""
 
     def __init__(self, fail_on: str | None = None) -> None:
         self.fail_on = fail_on
 
-    async def call(self, tool, *, command, timeout):
+    async def exec(self, command: str, *, timeout: float) -> ExecOutcome:
         failed = self.fail_on is not None and self.fail_on in command
-        return Result(
-            is_error=False, exit_code=1 if failed else 0, output="No space left on device" if failed else ""
+        stderr = "No space left on device" if failed else ""
+        return ExecOutcome(
+            stdout="",
+            stderr=stderr,
+            exit_code=1 if failed else 0,
+            timed_out=False,
+            stdout_bytes=0,
+            stderr_bytes=len(stderr),
+            stdout_truncated=False,
+            stderr_truncated=False,
         )
 
 
@@ -77,9 +79,7 @@ def test_bench_lists_each_snapshot_it_took_before_a_step_failed():
 
 def test_the_podman_backend_needs_a_store(capsys):
     with pytest.raises(SystemExit) as stop:
-        bench_snapshots.main(
-            ["--backend", "podman", "--image", "registry.example/a:1", "--runtime-bin", "/path/to/runtime"]
-        )
+        bench_snapshots.main(["--backend", "podman", "--image", "registry.example/a:1"])
 
     assert (stop.value.code, capsys.readouterr().err.splitlines()[-1].split(": ", 1)[1]) == (
         2,

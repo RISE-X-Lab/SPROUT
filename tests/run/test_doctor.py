@@ -25,11 +25,11 @@ def podman_script(path: Path, body: str = PODMAN_VERSION) -> Path:
 
 
 def test_the_report_dict_names_each_check_and_the_podman_and_store_that_it_checked(
-    tmp_path, fake_btrfs_store, fake_runtime_bin
+    tmp_path, fake_btrfs_store
 ):
     podman = podman_script(tmp_path / "opt" / "podman")
 
-    report = host_report(podman_bin=str(podman), store=str(fake_btrfs_store), runtime_bin=fake_runtime_bin)
+    report = host_report(podman_bin=str(podman), store=str(fake_btrfs_store))
 
     data = report.to_dict()
     keyring = data["checks"].pop("keyring")
@@ -40,7 +40,6 @@ def test_the_report_dict_names_each_check_and_the_podman_and_store_that_it_check
         "checks": {
             "podman": {"status": "ok", "detail": "podman 9.9.9 (%s)" % podman},
             "store": {"status": "ok", "detail": "%s: btrfs, user_subvol_rm_allowed" % fake_btrfs_store},
-            "runtime": {"status": "ok", "detail": str(fake_runtime_bin)},
         },
     }
 
@@ -49,13 +48,10 @@ def test_each_failed_check_reports_fail_and_fails_the_report(tmp_path, fake_btrf
     fake_findmnt.report(fstype="ext4", options="rw,relatime")
     absent = tmp_path / "absent"
 
-    report = host_report(
-        podman_bin=str(absent / "podman"),
-        store=str(fake_btrfs_store),
-        runtime_bin=absent / "sprout-runtime",
-    )
+    report = host_report(podman_bin=str(absent / "podman"), store=str(fake_btrfs_store))
 
     assert report.ok is False
+    assert "runtime" not in report.checks
     assert report.checks["podman"] == Check(
         "fail",
         "%s/podman is not an executable podman (ops/setup_podman.sh installs one under "
@@ -67,22 +63,17 @@ def test_each_failed_check_reports_fail_and_fails_the_report(tmp_path, fake_btrf
         "mounted with user_subvol_rm_allowed (sudo ops/btrfs_store.sh <mount point> <image file> <size>)"
         % fake_btrfs_store,
     )
-    assert report.checks["runtime"] == Check(
-        "fail",
-        "%s/sprout-runtime is missing (cd runtime && go generate ./... && go build -o sprout-runtime .)"
-        % absent,
-    )
     assert report.checks["keyring"].status in ("ok", "warn")
 
 
 def test_a_podman_whose_version_command_fails_fails_its_check_with_the_exit_code_and_the_error(
-    tmp_path, fake_btrfs_store, fake_runtime_bin
+    tmp_path, fake_btrfs_store
 ):
     podman = podman_script(
         tmp_path / "opt" / "podman", "#!/bin/sh\necho 'cannot reach the user service' >&2\nexit 125\n"
     )
 
-    report = host_report(podman_bin=str(podman), store=str(fake_btrfs_store), runtime_bin=fake_runtime_bin)
+    report = host_report(podman_bin=str(podman), store=str(fake_btrfs_store))
 
     assert (report.ok, report.checks["podman"]) == (
         False,
@@ -90,14 +81,12 @@ def test_a_podman_whose_version_command_fails_fails_its_check_with_the_exit_code
     )
 
 
-def test_a_podman_named_without_a_directory_is_looked_up_on_path(
-    tmp_path, fake_btrfs_store, fake_runtime_bin, monkeypatch
-):
+def test_a_podman_named_without_a_directory_is_looked_up_on_path(tmp_path, fake_btrfs_store, monkeypatch):
     """The pool runs a bare name from PATH, so the doctor checks the podman that the pool would run."""
     podman = podman_script(tmp_path / "bin" / "podman")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
 
-    report = host_report(podman_bin="podman", store=str(fake_btrfs_store), runtime_bin=fake_runtime_bin)
+    report = host_report(podman_bin="podman", store=str(fake_btrfs_store))
 
     assert report.checks["podman"] == Check("ok", "podman 9.9.9 (%s)" % podman)
 

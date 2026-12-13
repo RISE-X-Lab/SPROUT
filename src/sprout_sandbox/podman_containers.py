@@ -163,7 +163,9 @@ class PodmanContainers:
         """Confirm ``sandbox_id`` is running, raising ``PodmanError`` with diagnosis if not."""
         state = await self.state(sandbox_id)
         if not state.startswith("running "):
-            raise PodmanError("container %s is not running; %s" % (sandbox_id, await self.diagnosis(sandbox_id)))
+            raise PodmanError(
+                "container %s is not running; %s" % (sandbox_id, await self.diagnosis(sandbox_id))
+            )
 
     async def exec(
         self,

@@ -1,11 +1,11 @@
 """``PodmanPool`` against the real podman, btrfs-progs and btrfs store of this host.
 
-These large tests check what the fakes cannot: that a container answers over its socket with the
-image's environment, that a branch starts from the files of its snapshot, that the network toggle
-cuts egress, that each sandbox is alone on its network, and that an extraction and a branch keep each
-attribute of a file. They skip with a reason when ``live_podman_problem`` finds one, or when the
-runtime binary is not built. The first run pulls ``LIVE_IMAGE`` and extracts its base, which stays
-in the store. Run the file alone, while no experiment uses the store:
+These large tests check what the fakes cannot: that a container runs commands via ``podman exec``
+with the image's environment, that a branch starts from the files of its snapshot, that the network
+toggle cuts egress, that each sandbox is alone on its network, and that an extraction and a branch
+keep each attribute of a file. They skip with a reason when ``live_podman_problem`` finds one. The
+first run pulls ``LIVE_IMAGE`` and extracts its base, which stays in the store. Run the file alone,
+while no experiment uses the store:
 
     pytest tests/sprout_sandbox/test_podman_live.py -m slow
 """
@@ -190,7 +190,7 @@ def fingerprint_script(tmp_path: Path) -> Path:
     return script
 
 
-async def test_a_sandbox_runs_the_runtime_as_root_with_the_images_environment(live_pools):
+async def test_a_sandbox_runs_commands_as_root_with_the_images_environment(live_pools):
     pool = live_pools()
 
     sandbox = await pool.spawn(LIVE_IMAGE)
@@ -298,7 +298,7 @@ async def test_host_files_go_into_and_out_of_a_sandbox(live_pools, tmp_path):
     assert (tmp_path / "answer.txt").read_text() == "answer\n"
 
 
-async def test_a_teardown_leaves_no_container_network_sandbox_snapshot_or_socket_directory(
+async def test_a_teardown_leaves_no_container_network_sandbox_snapshot_or_run_directory(
     live_pools, live_podman_store
 ):
     before = Leftovers.now(live_podman_store)
@@ -313,7 +313,7 @@ async def test_a_teardown_leaves_no_container_network_sandbox_snapshot_or_socket
     assert Leftovers.now(live_podman_store).appeared_since(before) == nothing()
 
 
-async def test_setting_the_network_of_a_sandbox_cuts_and_restores_its_egress_and_its_runtime_keeps_answering(
+async def test_setting_the_network_of_a_sandbox_cuts_and_restores_its_egress_while_exec_keeps_answering(
     live_pools,
 ):
     pool = live_pools()
@@ -351,7 +351,11 @@ async def test_each_sandbox_is_alone_on_a_labeled_network_without_podman_dns(liv
         [second.sandbox_id],
     )
     assert (network["dns_enabled"], network["options"]["isolate"]) == (False, "true")
-    assert network["labels"] == {"sprout.managed": "1", "sprout.store": str(pool.store.path)}
+    assert network["labels"] == {
+        "sprout.managed": "1",
+        "sprout.store": str(pool.store.path),
+        "sprout.pid": str(os.getpid()),
+    }
 
 
 async def test_a_sandbox_resolves_names_through_the_resolvers_of_the_host(live_pools):
@@ -387,29 +391,33 @@ async def test_destroying_a_sandbox_removes_its_network_and_keeps_the_others(liv
     assert (first_id in sandbox_networks(), second.sandbox_id in sandbox_networks()) == (False, True)
 
 
-async def test_the_runtime_is_root_in_the_workdir_of_an_image_whose_user_is_not_root(live_pools, user_image):
-    """The root steps of a Harbor trial, such as ``mkdir /logs``, need a runtime that is root."""
+async def test_exec_runs_as_root_or_non_root_in_the_workdir_of_an_image_whose_user_is_not_root(
+    live_pools, user_image
+):
+    """The container starts without --user so Harbor's root steps work, and ``-u`` drops privileges."""
     pool = live_pools()
 
     sandbox = await pool.spawn(user_image)
 
-    assert await checked(sandbox, "id -u && pwd && runuser -u nobody -- id -u") == "0\n/tmp\n65534"
+    assert await checked(sandbox, "id -u && pwd") == "0\n/tmp"
+    non_root = await sandbox.exec("id -u && pwd", user="nobody")
+    assert (non_root.exit_code, non_root.stdout.strip()) == (0, "65534\n/tmp")
     assert (
         json.loads(config_path(pool.store.sandboxes / sandbox.sandbox_id).read_text())["config"]["User"]
         == "nobody"
     )
 
 
-async def test_the_runtime_socket_belongs_to_the_user_of_the_pool_on_an_image_whose_user_is_not_root(
-    live_pools, user_image
-):
-    """The host connects to the socket with no change of owner from inside the user namespace."""
+async def test_exec_timeout_kills_the_container_process_group(live_pools):
+    """A timed-out command leaves no orphaned background process behind in the container."""
     pool = live_pools()
+    sandbox = await pool.spawn(LIVE_IMAGE)
 
-    sandbox = await pool.spawn(user_image)
+    outcome = await sandbox.exec("sleep 300 & echo $! > /tmp/bg.pid; wait", timeout=1.0)
 
-    socket_stat = (pool.socket_dir / sandbox.sandbox_id / "runtime.sock").stat()
-    assert (socket_stat.st_uid, oct(socket_stat.st_mode & 0o777)) == (os.getuid(), oct(0o660))
+    assert outcome.timed_out is True
+    bg_pid = await checked(sandbox, "cat /tmp/bg.pid")
+    assert await shell(sandbox, f"test -d /proc/{bg_pid}") == ("", 1)
 
 
 async def test_an_extracted_base_has_each_attribute_of_each_entry_of_its_image(

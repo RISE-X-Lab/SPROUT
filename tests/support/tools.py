@@ -55,10 +55,12 @@ class ManagedContainer:
 
     name: str
     store: Path
-    #: The host directory that the container mounts at /run/sprout: the sandbox's socket directory.
-    sockets: Path
     #: Seconds since the epoch, which `podman ps` reports as ``Created``.
     created: int
+    #: Owner PID label (``sprout.pid``), or ``None`` for an unlabeled container.
+    pid: int | None = None
+    #: Explicit label dict overriding default sprout labels (e.g. for unrelated containers).
+    labels: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ class ManagedNetwork:
     store: Path
     #: The creation time in podman's format, such as ``2023-11-14T22:13:20.123456789Z``.
     created: str
+    #: Owner PID label (``sprout.pid``), or ``None`` for an unlabeled network.
+    pid: int | None = None
 
 
 class FakePodman:
@@ -115,15 +119,33 @@ class FakePodman:
     def containers_exist(self, *containers: ManagedContainer) -> None:
         """Make `ps`, `inspect --format json` and `container exists` know ``containers`` until `rm`."""
         entries = [
-            {"name": c.name, "store": str(c.store), "sockets": str(c.sockets), "created": c.created}
+            {
+                "name": c.name,
+                "store": str(c.store),
+                "created": c.created,
+                "pid": c.pid,
+                "labels": c.labels,
+            }
             for c in containers
         ]
         self._monkeypatch.setenv("FAKE_PODMAN_CONTAINERS", json.dumps(entries))
 
     def networks_exist(self, *networks: ManagedNetwork) -> None:
         """Make the fake hold ``networks`` at its first call. Call it before the first podman call."""
-        entries = [{"name": n.name, "store": str(n.store), "created": n.created} for n in networks]
+        entries = [
+            {"name": n.name, "store": str(n.store), "created": n.created, "pid": n.pid} for n in networks
+        ]
         self._monkeypatch.setenv("FAKE_PODMAN_NETWORKS", json.dumps(entries))
+
+    def exec_result(self, *, stdout: str = "ok", stderr: str = "", exit_code: int = 0) -> None:
+        """Make `exec --preserve-fds` emit ``stdout`` and ``stderr`` and exit with ``exit_code``."""
+        payload = {"stdout": stdout, "stderr": stderr, "exit_code": exit_code}
+        self._monkeypatch.setenv("FAKE_PODMAN_EXEC_RESULT", json.dumps(payload))
+
+    def exec_sleep(self, seconds: float, *, pgid: int | None = 42) -> None:
+        """Make `exec --preserve-fds` write ``pgid`` to FD 3 and then sleep for ``seconds``."""
+        self._monkeypatch.setenv("FAKE_PODMAN_EXEC_SLEEP", str(seconds))
+        self._monkeypatch.setenv("FAKE_PODMAN_EXEC_PGID", "" if pgid is None else str(pgid))
 
     def refuse_network_changes(self) -> None:
         """Make `network connect` fail as already connected, and `network disconnect` as not connected."""
@@ -207,12 +229,4 @@ def fake_btrfs_store(tmp_path: Path, fake_btrfs: FakeBtrfs, fake_findmnt: FakeFi
     """An empty store directory, ``tmp_path/store``, that ``BtrfsStore`` accepts with the fakes on PATH."""
     path = tmp_path / "store"
     path.mkdir()
-    return path
-
-
-@pytest.fixture
-def fake_runtime_bin(tmp_path: Path) -> Path:
-    """A file in the place of the runtime binary. It exists, and nothing can run it."""
-    path = tmp_path / "sprout-runtime"
-    path.write_bytes(b"\x7fELF fake runtime")
     return path

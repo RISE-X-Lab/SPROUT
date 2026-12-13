@@ -9,7 +9,7 @@ from tests.support.tools import ManagedContainer
 
 
 def sandbox_container(name: str, store: Path) -> ManagedContainer:
-    return ManagedContainer(name=name, store=store, sockets=store / "sockets" / name, created=1700000000)
+    return ManagedContainer(name=name, store=store, created=1700000000)
 
 
 def test_a_store_with_a_sandbox_directory_is_in_use(fake_podman, fake_btrfs_store):

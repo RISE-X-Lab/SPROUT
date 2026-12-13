@@ -1,6 +1,6 @@
 """The podman client of the reaper: what of a sandbox it finds and how it removes it, on the fake tools.
 
-A podman sandbox is a container, a network, a rootfs subvolume in a store and a socket directory.
+A podman sandbox is a container, a network, a rootfs subvolume in a store and a run directory.
 The client must find each of them also when the others are gone, and remove the container first,
 because its rootfs is mounted while it exists. ``tests/support/test_fakes.py`` checks the fakes
 against the real podman and btrfs.
@@ -23,33 +23,33 @@ CREATED = 1_700_000_000
 NETWORK_CREATED = "2023-11-14T22:13:20.123456789Z"
 
 
-def leaked_sandbox(store: Path, name: str = NAME) -> ManagedContainer:
-    """The traces of sandbox ``name`` in ``store``: its rootfs, the rootfs's config and its sockets."""
+def leaked_sandbox(store: Path, name: str = NAME, *, pid: int | None = 12345) -> ManagedContainer:
+    """The traces of sandbox ``name`` in ``store``: its rootfs, the rootfs's config and its run dir."""
     (store / "sandboxes" / name).mkdir(parents=True)
     (store / "sandboxes" / (name + ".json")).write_text("{}")
-    sockets = store / "sockets" / name
-    sockets.mkdir(parents=True)
-    (sockets / "runtime.sock").write_text("")
-    return ManagedContainer(name=name, store=store, sockets=sockets, created=CREATED)
+    run_dir = store / "run" / name
+    run_dir.mkdir(parents=True)
+    (run_dir / "oom").write_text("")
+    return ManagedContainer(name=name, store=store, created=CREATED, pid=pid)
 
 
 def traces(store: Path, name: str = NAME) -> list[bool]:
-    """Whether the rootfs, its config and the socket directory of sandbox ``name`` exist, in that order."""
+    """Whether the rootfs, its config and the run directory of sandbox ``name`` exist, in that order."""
     return [
         (store / "sandboxes" / name).exists(),
         (store / "sandboxes" / (name + ".json")).exists(),
-        (store / "sockets" / name).exists(),
+        (store / "run" / name).exists(),
     ]
 
 
 def test_the_client_lists_each_managed_container_dated_by_its_creation(
     fake_podman: FakePodman, fake_btrfs_store
 ):
-    fake_podman.containers_exist(leaked_sandbox(fake_btrfs_store))
+    fake_podman.containers_exist(leaked_sandbox(fake_btrfs_store, pid=4242))
 
     sandboxes = PodmanClient().list_sandboxes()
 
-    assert sandboxes == [{"id": NAME, "created_at": "2023-11-14T22:13:20+00:00", "names": []}]
+    assert sandboxes == [{"id": NAME, "created_at": "2023-11-14T22:13:20+00:00", "names": [], "pid": 4242}]
 
 
 def test_the_client_asks_podman_for_the_managed_containers_and_networks_as_json(fake_podman: FakePodman):
@@ -72,7 +72,7 @@ def test_a_rootfs_without_a_container_is_listed_from_a_known_store_dated_by_its_
     without_store = PodmanClient().list_sandboxes()
 
     assert (with_store, without_store) == (
-        [{"id": NAME, "created_at": "2023-11-14T22:13:20+00:00", "names": []}],
+        [{"id": NAME, "created_at": "2023-11-14T22:13:20+00:00", "names": [], "pid": None}],
         [],
     )
 
@@ -81,11 +81,15 @@ def test_a_network_without_a_container_is_listed_dated_by_the_network(
     fake_podman: FakePodman, fake_btrfs_store
 ):
     """A run killed between ``network create`` and ``run`` leaves only the network, which has labels."""
-    fake_podman.networks_exist(ManagedNetwork(name=NAME, store=fake_btrfs_store, created=NETWORK_CREATED))
+    fake_podman.networks_exist(
+        ManagedNetwork(name=NAME, store=fake_btrfs_store, created=NETWORK_CREATED, pid=7777)
+    )
 
     sandboxes = PodmanClient().list_sandboxes()
 
-    assert sandboxes == [{"id": NAME, "created_at": "2023-11-14T22:13:20.123456+00:00", "names": []}]
+    assert sandboxes == [
+        {"id": NAME, "created_at": "2023-11-14T22:13:20.123456+00:00", "names": [], "pid": 7777}
+    ]
 
 
 def test_a_sandbox_is_listed_once_when_its_container_rootfs_and_network_all_exist(
@@ -105,7 +109,7 @@ def test_a_host_without_podman_lists_nothing_and_has_nothing_to_delete(tmp_path)
     assert (client.list_sandboxes(), client.delete_sandbox(NAME)) == ([], True)
 
 
-def test_deleting_a_sandbox_removes_its_container_network_rootfs_and_socket_directory(
+def test_deleting_a_sandbox_removes_its_container_network_rootfs_and_run_directory(
     fake_podman: FakePodman, fake_btrfs_store
 ):
     fake_podman.networks_exist(ManagedNetwork(name=NAME, store=fake_btrfs_store, created=NETWORK_CREATED))

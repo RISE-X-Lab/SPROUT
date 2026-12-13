@@ -119,7 +119,7 @@ async def test_a_trial_in_harbors_docker_environment_is_refused_before_openhands
 
 @pytest.mark.parametrize("is_resume", [False, True], ids=["a-new-trial", "a-resume"])
 async def test_a_task_with_steps_is_refused_before_openhands_is_installed(
-    tmp_path, fake_podman, podman_store, fake_runtime_bin, runtimes, is_resume
+    tmp_path, fake_podman, podman_store, is_resume
 ):
     """Harbor runs the agent one time for each of these steps, in one sandbox."""
     task = tmp_path / "task"
@@ -131,7 +131,7 @@ async def test_a_task_with_steps_is_refused_before_openhands_is_installed(
         (task / "steps" / step / "tests").mkdir(parents=True)
         (task / "steps" / step / "instruction.md").write_text(step)
         (task / "steps" / step / "tests" / "test.sh").write_text("true\n")
-    options = {"store": str(podman_store), "runtime_bin": str(fake_runtime_bin)}
+    options = {"store": str(podman_store)}
     if is_resume:
         snapshot = "sprout-0123456789ab-0001-step-1"
         (podman_store / "snapshots" / snapshot).mkdir(parents=True)
@@ -143,14 +143,15 @@ async def test_a_task_with_steps_is_refused_before_openhands_is_installed(
     )
 
     [receipt] = (tmp_path / "trials" / "trial").glob("*.podman.json")
-    bodies = runtimes.of(json.loads(receipt.read_text())["sandbox_id"]).bodies()
+    sandbox_id = json.loads(receipt.read_text())["sandbox_id"]
+    execs = [call for call in fake_podman.calls() if call[:1] == ["exec"] and sandbox_id in call]
     assert result.exception_info.exception_type == "ValueError"
     assert (
         "does not support a multi-step task ([[steps]] in task.toml)"
         in result.exception_info.exception_message
     )
     assert (result.verifier_result, result.step_results) == (None, None)
-    assert "openhands" not in json.dumps(bodies).replace(openhands.PERSISTENCE_DIR, "")
+    assert "openhands" not in json.dumps(execs).replace(openhands.PERSISTENCE_DIR, "")
     assert not list((tmp_path / "trials").rglob("trajectory.jsonl")), "the agent phase never began"
 
 
@@ -259,7 +260,7 @@ async def test_a_message_without_a_resume_is_refused(tmp_path, environment):
 
 @pytest.mark.parametrize("with_message", [False, True])
 async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_journal(
-    tmp_path, monkeypatch, make_environment, fake_podman, runtimes, podman_store, with_message
+    tmp_path, monkeypatch, make_environment, fake_podman, podman_store, with_message
 ):
     source = {"snapshot": "sprout-0123456789ab-0002-step-2", "source_run_id": "run-1", "source_step": 2}
     (podman_store / "snapshots" / source["snapshot"]).mkdir(parents=True)
@@ -287,7 +288,7 @@ async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_jour
     assert seen["SPROUT_RESUME_MODE"] == "1"
     assert seen.get("SPROUT_RESUME_MESSAGE_FILE") == (in_sandbox if with_message else None)
     assert copies == [[str(message), f"{resumed.sandbox.sandbox_id}:{in_sandbox}"]] * with_message
-    assert any("chmod a+r" in line for line in commands(runtimes, resumed)) is with_message
+    assert any("chmod a+r" in line for line in commands(fake_podman, resumed)) is with_message
     assert origin["type"] == "fork.origin"
     assert {key: origin[key] for key in ("snapshot_id", "source_run_id", "source_step", "branch_step")} == {
         "snapshot_id": source["snapshot"],
