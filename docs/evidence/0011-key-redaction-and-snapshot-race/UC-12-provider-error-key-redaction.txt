@@ -1,0 +1,102 @@
+Code commit: 7d834c2 (branch: feat/0011-key-redaction-and-snapshot-race)
+Use case: UC-12 (ADR-0011 C1, C2, C3, C4, C9)
+
+1. Gateway HTTP relay with fake key echoed in 401 and 200 error bodies (C1):
+
+$ PYTHONPATH=src python3 -c '
+import json, tempfile, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import httpx
+from sprout.gateway import GatewayServer, ModelRoute, RoutingTable
+from sprout.run.journal import JournalWriter
+
+fake_key = "sk-" + "FAKE-provider-key-0123456789"
+for status in (401, 200):
+    payload = json.dumps({"error": {"message": f"Incorrect API key provided: {fake_key}"}}).encode()
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(status); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload))); self.end_headers(); self.wfile.write(payload)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            jp = Path(d) / "journal.jsonl"
+            table = RoutingTable({"default": ModelRoute(base_url=f"http://127.0.0.1:{httpd.server_port}", api_key=fake_key)})
+            tok = table.mint("agent-1")
+            with JournalWriter(jp, run_id="uc12") as j, GatewayServer(table, journal=j) as gw:
+                r = httpx.post(gw.base_url + "/v1/chat/completions", json={"model": "m", "messages": []}, headers={"Authorization": "Bearer " + tok.token})
+            print(f"status={status} -> relayed={r.status_code} body={r.text} key_in_body={fake_key in r.text} key_in_journal={fake_key in jp.read_text()}")
+    finally:
+        httpd.shutdown(); httpd.server_close()
+'
+status=401 -> relayed=401 body={"error": {"message": "Incorrect API key provided: [redacted]"}} key_in_body=False key_in_journal=False
+status=200 -> relayed=200 body={"error": {"message": "Incorrect API key provided: [redacted]"}} key_in_body=False key_in_journal=False
+[exit code: 0]
+
+2. Gateway unit tests (C1, C3, C4):
+
+$ python3 -m pytest --no-header -v tests/gateway/test_server.py -k "test_a_key_that_the_provider_repeats_does_not_reach_the_agent or test_the_providers_status_body_and_headers_come_back_to_the_agent or test_a_provider_error_is_journaled_with_its_detail_and_without_the_route_key"
+============================= test session starts ==============================
+collecting ... collected 32 items / 27 deselected / 5 selected
+
+tests/gateway/test_server.py::test_the_providers_status_body_and_headers_come_back_to_the_agent[success] PASSED [ 20%]
+tests/gateway/test_server.py::test_the_providers_status_body_and_headers_come_back_to_the_agent[provider-error] PASSED [ 40%]
+tests/gateway/test_server.py::test_a_key_that_the_provider_repeats_does_not_reach_the_agent[401] PASSED [ 60%]
+tests/gateway/test_server.py::test_a_key_that_the_provider_repeats_does_not_reach_the_agent[200] PASSED [ 80%]
+tests/gateway/test_server.py::test_a_provider_error_is_journaled_with_its_detail_and_without_the_route_key PASSED [100%]
+
+======================= 5 passed, 27 deselected in 2.59s =======================
+[exit code: 0]
+
+3. Real Harbor trial in echo-key scenario (C2, PR #5 finding 7):
+Fake local model on http://127.0.0.1:28461/v1 returns 401 with {"error": {"message": "Incorrect API key provided: <bearer key>"}}.
+Fake key constructed as FAKE_KEY="sk-""FAKE-provider-key-0123456789".
+
+$ (unset LLM_API_KEY; export LLM_BASE_URL=http://127.0.0.1:28461/v1; harbor trial start \
+    --path tests/fixtures/harbor/shell-task --trials-dir /tmp/adr0011-trials --trial-name key \
+    --env sprout.harbor:PodmanEnvironment --environment-kwarg store=~/sprout-btrfs \
+    --environment-kwarg runtime_bin=runtime/sprout-runtime \
+    --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 \
+    --model openai/scripted --agent-env "LLM_API_KEY=$FAKE_KEY")
+Starting trial: key
+Task: shell-task
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: /tmp/adr0011-trials
+
+Trial completed!
+Trial name: key
+Task: shell-task
+Started: 2026-12-13 21:51:53.815465+00:00
+Finished: 2026-12-13 21:52:17.745028+00:00
+Error: NonZeroAgentExitCodeError
+[...]
+[exit code: 0]
+
+$ wc -l /tmp/adr0011-trials/echo-key-requests.log && cat /tmp/adr0011-trials/echo-key-requests.log
+1 /tmp/adr0011-trials/echo-key-requests.log
+{"path": "/v1/chat/completions", "model": "scripted"}
+[exit code: 0]
+
+$ grep -rlF "$FAKE_KEY" /tmp/adr0011-trials/key
+(no output)
+[exit code: 1]
+
+$ grep -rnF "Incorrect API key provided: [redacted]" /tmp/adr0011-trials/key/exception.txt /tmp/adr0011-trials/key/agent/openhands_sdk.txt /tmp/adr0011-trials/key/agent/trajectory.jsonl
+/tmp/adr0011-trials/key/exception.txt:38:openhands.sdk.conversation.exceptions.ConversationRunError: Conversation run failed for id=5bd0c7e2-6f0b-4c2c-9d35-0a6f5f2b9e10: litellm.AuthenticationError: AuthenticationError: OpenAIException - Incorrect API key provided: [redacted]
+/tmp/adr0011-trials/key/agent/openhands_sdk.txt:418:openai.AuthenticationError: Error code: 401 - {'error': {'message': 'Incorrect API key provided: [redacted]'}}
+/tmp/adr0011-trials/key/agent/openhands_sdk.txt:433:litellm.llms.openai.common_utils.OpenAIError: Error code: 401 - {'error': {'message': 'Incorrect API key provided: [redacted]'}}
+/tmp/adr0011-trials/key/agent/openhands_sdk.txt:488:litellm.exceptions.AuthenticationError: litellm.AuthenticationError: AuthenticationError: OpenAIException - Incorrect API key provided: [redacted]
+/tmp/adr0011-trials/key/agent/openhands_sdk.txt:511:openhands.sdk.llm.exceptions.types.LLMAuthenticationError: litellm.AuthenticationError: AuthenticationError: OpenAIException - Incorrect API key provided: [redacted]
+/tmp/adr0011-trials/key/agent/openhands_sdk.txt:529:openhands.sdk.conversation.exceptions.ConversationRunError: Conversation run failed for id=5bd0c7e2-6f0b-4c2c-9d35-0a6f5f2b9e10: litellm.AuthenticationError: AuthenticationError: OpenAIException - Incorrect API key provided: [redacted]
+/tmp/adr0011-trials/key/agent/trajectory.jsonl:3:{"v": 2, "type": "gateway.request", "ts": "2026-12-13T21:52:14.196Z", "seq": 3, "run_id": "3223f0eafb8d46af9554c39161a3f845", "agent_id": "openhands-sdk", "sandbox_id": "sprout-02a8fb920960", "status": "upstream_401", "requested_model": "scripted", "upstream_model": "scripted", "base_url": "http://127.0.0.1:28461", "usage": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}, "spent_usd": 0.0, "error": {"message": "Incorrect API key provided: [redacted]"}}
+[exit code: 0]
+
+4. Harbor guide exception removed (C9):
+
+$ git grep -n "There is one exception" docs/HARBOR_PLUGIN.md
+(no output)
+[exit code: 1]
