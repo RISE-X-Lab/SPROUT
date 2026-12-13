@@ -159,7 +159,7 @@ def test_src_layout_passes_a_package_at_each_limit(tmp_path):
         (files_in("src/sprout/pkg", 11), "src/sprout/pkg/: 11 files (max 10)"),
         (
             {"src/sprout/schema.sql": "select 1;\n"},
-            "src/sprout/schema.sql: not Python source; data lives in resources/",
+            "src/sprout/schema.sql: not Python source (only .py files belong in src/)",
         ),
         ({"src/sprout/long.py": python_lines(1001)}, "src/sprout/long.py: 1001 lines (max 1000)"),
     ],

@@ -227,7 +227,7 @@ under `src/` against these rules:
 |---|---|---|---|
 | The depth of a directory, with `src/sprout` and `src/sprout_sandbox` as level 1. | 5 | `src/<dir>/: <n> levels deep (max 5)` | Move the package up. |
 | The files directly in one directory, `__init__.py` included. | 10 | `src/<dir>/: <n> files (max 10)` | Split the package into subpackages. |
-| The type of each file. | `.py` only | `<file>: not Python source; data lives in resources/` | Move the data file to `resources/` at the repository root. |
+| The type of each file. | `.py` only | `<file>: not Python source (only .py files belong in src/)` | Move the non-Python file out of `src/`. |
 | The lines of a Python file. | 1000 | `<file>: <n> lines (max 1000)` | Split the file. |
 
 To run the gate alone, run `gate/checks/src_layout.py`.
