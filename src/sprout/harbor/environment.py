@@ -98,8 +98,7 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         """Whether Harbor made this environment for a separate verifier: it has no agent log mount.
 
         The session id does not tell, because Harbor shortens a long one."""
-        targets = self._mount_targets()
-        return bool(targets) and str(_PATHS.agent_dir) not in targets
+        return str(_PATHS.agent_dir) not in self._mount_targets()
 
     def _validate_definition(self) -> None:
         if (self.environment_dir / COMPOSE_FILE_NAME).exists():
@@ -258,7 +257,8 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
 
     async def upload_file(self, source_path: Path | str, target_path: str) -> None:
         await self._as_root(f"mkdir -p {shlex.quote(str(PurePosixPath(target_path).parent))}")
-        await self._pool.upload_file(self.sandbox, source_path, str(target_path))
+        # Absolute, because the pool runs podman in the directory of its store.
+        await self._pool.upload_file(self.sandbox, Path(source_path).absolute(), str(target_path))
 
     async def upload_dir(self, source_dir: Path | str, target_dir: str) -> None:
         """Copy the contents of ``source_dir`` into ``target_dir``, as one archive, owned by root."""
@@ -275,8 +275,9 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         )
 
     async def download_file(self, source_path: str, target_path: Path | str) -> None:
-        Path(target_path).parent.mkdir(parents=True, exist_ok=True)
-        await self._pool.download_file(self.sandbox, source_path, target_path)
+        target = Path(target_path).absolute()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        await self._pool.download_file(self.sandbox, source_path, target)
 
     async def download_dir(self, source_dir: str, target_dir: Path | str) -> None:
         await self.download_dir_with_exclusions(source_dir=source_dir, target_dir=target_dir, exclude=[])

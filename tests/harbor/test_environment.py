@@ -204,6 +204,7 @@ async def test_a_snapshot_that_the_store_does_not_hold_is_refused_before_a_conta
     [
         pytest.param("a-long-task-name__1a2b3c4d", VERIFIER_MOUNTS, True, id="a-shortened-verifier-id"),
         pytest.param("task__verifier__trial", AGENT_MOUNTS, False, id="an-agent-named-like-a-verifier"),
+        pytest.param("trial__env", [], True, id="no-mounts"),
     ],
 )
 def test_only_the_mounts_tell_a_separate_verifier(make_environment, session_id, mounts, separate):
@@ -318,6 +319,30 @@ async def test_a_command_without_an_exit_code_raises(make_environment, runtimes,
     with pytest.raises(error):
         await environment.exec("sleep 9", timeout_sec=1)
 
+    await environment.stop(delete=True)
+
+
+# --- Files ---
+
+
+async def test_a_relative_path_on_this_host_is_relative_to_the_callers_directory(
+    make_environment, fake_podman, tmp_path, monkeypatch
+):
+    """Harbor's default trial directory is ``trials``. Podman runs in the directory of the store."""
+    (tmp_path / "message.txt").write_text("Go on.")
+    monkeypatch.chdir(tmp_path)
+    environment = make_environment()
+    await environment.start(force_build=False)
+    sandbox_id = environment.sandbox.sandbox_id
+
+    await environment.upload_file("message.txt", "/in/message.txt")
+    await environment.download_file("/logs/agent/oracle.txt", "trials/agent/oracle.txt")
+
+    copies = [call[1:] for call in fake_podman.calls() if call[0] == "cp"]
+    assert copies == [
+        [str(tmp_path / "message.txt"), f"{sandbox_id}:/in/message.txt"],
+        [f"{sandbox_id}:/logs/agent/oracle.txt", str(tmp_path / "trials/agent/oracle.txt")],
+    ]
     await environment.stop(delete=True)
 
 

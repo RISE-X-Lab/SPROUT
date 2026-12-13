@@ -93,7 +93,10 @@ class OpenHandsTrial:
 def openhands_trial(
     output: Path, *, task: Path, store: Path, replies: list[Any] = REPLIES, options: tuple[str, ...] = ()
 ) -> OpenHandsTrial:
-    """The trial that ``harbor trial start`` runs on ``task`` with a model that answers ``replies``."""
+    """The trial that ``harbor trial start`` runs on ``task`` with a model that answers ``replies``.
+
+    It runs in ``output`` without ``--trials-dir``, so Harbor's trial directory is the relative ``trials``."""
+    output.mkdir(exist_ok=True)
     with chat_server(replies) as model:
         command = [
             str(Path(sys.executable).with_name("harbor")), "trial", "start",
@@ -104,14 +107,15 @@ def openhands_trial(
             "--agent", "sprout.harbor:SproutOpenHandsSDK",
             "--agent-kwarg", "version=%s" % OPENHANDS_VERSION,
             "--model", "openai/scripted",
-            "--trials-dir", str(output),
             "--trial-name", "openhands",
             *options,
         ]  # fmt: skip
         environment = {**os.environ, "LLM_API_KEY": PROVIDER_KEY, "LLM_BASE_URL": model.url + "/v1"}
-        run = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=900)
+        run = subprocess.run(
+            command, cwd=output, env=environment, capture_output=True, text=True, timeout=900
+        )
     assert run.returncode == 0, run.stdout + run.stderr
-    return OpenHandsTrial(output / "openhands", store, model.requests)
+    return OpenHandsTrial(output / "trials" / "openhands", store, model.requests)
 
 
 @pytest.fixture(scope="module")
