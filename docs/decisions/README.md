@@ -13,3 +13,5 @@ supersedes it.
 | [0005](0005-eval-runs-as-the-image-user.md) | Manual evaluation runs as the image's user, and no run has a tool primer | Accepted | 2026-10-17 |
 | [0006](0006-worker-heartbeat-and-rerun-from-scratch.md) | Workers report a heartbeat, and a lost attempt runs again from the start | Accepted | 2026-10-18 |
 | [0007](0007-search-affinity-and-host-loss.md) | The jobs of one search run on one host, and a lost host runs the search again | Accepted | 2026-10-18 |
+| [0010](0010-harbor-openhands-resume.md) | A rewritten Harbor adapter replaces the old one, with a snapshot and a resume for each OpenHands step | Accepted. Proposed 0013 replaces its inserted user message (D5, D6, UC-3) | 2026-12-12 |
+| [0013](0013-resume-inserts-assistant-message.md) | A resume inserts one assistant message, and the agent runs its tool calls | Proposed | 2026-12-13 |
