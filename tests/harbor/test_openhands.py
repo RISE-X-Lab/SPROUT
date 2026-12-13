@@ -145,7 +145,10 @@ async def test_a_task_with_steps_is_refused_before_openhands_is_installed(
     [receipt] = (tmp_path / "trials" / "trial").glob("*.podman.json")
     bodies = runtimes.of(json.loads(receipt.read_text())["sandbox_id"]).bodies()
     assert result.exception_info.exception_type == "ValueError"
-    assert "does not support a multi-step task ([[steps]] in task.toml)" in result.exception_info.exception_message
+    assert (
+        "does not support a multi-step task ([[steps]] in task.toml)"
+        in result.exception_info.exception_message
+    )
     assert (result.verifier_result, result.step_results) == (None, None)
     assert "openhands" not in json.dumps(bodies).replace(openhands.PERSISTENCE_DIR, "")
     assert not list((tmp_path / "trials").rglob("trajectory.jsonl")), "the agent phase never began"
