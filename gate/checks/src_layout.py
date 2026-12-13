@@ -3,7 +3,7 @@
 
 - A package is at most MAX_DEPTH directories deep, with src/sprout as the first.
 - A package holds at most MAX_FILES files, __init__.py included.
-- Each file is Python source. Data, such as sql, json and yaml, lives in resources/.
+- Each file is Python source (.py). Keep data and non-Python files outside src/.
 - A Python file has at most MAX_LINES lines.
 
 Exit codes: 0 ok, 1 a rule broken.
@@ -34,7 +34,7 @@ def main() -> int:
         path = PurePosixPath(name).relative_to(SRC)
         files[path.parent] += 1
         if path.suffix != ".py":
-            problems.append(f"{name}: not Python source; data lives in resources/")
+            problems.append(f"{name}: not Python source (only .py files belong in {SRC}/)")
         elif (lines := len((REPO / name).read_text(encoding="utf-8").splitlines())) > MAX_LINES:
             problems.append(f"{name}: {lines} lines (max {MAX_LINES})")
     for folder, count in sorted(files.items()):
