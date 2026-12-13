@@ -19,6 +19,5 @@ os.environ["PYTHONPATH"] = os.pathsep.join([str(REPO / "src"), str(REPO)] + ([_c
 pytest_plugins = (
     "tests.support.tools",
     "tests.support.live",
-    "tests.support.runstore",
     "tests.support.process",
 )

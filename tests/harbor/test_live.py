@@ -30,7 +30,8 @@ from harbor.models.trial.paths import TrialPaths  # noqa: E402
 
 from sprout.harbor import PodmanEnvironment  # noqa: E402
 from sprout.harbor.environment import PERSISTENCE_DIR  # noqa: E402
-from sprout.worker.run.journal import read_journal  # noqa: E402
+from sprout.run.journal import read_journal  # noqa: E402
+from sprout.run.sweep import journal_snapshots  # noqa: E402
 from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
 from tests.sprout_sandbox.harbor_trials import (  # noqa: E402
     harbor_reward,
@@ -40,7 +41,7 @@ from tests.sprout_sandbox.harbor_trials import (  # noqa: E402
 )
 from tests.sprout_sandbox.live import LIVE_IMAGE, Leftovers, built_image, nothing, remove_leftovers  # noqa: E402
 from tests.support.http import chat_server  # noqa: E402
-from tests.support.paths import HARBOR_SHELL_TASK, REPO, RUNTIME_BIN  # noqa: E402
+from tests.support.paths import HARBOR_SHELL_TASK, RUNTIME_BIN  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.anyio]
 
@@ -241,15 +242,12 @@ def test_the_providers_key_stays_out_of_the_sandbox_and_of_the_trial(trial):
     assert [str(p) for p in saved + recorded if PROVIDER_KEY.encode() in p.read_bytes()] == []
 
 
-def test_the_report_lists_the_steps_of_the_trial_and_warns_about_harbors_numbers(trial):
-    command = [sys.executable, "-m", "ops.report", "snapshots", str(trial.directory)]
+def test_the_journal_lists_the_snapshots_of_the_trial_in_the_store(trial):
+    found = journal_snapshots(trial.directory)
 
-    run = subprocess.run(command, cwd=REPO, capture_output=True, text=True, timeout=60)
-
-    assert run.returncode == 0, run.stderr
-    assert "SPROUT step != Harbor trajectory.json step_id" in run.stdout
-    assert all(checkpoint["snapshot_id"] in run.stdout for checkpoint in trial.checkpoints)
-    assert "4 branch points" in run.stdout and "store: 4 present, 0 missing" in run.stdout
+    assert found.backend == "podman"
+    assert found.ids == tuple(checkpoint["snapshot_id"] for checkpoint in trial.checkpoints)
+    assert all((trial.store / "snapshots" / sid).is_dir() for sid in found.ids)
 
 
 def test_an_openhands_trial_leaves_only_its_snapshots(trial):

@@ -35,7 +35,7 @@ def test_the_server_keeps_the_body_of_each_request_in_arrival_order():
 
 
 def test_tool_calls_without_ids_are_numbered_across_the_replies_in_send_order():
-    """Tool call ids must be unique across the history of a rollout (sprout.contract.mini_history)."""
+    """Tool call ids must be unique across the history of a rollout."""
     with chat_server([chat_completion("ls", "pwd"), chat_completion("cat answer")]) as server:
         first, second = post(server.url, {"turn": 1}), post(server.url, {"turn": 2})
 
