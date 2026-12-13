@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from sprout.worker.run.reap import PodmanClient
+from sprout.run.reap import PodmanClient
 from sprout_sandbox import BtrfsStore, Sandbox
 from sprout_sandbox.podman_cli import default_podman_bin
 from sprout_sandbox.podman_images import image_info

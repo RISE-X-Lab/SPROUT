@@ -19,10 +19,10 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from sprout.worker.gateway.server import GATEWAY_EVENT
-from sprout.worker.run.control import RunControl
-from sprout.worker.run.events import CHECKPOINT_CAPTURED
-from sprout.worker.run.journal import JournalWriter
+from sprout.gateway.server import GATEWAY_EVENT
+from sprout.run.control import RunControl
+from sprout.run.events import CHECKPOINT_CAPTURED
+from sprout.run.journal import JournalWriter
 
 #: Seconds that ``close`` waits for the record of a cancelled request. An agent that does not read the
 #: gateway's answer can delay it.

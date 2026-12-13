@@ -1,6 +1,6 @@
 """Each module imports, an import runs no call statement, and no tracked file holds a credential.
 
-The modules are the Python files under ``src/``, ``examples/`` and ``ops/``. A file in a package is
+The modules are the Python files under ``src/`` and ``ops/``. A file in a package is
 named from the root of its package. A script, which is a file in a directory without
 ``__init__.py``, is imported by its stem from its own directory, as ``python <script>`` runs it.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 from tests.support.paths import REPO
 
 SRC = REPO / "src"
-ROOTS = (SRC, REPO / "examples", REPO / "ops")
+ROOTS = (SRC, REPO / "ops")
 #: Imports each module, and writes {module: error} to a file. A missing third-party module is no error.
 IMPORT_PROBE = """
 import importlib, json, sys

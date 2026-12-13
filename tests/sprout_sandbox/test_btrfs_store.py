@@ -10,7 +10,7 @@ import json
 import pytest
 
 from sprout_sandbox import BtrfsStore
-from sprout_sandbox.btrfs_store import config_path, store_problem
+from sprout_sandbox.btrfs_store import config_path, default_podman_store, store_problem
 from sprout_sandbox.podman_cli import PodmanError
 
 pytestmark = pytest.mark.anyio
@@ -142,3 +142,24 @@ async def test_a_failed_btrfs_command_raises_with_its_command_words_and_stderr(f
         await store.create(store.bases / "base")
 
     assert str(raised.value) == "btrfs subvolume create failed (exit 1): ERROR: simulated create failure"
+
+
+def test_the_default_store_is_the_one_that_the_environment_names(monkeypatch):
+    monkeypatch.setenv("SPROUT_PODMAN_STORE", "/path/to/store")
+
+    assert default_podman_store() == "/path/to/store"
+
+
+def test_without_a_store_in_the_environment_the_default_store_is_sprout_btrfs_in_the_home(monkeypatch):
+    """``ops/setup_podman.sh`` makes ``~/sprout-btrfs``."""
+    monkeypatch.setenv("HOME", "/path/to/home")
+    monkeypatch.delenv("SPROUT_PODMAN_STORE", raising=False)
+
+    assert default_podman_store() == "/path/to/home/sprout-btrfs"
+
+
+def test_an_empty_store_variable_names_no_store(monkeypatch):
+    monkeypatch.setenv("HOME", "/path/to/home")
+    monkeypatch.setenv("SPROUT_PODMAN_STORE", "")
+
+    assert default_podman_store() == "/path/to/home/sprout-btrfs"

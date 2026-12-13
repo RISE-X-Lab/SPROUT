@@ -11,12 +11,8 @@ has two parts that a Harbor user names on Harbor's command line:
 A new trial can start from any of these snapshots.
 [ADR-0010](decisions/0010-harbor-openhands-resume.md) gives the reasons and the limits.
 
-The same environment gives the reference rewards that the worker's `harbor` grade must equal.
-Evaluations and the task gate do not use it. They submit Run Store jobs
-([evaluation](EVALUATION.md)), and the worker runs each task's verifier itself.
-
 Read this document to run an OpenHands trial with a snapshot for each step, to start a trial
-from such a step, or if you change the worker's `harbor` grade, the podman sandbox or the Harbor pin.
+from such a step, or if you change the podman sandbox or the Harbor pin.
 
 ## Run an OpenHands trial
 
@@ -46,17 +42,10 @@ Do these steps:
        --model openai/<model>
    ```
 
-3. List the steps of the trial:
-
-   ```bash
-   python -m ops.report snapshots <trial directory>
-   ```
-
-4. When you no longer need the snapshots, delete them. Sprout never deletes them itself:
-
-   ```bash
-   python -m sprout.worker sweep <trial directory>/agent/trajectory.jsonl --yes
-   ```
+3. Inspect the captured steps in `<trial directory>/agent/trajectory.jsonl` (`checkpoint.captured`
+   records, or `sprout.run.sweep.journal_snapshots`).
+4. When you no longer need the snapshots, delete them using `sprout.run.sweep` (or `btrfs subvolume
+   delete`). Sprout never deletes them itself.
 
 Harbor installs the latest `openhands-sdk` in the sandbox. Add `--agent-kwarg version=<release>`
 to select a release.
@@ -69,10 +58,10 @@ conversation of OpenHands at the end of that step. It holds no processes. The la
 comes after the agent exits and before Harbor uploads the verifier's `/tests`.
 
 **The step numbers of Sprout are not the `step_id` of Harbor.** Harbor's
-`agent/trajectory.json` numbers the user's message too. Use the numbers that `ops.report`
-prints.
+`agent/trajectory.json` numbers the user's message too. Use the `step` values in
+`agent/trajectory.jsonl`.
 
-If a snapshot fails, the trial goes on. The report then shows the step with the reason
+If a snapshot fails, the trial goes on. The journal then records the step with the reason
 `failed`, without a snapshot id, and no run can start from it.
 
 ## Start a trial from a step
@@ -83,9 +72,8 @@ steps 1 to k again. Then Harbor runs the verifier.
 
 Do these steps:
 
-1. List the steps of the source trial with `python -m ops.report snapshots <trial directory>`.
-   Select a step whose `branch-point` is `yes`. Note its snapshot id, its step number, and the
-   run id, which is the first word after `==`.
+1. Inspect `checkpoint.captured` records in `<trial directory>/agent/trajectory.jsonl`. Select a
+   record with `captured: true` and note its `snapshot_id`, its `step`, and its `run_id`.
 2. Run the same task with the three options of a resume. The store must be the one that holds
    the snapshot:
 
@@ -99,7 +87,7 @@ Do these steps:
        --model openai/<model>
    ```
 
-3. List the steps of the new trial in the same way. They start at k+1.
+3. Inspect the new trial's `agent/trajectory.jsonl`. Its captured steps start at k+1.
 
 The three options go together. Sprout raises `ValueError` if one is missing, and if the store
 does not hold the snapshot. The snapshot stays read-only, so any number of trials can start
@@ -156,30 +144,6 @@ Harbor's own outputs are unchanged. Sprout adds these files to the trial directo
 | `agent/trajectory.jsonl` | the journal: the sandbox, each model request and one `checkpoint.captured` record for each step. The journal of a resumed trial starts with `fork.origin`, which has `snapshot_id`, `source_run_id` and `source_step`. |
 | `<session id>.podman.json` | the receipt: `backend`, `sandbox_id`, `store`, `image`, `overlay` (the base and the `RUN` steps, or null), `snapshot`, `source_run_id`, `source_step`, `is_separate_verifier` and `ignored_snapshot`. In a resumed sandbox, `image` is the snapshot id. `ignored_snapshot` is the snapshot that a separate verifier did not use. |
 
-## Harbor's trials are the reference for the harbor grade
-
-The worker's `harbor` grade is correct when it gives the reward that Harbor's own trial gives
-for the same agent on the same task. Both sides start their sandboxes through the same podman
-pool. So the test compares two ways to run an agent and a verifier on one sandbox stack. The
-figure shows the two paths and the comparison.
-
-<p align="center">
-  <img src="figures/harbor-plugin-reference.svg" width="900" alt="On the left, a Harbor 0.22.0 Trial runs Harbor's oracle or nop agent and Harbor's verifier. It calls PodmanEnvironment, from sprout.harbor, to start, run commands in and stop the sandbox. PodmanEnvironment calls a podman pool of its own. On the right, the Sprout worker runs a rollout job of the same agent, then a grade job with the benchmark harbor, from the rollout's snapshot or in the sandbox that the rollout kept. Each job of the worker reaches a podman pool through a SandboxSession of its own. Both sides use the same pool class, PodmanPool from sprout_sandbox. It starts a podman sandbox: a container whose rootfs is a btrfs subvolume, with sprout-runtime inside. The reward of the Harbor trial and the reward of the worker's grade go to the test test_harbor_grade_live.py, which requires them to be equal."/>
-</p>
-<p align="center"><sub>Harbor's trial and the worker's grade run on the same podman pool, and a test requires their rewards to be equal.</sub></p>
-
-`tests/sprout_sandbox/test_harbor_grade_live.py` does these steps on the fixture task
-`tests/fixtures/harbor/shell-task`:
-
-1. Harbor runs the trials of its `oracle` and `nop` agents on `PodmanEnvironment`. The
-   helper `harbor_trial` in `tests/sprout_sandbox/harbor_trials.py` makes each trial.
-2. The worker runs the same two agents as rollouts, through its attempt entry point.
-3. The worker grades each rollout with the `harbor` grade, from the rollout's final snapshot.
-4. The worker runs the two agents again, keeps each sandbox, and grades each rollout in the
-   sandbox that it kept.
-5. The test requires each grade's reward to equal Harbor's reward: 1 for `oracle` and 0 for
-   `nop`.
-
 ## Options of the environment
 
 Give each option as `--environment-kwarg <name>=<value>`, or in the `kwargs` of a
@@ -221,7 +185,7 @@ After the start, the environment answers Harbor's calls as follows:
 | `exec`, the result | It returns the exit code and both streams, each at most 16 MiB. A timeout raises `TimeoutError`. A command without an exit code raises `RuntimeError`. |
 | `upload_file`, `upload_dir`, `download_file`, `download_dir` | It copies the files. An uploaded directory belongs to root. |
 | a phase network policy | It connects the running container to its network, or disconnects it. |
-| `stop` | With `delete`, it destroys the container. Without `delete`, it leaves the container running. `python -m sprout.worker reap` or a person removes it later. |
+| `stop` | With `delete`, it destroys the container. Without `delete`, it leaves the container running. `sprout.run.reap.PodmanClient` or a person removes it later. |
 
 ## Each sandbox has its own network
 
@@ -297,7 +261,7 @@ Do these steps:
 1. Run the tests that need no podman:
 
    ```bash
-   python3 -m pytest tests/harbor tests/contract/test_harbor_task.py -q -m "not slow"
+   python3 -m pytest tests/harbor -q -m "not slow"
    ```
 
 2. Check the pinned API surface of Harbor:
@@ -313,13 +277,6 @@ Do these steps:
    ```bash
    python3 -m pytest tests/harbor/test_live.py -m slow
    python3 -m pytest tests/harbor/test_openhands.py -m slow
-   python3 -m pytest tests/sprout_sandbox/test_harbor_grade_live.py -m slow
-   ```
-
-4. Run the dataset test:
-
-   ```bash
-   python3 -m pytest tests/contract/test_harbor_task_datasets.py -m slow
    ```
 
 The large tests of step 3 are marked `slow`. They need these things:
@@ -331,25 +288,17 @@ The large tests of step 3 are marked `slow`. They need these things:
 - a btrfs store at `SPROUT_PODMAN_STORE` (default `~/sprout-btrfs`)
 - access to PyPI, because Harbor installs `openhands-sdk` in the sandbox
 
-`tests/harbor/test_openhands.py` needs only Harbor and PyPI. Each of the others skips with a
-reason when one of the first five is missing. They also skip when
-the store is in use: when it has a live sandbox, or when a container with the label
-`sprout.managed=1` exists. A large test removes each container, network and subvolume that
-appears while it runs.
+`tests/harbor/test_openhands.py` needs only Harbor and PyPI. `tests/harbor/test_live.py` skips with
+a reason when one of the first five is missing. It also skips when the store is in use: when it
+has a live sandbox, or when a container with the label `sprout.managed=1` exists. A large test
+removes each container, network and subvolume that appears while it runs.
 
 The tests check these behaviors:
 
 - `tests/harbor/test_live.py` runs an OpenHands trial through Harbor's command line, with a
-  scripted model in the place of a provider. It checks each step, its snapshot and the report.
-  Then it starts two trials from step 2, one with a shared and one with a separate verifier.
-  The file also runs Harbor's `oracle` and `nop` trials, which must score 1 and 0 and leave
-  nothing behind. It checks an image whose `USER` is not root and the phase network policy too.
+  scripted model in the place of a provider. It checks each step and its snapshot. Then it starts
+  two trials from step 2, one with a shared and one with a separate verifier. The file also runs
+  Harbor's `oracle` and `nop` trials, which must score 1 and 0 and leave nothing behind. It checks
+  an image whose `USER` is not root and the phase network policy too.
 - `tests/harbor/test_openhands.py` runs the OpenHands runner of the sandbox on the host, with the
   real SDK. It checks the first model request after a resume, and each byte of an added message.
-- `tests/sprout_sandbox/test_harbor_grade_live.py` grades the worker's own `oracle` and
-  `nop` rollouts of the same task with the `harbor` grade. It grades from the snapshot and
-  in the kept sandbox, and compares the rewards with Harbor's.
-- `tests/contract/test_harbor_task_datasets.py` checks that
-  `sprout.contract.harbor_task.load_task` reads every task of the three datasets as Harbor's
-  own task model reads it. It needs `harbor==0.22.0` and the datasets under
-  `$SPROUT_HARBOR_DATASETS` (default `~/ash-data/datasets`), and it starts no sandbox.

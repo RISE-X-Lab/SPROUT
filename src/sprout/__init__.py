@@ -1,1 +1,1 @@
-"""Sprout: checkpointed mini-swe-agent rollouts that can be branched from any step."""
+"""Sprout: checkpointed Harbor rollouts on Podman and btrfs that can be resumed from any step."""

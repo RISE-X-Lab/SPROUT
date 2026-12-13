@@ -14,8 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from sprout.contract.backend import default_podman_store
-from sprout_sandbox.btrfs_store import store_problem
+from sprout_sandbox.btrfs_store import default_podman_store, store_problem
 from sprout_sandbox.podman_cli import default_podman_bin
 
 

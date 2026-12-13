@@ -1,9 +1,9 @@
-"""Imports point down the layers of ADR-0001 and ADR-0002, so each process loads only the code below it.
+"""Imports point down the layers of ADR-0012, so each package loads only the layers below it.
 
 A layer is a package directly under ``src/sprout``. ``sprout_sandbox`` (the sandbox clients) and the
-package root ``sprout`` (with ``sprout.resource``, the data file loader) are below every layer.
-``ops`` is above every layer, and no row checks it. An import counts wherever a file writes it: in a
-function, under ``TYPE_CHECKING``, or as a relative import.
+package root ``sprout`` are below every layer. ``ops`` is above every layer, and no row checks it.
+An import counts wherever a file writes it: in a function, under ``TYPE_CHECKING``, or as a relative
+import.
 """
 
 from __future__ import annotations
@@ -20,22 +20,18 @@ from tests.support.paths import REPO
 
 SRC = REPO / "src"
 #: The top-level packages of this repository other than ``sprout``.
-OTHER_PACKAGES = ("sprout_sandbox", "examples", "ops", "tests")
+OTHER_PACKAGES = ("sprout_sandbox", "ops", "tests")
 #: The packages below every layer.
 LEAVES = {"sprout_sandbox", "sprout"}
+#: Packages moved out of ``refactor`` (ADR-0012 C2): preserved on ``main``, absent and unimported here.
+REMOVED_PACKAGES = ("worker", "runstore", "services", "search", "eval", "rl_driver")
 #: Each package, and the packages of this repository that it may import besides itself.
 LAYERS = {
     "sprout_sandbox": set(),
     "sprout": set(),
-    "contract": set(),
-    "runstore": LEAVES | {"contract"},
-    "worker": LEAVES | {"contract", "runstore"},
-    "search": LEAVES | {"contract", "runstore"},
-    "rl_driver": LEAVES | {"contract", "runstore", "search"},
-    "eval": LEAVES | {"contract", "runstore", "search", "worker"},
-    "harbor": LEAVES | {"contract", "worker"},
-    "services": LEAVES | {"contract"},
-    "examples": LEAVES | {"contract", "worker", "eval"},
+    "run": LEAVES,
+    "gateway": LEAVES | {"run"},
+    "harbor": LEAVES | {"run", "gateway"},
 }
 
 
@@ -124,9 +120,22 @@ def test_each_package_under_src_sprout_has_a_row_in_the_layering_table():
     assert packages - LAYERS.keys() == set()
 
 
-def test_importing_the_worker_package_loads_no_other_module():
-    """``python -m ops.report`` loads three modules under ``sprout.worker``. The package root once
-    re-exported the journal and the slot contract, so each of them also loaded the run control and httpx."""
-    loaded = modules_loaded_by("import sprout.worker")
+def test_importing_the_run_package_loads_no_other_module():
+    """Importing ``sprout.run`` loads only the package root, not ``control`` or ``httpx``."""
+    loaded = modules_loaded_by("import sprout.run")
 
-    assert loaded == ["sprout", "sprout.worker"]
+    assert loaded == ["sprout", "sprout.run"]
+
+
+def test_removed_packages_are_absent_and_unimported():
+    """ADR-0012 C2: moved-out packages are absent from ``src/sprout/`` and unimported in ``src/``."""
+    present = [name for name in REMOVED_PACKAGES if (SRC / "sprout" / name).exists()]
+    prefixes = tuple(f"sprout.{name}" for name in REMOVED_PACKAGES)
+    imports = sorted(
+        f"{path.relative_to(REPO)} imports {module}"
+        for path in sorted(SRC.rglob("*.py"))
+        for module in imported_modules(path)
+        if any(module == prefix or module.startswith(prefix + ".") for prefix in prefixes)
+    )
+
+    assert (present, imports) == ([], [])

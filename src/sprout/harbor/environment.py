@@ -26,10 +26,10 @@ from harbor.environments.definition import COMPOSE_FILE_NAME
 from harbor.models.task.config import NetworkMode, NetworkPolicy
 from harbor.models.trial.paths import EnvironmentPaths
 
-from sprout.contract.backend import default_podman_store
-from sprout.worker.jobs.harbor.overlay import ImageOverlay, overlay_for
-from sprout.worker.tools.interceptors import shell_command
+from sprout.harbor.overlay import ImageOverlay, overlay_for
+from sprout.harbor.shell import shell_command
 from sprout_sandbox import PodmanPool, Sandbox
+from sprout_sandbox.btrfs_store import default_podman_store
 from sprout_sandbox.podman_cli import PodmanError
 
 #: Where OpenHands keeps its conversation, inside the rootfs, so that each snapshot holds it.
@@ -175,7 +175,7 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
             await (self._pool.destroy(sandbox) if delete else self._pool.forget(sandbox))
 
     def _write_receipt(self) -> None:
-        """Record what started. ``ops.report`` finds the agent's receipt by its sandbox or null overlay."""
+        """Record what started: the sandbox, its store, its image or snapshot, and its origin."""
         overlay = None if self.snapshot else self._overlay
         receipt = {
             "backend": "podman",

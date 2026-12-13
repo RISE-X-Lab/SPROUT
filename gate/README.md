@@ -49,8 +49,8 @@ events:
 
 | Event | Branches |
 |---|---|
-| push | `main`, `dev`, `feat/**` |
-| pull request | `main`, `dev` |
+| push | `main`, `dev`, `refactor`, `feat/**` |
+| pull request | `main`, `dev`, `refactor` |
 
 So a commit made with `--no-verify` still meets the gates on those branches.
 
@@ -124,6 +124,9 @@ each one. It checks each tracked file of the repository against these rules:
 | `docs/decisions/README.md` names each ADR in `docs/decisions/`. | `<path>: docs/decisions/README.md does not list it` | Add the ADR to `docs/decisions/README.md`. |
 | `README.md` names each other markdown file under `docs/`. | `<path>: README.md does not link to it` | Link the document from `README.md`. |
 
+Files under `docs/evidence/` are exempt from these rules so PRs can commit verification evidence
+beside the branch.
+
 An image is a file with one of these suffixes, in upper or lower case:
 
 - `.png`
@@ -193,7 +196,7 @@ declarations:
 
 - the tools that the runtime source serves, from `go run . --dump-schema` in `runtime/`, on the
   working tree
-- `runtime/schema/tools.json`, which the worker checks each tool call against
+- `runtime/schema/tools.json`, the checked-in tool declaration
 
 The allowed set is `ALLOWED` in `gate/checks/runtime_tools.py`:
 
@@ -202,9 +205,6 @@ The allowed set is `ALLOWED` in `gate/checks/runtime_tools.py`:
 - `grep_files`
 - `web_fetch`
 - `web_search`
-
-The gate does not compare the two declarations with each other. A test in
-`tests/worker/tools/test_schema.py` does that.
 
 To run the gate alone, run `gate/checks/runtime_tools.py`.
 
@@ -227,7 +227,7 @@ under `src/` against these rules:
 |---|---|---|---|
 | The depth of a directory, with `src/sprout` and `src/sprout_sandbox` as level 1. | 5 | `src/<dir>/: <n> levels deep (max 5)` | Move the package up. |
 | The files directly in one directory, `__init__.py` included. | 10 | `src/<dir>/: <n> files (max 10)` | Split the package into subpackages. |
-| The type of each file. | `.py` only | `<file>: not Python source; data lives in resources/` | Move the data file to `resources/` at the repository root. |
+| The type of each file. | `.py` only | `<file>: not Python source (only .py files belong in src/)` | Move the non-Python file out of `src/`. |
 | The lines of a Python file. | 1000 | `<file>: <n> lines (max 1000)` | Split the file. |
 
 To run the gate alone, run `gate/checks/src_layout.py`.

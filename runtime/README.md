@@ -21,10 +21,8 @@ runs as `shell`.
 
 These rules apply to the tools:
 
-- "Counts as a change" decides whether the turn gets a snapshot of its own
-  ([Checkpoint every turn](../docs/ARCHITECTURE.md#checkpoint-every-turn)). Each tool that
-  `READ_ONLY_TOOLS` in `src/sprout/worker/tools/interceptors/mutation.py` does not list counts as
-  a change. The one exception is the `view` command of `text_editor`.
+- "Counts as a change" notes whether a tool mutates sandbox state (every tool except
+  `grep_files`, `web_fetch`, `web_search`, and the `view` command of `text_editor`).
 - If the output of a call is longer than `max_output_bytes`, the runtime keeps the first 40% and
   the last 60%, and the output says so. A call without `max_output_bytes` gets 15 MiB.
 - `text_editor` and `grep_files` run as the runtime's own process. So a relative path resolves

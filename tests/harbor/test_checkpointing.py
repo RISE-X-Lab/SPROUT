@@ -12,10 +12,10 @@ from typing import Any
 import httpx
 import pytest
 
+from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable
+from sprout.gateway.server import GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
-from sprout.worker.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable
-from sprout.worker.gateway.server import GatewayServer
-from sprout.worker.run.journal import JournalWriter, read_journal
+from sprout.run.journal import JournalWriter, read_journal
 from tests.harbor.model import last_reply, terminal_reply
 from tests.support.http import chat_server, silent_endpoint
 from tests.support.waiting import wait_until
