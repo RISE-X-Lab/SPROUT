@@ -59,7 +59,7 @@ ONE_DOLLAR_A_TOKEN = {"input": 1_000_000.0}
 class Reply:
     """One answer of the provider. ``gzip`` encodes the body. ``hang`` sends nothing until the client goes."""
 
-    body: dict[str, Any] = field(default_factory=lambda: COMPLETION)
+    body: dict[str, Any] | bytes = field(default_factory=lambda: COMPLETION)
     status: int = 200
     headers: dict[str, str] = field(default_factory=dict)
     gzip: bool = False
@@ -102,10 +102,11 @@ def provider(*replies: Reply) -> Iterator[Provider]:
             if reply.hang:
                 self._hold()
                 return
-            data = json.dumps(reply.body).encode()
+            data = reply.body if isinstance(reply.body, bytes) else json.dumps(reply.body).encode()
             data = gzip.compress(data) if reply.gzip else data
             self.send_response(reply.status)
-            self.send_header("Content-Type", "application/json")
+            if not any(key.lower() == "content-type" for key in reply.headers):
+                self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             if reply.gzip:
                 self.send_header("Content-Encoding", "gzip")
@@ -487,6 +488,57 @@ def test_a_normal_reply_containing_a_placeholder_key_reaches_the_agent_unchanged
             response = ask(server, token, {"model": "local-vllm", "messages": []})
 
     assert (response.status_code, response.content) == (200, json.dumps(reply).encode())
+
+
+def test_a_key_in_a_200_choice_error_does_not_reach_the_agent(tmp_path):
+    key = "sk-" + "FAKE-provider-key-0123456789"
+    body = {
+        "id": "chatcmpl-openrouter-err-1",
+        "object": "chat.completion",
+        "model": "openrouter/model",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "error",
+                "error": {"code": 502, "message": f"Upstream error with key {key}"},
+            }
+        ],
+    }
+    expected = {
+        **body,
+        "choices": [
+            {
+                **body["choices"][0],
+                "error": {"code": 502, "message": "Upstream error with key [redacted]"},
+            }
+        ],
+    }
+    journal_path = tmp_path / "journal.jsonl"
+    with provider(Reply(status=200, body=body)) as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key=key)})
+        token = table.mint("agent-1")
+        with gateway(table, journal_path) as server:
+            response = ask(server, token, {"model": "openrouter/model", "messages": []})
+            wait_until(lambda: gateway_records(journal_path), what="the gateway record")
+
+    assert (response.status_code, response.json()) == (200, expected)
+    assert key not in response.text
+    assert key not in journal_path.read_text()
+
+
+def test_a_non_json_200_reply_is_relayed_unchanged_and_later_requests_still_succeed(tmp_path):
+    key = "sk-" + "FAKE-provider-key-0123456789"
+    html = b"<html><body>Service Unavailable</body></html>"
+    with provider(Reply(status=200, body=html, headers={"content-type": "text/html"}), Reply()) as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key=key)})
+        token = table.mint("agent-1")
+        with gateway(table, tmp_path / "journal.jsonl") as server:
+            first = ask(server, token, {"model": "m", "messages": []})
+            second = ask(server, token, {"model": "m", "messages": []})
+
+    assert (first.status_code, first.headers["content-type"], first.content) == (200, "text/html", html)
+    assert (second.status_code, second.json()) == (200, COMPLETION)
 
 
 def test_a_compressed_answer_reaches_the_agent_decoded(tmp_path):

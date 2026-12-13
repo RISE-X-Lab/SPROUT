@@ -363,11 +363,12 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 
 
 def _redacted(text: str, key: str | None) -> str:
-    """``text`` with ``[redacted]`` in place of each line of ``key``, also after ``Bearer ``."""
-    # A key with a line break never leaves this host, but httpx quotes it with ``\n`` in its error.
-    for line in sorted(set(filter(None, (key or "").splitlines())), key=len, reverse=True):
-        text = re.sub("(Bearer )?" + re.escape(line), "[redacted]", text)
-    return text
+    """``text`` with ``[redacted]`` in place of ``key``, also after ``Bearer ``."""
+    # A key ending in a line break never leaves this host; httpx quotes the break as ``\n``.
+    secret = (key or "").rstrip("\r\n")
+    if not secret:
+        return text
+    return re.sub("(Bearer )?" + re.escape(secret), "[redacted]", text)
 
 
 def _is_error_response(response: httpx.Response) -> bool:
