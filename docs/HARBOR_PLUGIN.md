@@ -25,14 +25,19 @@ You need these things:
 - Sprout with the `harbor` extra: `pip install -e '.[harbor]'`
 - podman, a btrfs store and `runtime/sprout-runtime` ([set up the host](../README.md#1-set-up-the-host))
 - a Harbor task with a prebuilt `docker_image` and a network in its agent phase
-- a model provider with an OpenAI-compatible chat endpoint
+- a model that OpenHands calls through the OpenAI Chat Completions API
+  (`/v1/chat/completions`), and a provider with that endpoint
+
+The gateway does not serve the Responses API (`/v1/responses`). OpenHands uses that API for some
+model names, such as `openai/gpt-5.1`, so these models do not work. Their trial fails with
+`unknown path /v1/responses`.
 
 Do these steps:
 
 1. Set `LLM_BASE_URL` to the provider's endpoint, such as `https://provider.example/v1`, and
    `LLM_API_KEY` to its key.
 2. Run the trial. Put `openai/` before the provider's model name, so that OpenHands sends
-   OpenAI chat requests:
+   its requests to `LLM_BASE_URL` in the OpenAI format:
 
    ```bash
    harbor trial start --path <task directory> \
@@ -127,14 +132,17 @@ conversation that was finished. Without a resume, the option raises `ValueError`
 - **A step whose snapshot failed.** No trial can start from it. Select another step.
 - **Separate costs.** The `agent/trajectory.json`, the token counts and the cost of the new
   trial include steps 1 to k.
-- **Tasks with `[[steps]]`.** A resume continues one conversation, and Harbor starts such a task
-  again at its first step. Do not resume these tasks.
 
 ## The provider's key stays outside the sandbox
 
 The agent's model requests go to a gateway in Harbor's process, and the gateway sends them to
 the provider. The sandbox gets the address of the gateway and a token that only this gateway
-accepts. It never gets the provider's key or URL.
+accepts. Sprout does not put the provider's key or URL into the sandbox.
+
+There is one exception. The gateway sends the body of a provider's error to the agent unchanged.
+If the provider repeats the key in an error message, the key enters the sandbox and the files of
+the trial, such as `result.json` and `agent/openhands_sdk.txt`. Before you share a trial that has
+a provider error, search its files and its snapshots for the key.
 
 The gateway also sees when the agent asks for its next reply. At that moment the tool calls
 of the last step are done, so the gateway takes the snapshot and then forwards the request.
@@ -270,9 +278,17 @@ A sandbox can replay a `Dockerfile` that has only these instructions:
 Each other instruction, such as `ENV`, `WORKDIR` or `USER`, and a second `FROM`, makes the
 `Dockerfile` one that a sandbox cannot replay.
 
-`SproutOpenHandsSDK` raises `ValueError` in another environment than `PodmanEnvironment`,
-without `LLM_BASE_URL`, for an agent phase without a network, and for a `resume_message_file`
-without a resume.
+`SproutOpenHandsSDK` raises `ValueError` in each of these cases:
+
+- another environment than `PodmanEnvironment`, such as Harbor's default `--env docker`
+- a task with `[[steps]]`, in a new trial and in a resume
+- an agent phase without a network
+- a `resume_message_file` without a resume
+- no `LLM_BASE_URL`
+
+Harbor gives the agent its environment only after the start. So these errors come after the
+sandbox starts. Each one except the last comes before the installation of OpenHands. The limit on
+`[[steps]]` is only for this agent. Other agents can run such a task in `PodmanEnvironment`.
 
 ## Validate
 
