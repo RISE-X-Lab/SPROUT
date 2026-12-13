@@ -424,6 +424,70 @@ def test_the_providers_status_body_and_headers_come_back_to_the_agent(tmp_path, 
     )
 
 
+@pytest.mark.parametrize("status", [401, 200])
+def test_a_key_that_the_provider_repeats_does_not_reach_the_agent(tmp_path, status):
+    key = "sk-FAKE-provider-key-0123456789"
+    body = {"error": {"message": f"Incorrect API key provided: {key}"}}
+    journal_path = tmp_path / "journal.jsonl"
+    with provider(Reply(status=status, body=body)) as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key=key)})
+        token = table.mint("agent-1")
+        with gateway(table, journal_path) as server:
+            response = ask(server, token, {"model": "m", "messages": []})
+            wait_until(lambda: gateway_records(journal_path), what="the gateway record")
+
+    assert (response.status_code, response.json()) == (
+        status,
+        {"error": {"message": "Incorrect API key provided: [redacted]"}},
+    )
+    assert key not in response.text
+    assert key not in journal_path.read_text()
+
+
+def test_a_key_with_a_line_break_fails_the_request_and_is_in_no_error(tmp_path):
+    raw_key = "sk-FAKE-provider-key-0123456789"
+    journal_path = tmp_path / "journal.jsonl"
+    with provider() as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key=raw_key + "\n")})
+        token = table.mint("agent-1")
+        with gateway(table, journal_path) as server:
+            response = ask(server, token, {"model": "openai/scripted", "messages": []})
+            wait_until(lambda: gateway_records(journal_path), what="the gateway record")
+
+    assert (response.status_code, response.json()["error"]["type"], upstream.requests) == (
+        502,
+        "api_error",
+        [],
+    )
+    message = response.json()["error"]["message"]
+    [record] = gateway_records(journal_path, "upstream_error")
+    assert "Illegal header value" in message and "[redacted]" in message
+    assert "Illegal header value" in record["error"] and "[redacted]" in record["error"]
+    assert raw_key not in response.text and raw_key not in journal_path.read_text()
+
+
+def test_a_normal_reply_containing_a_placeholder_key_reaches_the_agent_unchanged(tmp_path):
+    reply = {
+        "id": "chatcmpl-local-1",
+        "object": "chat.completion",
+        "model": "local-vllm",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "Return EMPTY when the queue has no items."},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+    with provider(Reply(status=200, body=reply)) as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key="EMPTY")})
+        token = table.mint("agent-1")
+        with gateway(table, tmp_path / "journal.jsonl") as server:
+            response = ask(server, token, {"model": "local-vllm", "messages": []})
+
+    assert (response.status_code, response.content) == (200, json.dumps(reply).encode())
+
+
 def test_a_compressed_answer_reaches_the_agent_decoded(tmp_path):
     """The gateway sends the decoded body, so it must not relay the provider's ``Content-Encoding``."""
     with provider(Reply(gzip=True)) as upstream:

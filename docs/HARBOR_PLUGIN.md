@@ -127,11 +127,6 @@ The agent's model requests go to a gateway in Harbor's process, and the gateway 
 the provider. The sandbox gets the address of the gateway and a token that only this gateway
 accepts. Sprout does not put the provider's key or URL into the sandbox.
 
-There is one exception. The gateway sends the body of a provider's error to the agent unchanged.
-If the provider repeats the key in an error message, the key enters the sandbox and the files of
-the trial, such as `result.json` and `agent/openhands_sdk.txt`. Before you share a trial that has
-a provider error, search its files and its snapshots for the key.
-
 The gateway also sees when the agent asks for its next reply. At that moment the tool calls
 of the last step are done, so the gateway takes the snapshot and then forwards the request.
 
