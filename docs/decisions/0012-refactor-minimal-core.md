@@ -13,18 +13,18 @@ Status: Proposed · Stage: spec · Date: 2026-12-13
 | Harbor, OpenHands, Podman, btrfs; microVM, mini-swe-agent (D3–D5) | Only on `main`: worker, Run Store, review, search, experiments, graders, RL | Go runtime, own harness, multi-agent | `sprout snapshots`, `resume`, `sweep`, `doctor`, `reap` |
 
 **Decisions**
-- D1 [DECIDE] Build this on `refactor` (6–11 days), replacing ADR-0009? (Source: EM)
+- D1 [DECIDE] Build this on `refactor` (5–9.5 days), replacing ADR-0009? (Source: EM)
   Options: accept / revise / defer · Recommended: accept · Revert cost: low · Gives up: ADR-0009's plugin repo.
 - D2 [DECIDE] Assumption: Podman runs Harbor commands without the runtime. Prototype first? (Source: PM, EM)
-  Options: prototype first / accept · Recommended: prototype · Revert cost: low · Gives up: about 1 day.
+  Options: prototype first / accept · Recommended: prototype · Revert cost: low · Gives up: 0.5–1 day.
 - D3 [DECIDE] If only Podman drops the runtime, what about microVM? (Source: PM)
   Options: prototype both, defer microVM on failure / keep runtime for microVM / require both · Recommended: the first · Revert cost: low · Gives up: a runtime-free microVM now.
 - D4 [DECIDE] Or: defer all microVM work to a later ADR? (Source: EM)
-  Options: yes / no · Recommended: yes; none exists yet · Revert cost: low · Gives up: an early microVM answer.
+  Options: yes / no · Recommended: yes; none exists yet · Revert cost: low · Gives up: microVM code on `refactor`.
 - D5 [DECIDE] mini-swe-agent via Harbor: when? (Source: PM)
   Options: next stage / round one · Recommended: next stage · Revert cost: low · Gives up: mini-swe-agent at once.
 - D6 [DECIDE] Add `pip install`, without a checkout or Go? (Source: PM)
-  Options: add it / checkout only · Recommended: add it · Revert cost: low · Gives up: skipping wheel packaging work in round one.
+  Options: add it / checkout only · Recommended: add it · Revert cost: low · Gives up: no wheel work now.
 - D7 [DECIDE] You wanted data export; none is here. When? (Source: EM)
   Options: later ADR / round one · Recommended: later ADR; Harbor writes trajectories · Revert cost: low · Gives up: earlier trials' raw replies.
 - D8 [CONFIRM] You said: 「PR5 感觉不需要」. Here: PR #5 closed unmerged. `refactor` starts at its head.
