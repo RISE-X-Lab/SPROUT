@@ -6,8 +6,8 @@ captures each step. And OpenHands saves its conversation in the rootfs (``openha
 each snapshot holds the conversation beside the files.
 
 The gateway keeps the provider's key: the sandbox gets a token that only the gateway accepts. The journal
-``agent/trajectory.jsonl`` names each step and its snapshot, and ``python -m ops.report snapshots`` lists
-them. Harbor's ``agent/trajectory.json`` stays as it is.
+``agent/trajectory.jsonl`` names each step and its snapshot. Harbor's ``agent/trajectory.json`` stays
+as it is.
 
 In an environment that started from the snapshot of step k, the agent continues the saved conversation
 with step k+1. It sends no instruction again, only the message of ``resume_message_file`` if there is one.
@@ -28,13 +28,12 @@ from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import NetworkMode
 from harbor.models.task.paths import TaskPaths
 
-from sprout.contract.sampling import endpoint
+from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable, endpoint
+from sprout.gateway.server import GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
 from sprout.harbor.environment import PERSISTENCE_DIR, PodmanEnvironment
-from sprout.worker.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable
-from sprout.worker.gateway.server import GatewayServer
-from sprout.worker.run.events import RUN_FINISHED, RUN_STARTED, SANDBOX_CREATED
-from sprout.worker.run.journal import JournalWriter
+from sprout.run.events import RUN_FINISHED, RUN_STARTED, SANDBOX_CREATED
+from sprout.run.journal import JournalWriter
 
 #: The variables of the provider connection. Only the gateway reads their values.
 _KEY, _BASE_URL = "LLM_API_KEY", "LLM_BASE_URL"

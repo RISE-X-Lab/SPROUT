@@ -17,6 +17,7 @@ deletes them first. The store's directories are the catalog of its subvolumes, b
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -26,6 +27,15 @@ from .podman_cli import PodmanError, default_podman_bin, run_command
 #: The mount option that lets the store's unprivileged owner delete its own subvolumes. Without it,
 #: every spawn works, and the first destroy fails after the container is gone.
 REQUIRED_MOUNT_OPTION = "user_subvol_rm_allowed"
+
+
+def default_podman_store() -> str:
+    """The podman store when none is named: ``$SPROUT_PODMAN_STORE``, else ``~/sprout-btrfs``.
+
+    ``ops/setup_podman.sh`` makes ``~/sprout-btrfs``. A pool refuses a store that is not a btrfs
+    mount that it can manage, so a host without a store fails at the first spawn, with what to run.
+    """
+    return os.environ.get("SPROUT_PODMAN_STORE") or str(Path.home() / "sprout-btrfs")
 
 
 class BtrfsStore:
