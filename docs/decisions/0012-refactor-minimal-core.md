@@ -1,32 +1,39 @@
 # ADR-0012: A minimal snapshot and resume core for Harbor, on a separate `refactor` branch
 
-Status: Proposed · Stage: ready · Date: 2026-12-13
+Status: Accepted · Date: 2026-12-13
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
 
-**Positioning / change (one sentence).** On a new `refactor` branch, SPROUT becomes a small Harbor core: per-step snapshots, resume from any step with an optional inserted message, one `sprout` command.
+**Positioning / change (one sentence).** On a `refactor` branch, SPROUT becomes a small Harbor core: per-step snapshots, resume from any step with an optional inserted message, one `sprout` command.
 
 **What changes vs. today**
 | Stays | Moves out | Dropped | New |
 | --- | --- | --- | --- |
-| Harbor, OpenHands, Podman, btrfs | Only on `main`: worker, Run Store, review, search, experiments, graders, RL; microVM, mini-swe-agent (D3–D5) | Go runtime, own harness, multi-agent | `sprout snapshots`, `resume`, `sweep`, `doctor`, `reap` |
+| Harbor, OpenHands, Podman, btrfs | Only on `main`: worker, Run Store, review, search, experiments, graders, RL; microVM, mini-swe-agent | Go runtime, own harness, multi-agent | `sprout snapshots`, `resume`, `sweep`, `doctor`, `reap` |
 
 **Decisions**
 - D1 [DECIDE] Build this on `refactor` (5–9.5 days), replacing ADR-0009? (Source: EM)
-  Options: accept / revise / defer · Recommended: accept · Revert cost: low · Gives up: ADR-0009's plugin repo.
+  Options: accept / revise / defer · Revert cost: low · Gives up: ADR-0009's plugin repo.
+  Decided: accept (「按推荐处理」)
 - D2 [DECIDE] Assumption: Podman runs Harbor commands without the runtime. Prototype first? (Source: PM, EM)
-  Options: prototype first / accept · Recommended: prototype · Revert cost: low · Gives up: 0.5–1 day.
+  Options: prototype first / accept · Revert cost: low · Gives up: 0.5–1 day.
+  Decided: prototype
 - D3 [DECIDE] If only Podman drops the runtime, what about microVM? (Source: PM)
-  Options: prototype both, defer microVM on failure / keep runtime for microVM / require both · Recommended: the first · Revert cost: low · Gives up: a runtime-free microVM now.
-- D4 [DECIDE] Or: defer all microVM work to a later ADR? (Source: EM)
-  Options: yes / no · Recommended: yes; none exists yet · Revert cost: low · Gives up: microVM code on `refactor`.
+  Options: prototype both, defer microVM on failure / keep runtime for microVM / require both · Revert cost: low · Gives up: a runtime-free microVM now.
+  Decided: the first
+- D4 [DECIDE] Defer all microVM work to a later ADR? (Source: EM)
+  Options: yes / no · Revert cost: low · Gives up: microVM code on `refactor`.
+  Decided: yes; none exists yet
 - D5 [DECIDE] mini-swe-agent via Harbor: when? (Source: PM)
-  Options: next stage / round one · Recommended: next stage · Revert cost: low · Gives up: mini-swe-agent at once.
+  Options: next stage / round one · Revert cost: low · Gives up: mini-swe-agent at once.
+  Decided: next stage
 - D6 [DECIDE] Add `pip install`, without a checkout or Go? (Source: PM)
-  Options: add it / checkout only · Recommended: add it · Revert cost: low · Gives up: no wheel work now.
+  Options: add it / checkout only · Revert cost: low · Gives up: no wheel work now.
+  Decided: add it
 - D7 [DECIDE] You wanted data export; none is here. When? (Source: EM)
-  Options: later ADR / round one · Recommended: later ADR; Harbor writes trajectories · Revert cost: low · Gives up: earlier trials' raw replies.
+  Options: later ADR / round one · Revert cost: low · Gives up: earlier trials' raw replies.
+  Decided: later ADR; Harbor writes trajectories
 - D8 [CONFIRM] You said: 「PR5 感觉不需要」. Here: PR #5 closed unmerged. `refactor` starts at its head.
 - D9 [CONFIRM] You said: 「先不要管 main branch」「runtime 的话我们不需要」「那就去掉呗」. Here: only `refactor` changes. `main` gets neither ADR-0010 nor ADR-0011.
 - D10 [CONFIRM] You chose 「全部按推荐」: ADR-0011 follows the deletion step on `refactor`.
@@ -40,7 +47,7 @@ Status: Proposed · Stage: ready · Date: 2026-12-13
 Paths without a prefix are at the commit above (the head of `feat/0010-harbor-openhands-resume`, the branch of PR #5, which closed without a merge).
 `harbor/` paths are in the published `harbor==0.22.0` package. ADR files on other branches name the branch.
 
-- E1 → D1: `docs/decisions/0009-product-positioning.md:16` (branch `adr/0009-product-positioning`, commit `0058cf5`) keeps mini-swe-agent as a direct run, `:30` keeps the runtime, and `:21` decides "checkout now". This ADR changes all three, so it supersedes ADR-0009 once accepted. Only then does ADR-0009's Status line change.
+- E1 → D1: `docs/decisions/0009-product-positioning.md:16` (branch `adr/0009-product-positioning`, commit `0058cf5`) keeps mini-swe-agent as a direct run, `:30` keeps the runtime, and `:21` decides "checkout now". This ADR changes all three, so it supersedes ADR-0009. ADR-0009's Status line says so from commit `408771a` on the same branch.
 - E2 → D1: The import closure of `sprout.harbor` is 39 modules and 4,316 lines of the 28,244 lines in `src/` (EM's static count at `8af8dd3`, the same tree before the history rewrite). Run Store, queue, search, eval and review are outside it. So most of the work is deletion.
 - E3 → D1: Steps, each one request (Source: Engineer). (1) Prototype `podman exec` in place of the runtime, with 7 checks: a keepalive entrypoint without the runtime, user, workdir, env and `HOME`, exit codes and separate stdout and stderr, a timeout that kills the process group, a cap on each output stream, an offline container and a network toggle, and 20 snapshots during a running `podman exec`. It runs on a Debian image (`python:3.11-slim`) and an Alpine image (`alpine:3.20`) and ends with a go/no-go verdict. Its spike script is not merged. 0.5–1 day, no dependency. (2) Create `refactor` from `199851e`, delete what moves out, and rename the reused worker parts (E21): 1–2 days, after the go of step 1. (3) Replace the runtime with `podman exec`, add the `sprout.pid` label (E23), and delete `runtime/` and the Go gates and CI jobs: 1–1.5 days, after the go of step 1 and after step 2. It can run beside the PRs of ADR-0011 and ADR-0013, which change other functions and files. (4) The `sprout` command, the snapshot switch of UC-7 (E22), the assistant-message option of UC-8 (E26) and the wheel of D6 (E25): 1.5–3 days, with 0.25–0.5 day for UC-7, 0.25–0.5 day for UC-8 and 0.5 day for the wheel. It needs step 2, ADR-0013 (the agent option of UC-8) and step 3 (`doctor` without the runtime, and a wheel without Go). The command can start beside step 3, but it rebases on step 3 and ADR-0013 before it is ready. It shares `pyproject.toml` and the signature of `doctor.host_report` with step 3. (5) Live acceptance of UC-1 to UC-5, UC-7 and UC-8 with a hosted model through an OpenAI-compatible endpoint: 1–2 days, with 0.25–0.5 day each for UC-7 and UC-8. It needs steps 3 and 4, ADR-0011 (C15) and ADR-0013, and runs alone. The five steps total 5–9.5 days. ADR-0013's own work (1.5–2.5 days, its E15) is not in this estimate. ADR-0011's PR (0.5–1 day, its D1) is not in it either: it comes after step 2 and before ADR-0013's PR and step 5 (E20). Each PR targets `refactor`.
 - E4 → D2: `src/sprout_sandbox/podman_containers.py:158-160` makes the runtime the entrypoint of each container, and `:184-202` waits until it answers `tools/list`. `src/sprout/harbor/environment.py:229-235` sends each Harbor command to the runtime's `shell` tool. `src/sprout_sandbox/podman_pool.py:64-69` refuses to start without the binary. The prototype of D2 checks the user, the exit code, the timeout, an offline task and a snapshot during a command.
@@ -58,7 +65,7 @@ Paths without a prefix are at the commit above (the head of `feat/0010-harbor-op
 - E16 → D11: `src/sprout/harbor/checkpoint.py:67-80` takes a snapshot before each request that follows a model reply, and `capture_final` takes one at the end. There is no option to skip them, and `src/sprout/harbor/openhands.py:126-140` builds this policy for each run. The same policy also ends the run: `src/sprout/harbor/checkpoint.py:82-96` cancels open requests and waits for their gateway records. So the off switch keeps the policy and skips only the capture and its `checkpoint.captured` record (EM's reading). ADR-0013 also depends on this record count. The spec makes the switch an agent option (E22).
 - E17 → D11: `src/sprout_sandbox/podman_pool.py:320-321` writes each snapshot to `<store>/snapshots/`. A sandbox's own writable rootfs, also after a resume, goes to `<store>/sandboxes/` (`src/sprout_sandbox/podman_pool.py:176-179`) and is not a snapshot. So UC-7's "no new snapshot" is checked as no new entry in `<store>/snapshots/`.
 - E18 → D11: A simpler alternative for baselines is Harbor's own `openhands-sdk` agent, which needs no code. EM rejects it: it writes no SPROUT journal, so `sprout snapshots` has nothing to read, and it cannot run a resumed leaf branch, because only `SproutOpenHandsSDK` sets the resume mode (`src/sprout/harbor/openhands.py:92-93`).
-- E19 → D12: ADR-0013 (branch `adr/0013-resume-inserts-assistant-message`, Proposed) builds the assistant message of UC-8: a gateway hook that answers request k+1 with the message, an agent option for the file beside `resume_message_file`, and its shape check. It changes `src/sprout/worker/gateway/server.py`, `src/sprout/harbor/checkpoint.py` and `src/sprout/harbor/openhands.py`. Step 2 moves the gateway out of `sprout.worker` (E14), and step 4 changes `src/sprout/harbor/checkpoint.py` for UC-7 (E16). So on `refactor`, ADR-0013's PR comes after step 2 and ADR-0011's PR (E20), and before step 4. Step 3 changes the runtime files of E4, not these three, so it can run beside ADR-0013. Step 4 then only passes the file of `sprout resume` to ADR-0013's option and refuses two message files. ADR-0013's D6 chooses its branch. The user-message insertion of UC-4 is already at the commit above (`src/sprout/harbor/openhands.py:44`, `src/sprout/harbor/openhands_runner.py:49-52`) and stays.
+- E19 → D12: ADR-0013 (branch `adr/0013-resume-inserts-assistant-message`, Accepted) builds the assistant message of UC-8: a gateway hook that answers request k+1 with the message, an agent option for the file beside `resume_message_file`, and its shape check. It changes `src/sprout/worker/gateway/server.py`, `src/sprout/harbor/checkpoint.py` and `src/sprout/harbor/openhands.py`. Step 2 moves the gateway out of `sprout.worker` (E14), and step 4 changes `src/sprout/harbor/checkpoint.py` for UC-7 (E16). So on `refactor`, ADR-0013's PR comes after step 2 and ADR-0011's PR (E20), and before step 4. Step 3 changes the runtime files of E4, not these three, so it can run beside ADR-0013. Step 4 then only passes the file of `sprout resume` to ADR-0013's option and refuses two message files. ADR-0013's D6 chooses its branch. The user-message insertion of UC-4 is already at the commit above (`src/sprout/harbor/openhands.py:44`, `src/sprout/harbor/openhands_runner.py:49-52`) and stays.
 - E20 → D10: `docs/decisions/0011-key-redaction-and-snapshot-race.md:22` (branch `adr/0011-key-redaction-and-snapshot-race`, commit `dc40d6f`) puts ADR-0011's work on `refactor`, and its E17 lists its paths there. Its place is after step 2 and before ADR-0013's PR and step 5, for three reasons (its E18). The key repair changes `src/sprout/worker/gateway/server.py`, which step 2 moves (E14). ADR-0013 changes the same file (E19), and ADR-0011 is smaller and already at Stage ready, so it goes first. The snapshot repair stops lost snapshots while a background process deletes files, and step 5 checks a snapshot for each step (C7), so it merges before step 5. Step 3 can run beside it: in `src/sprout_sandbox/podman_pool.py` step 3 changes the runtime parts (E4), and ADR-0011 changes `snapshot` (`:294-325`).
 - E21 → D9: Step 2 moves the reused parts as in the table below, and no import of `sprout.worker` stays (Source: Engineer). `sprout.harbor:PodmanEnvironment` and `sprout.harbor:SproutOpenHandsSDK` keep their names. `src/sprout/contract/`, `src/sprout/resource.py`, `resources/`, `examples/`, `ops/report/`, `ops/gc_layers.py` and `ops/contracts/mini-swe-agent.yaml` move out with the packages that move out, and stay on `main`. `sprout snapshots` replaces `ops/report/`.
 

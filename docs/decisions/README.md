@@ -13,6 +13,8 @@ supersedes it.
 | [0005](0005-eval-runs-as-the-image-user.md) | Manual evaluation runs as the image's user, and no run has a tool primer | Accepted | 2026-10-17 |
 | [0006](0006-worker-heartbeat-and-rerun-from-scratch.md) | Workers report a heartbeat, and a lost attempt runs again from the start | Accepted | 2026-10-18 |
 | [0007](0007-search-affinity-and-host-loss.md) | The jobs of one search run on one host, and a lost host runs the search again | Accepted | 2026-10-18 |
+| [0009](0009-product-positioning.md) | SPROUT is a snapshot and resume platform for external agent harnesses | Superseded by 0012 | 2026-12-11 |
 | [0010](0010-harbor-openhands-resume.md) | A rewritten Harbor adapter replaces the old one, with a snapshot and a resume for each OpenHands step | Accepted. Its code does not go to `main`. It is the start of the `refactor` branch of 0012 | 2026-12-12 |
-| [0011](0011-key-redaction-and-snapshot-race.md) | The gateway hides the provider's key in relayed errors, and the pool searches the snapshot instead of the running rootfs | Proposed. Its work is on `refactor`, after step 2 of 0012, not on `main` | 2026-12-12 |
-| [0012](0012-refactor-minimal-core.md) | Sprout becomes a minimal snapshot and resume core for Harbor, on a separate `refactor` branch that starts from the code of 0010 | Proposed | 2026-12-13 |
+| [0011](0011-key-redaction-and-snapshot-race.md) | The gateway hides the provider's key in relayed errors, and the pool searches the snapshot instead of the running rootfs | Accepted. Its work is on `refactor`, after step 2 of 0012, not on `main` | 2026-12-13 |
+| [0012](0012-refactor-minimal-core.md) | Sprout becomes a minimal snapshot and resume core for Harbor, on a separate `refactor` branch that starts from the code of 0010 | Accepted | 2026-12-13 |
+| [0013](0013-resume-inserts-assistant-message.md) | A resume can also insert one assistant message, and the agent runs its tool calls | Accepted | 2026-12-13 |
