@@ -1,0 +1,190 @@
+Code commit: d9aa4fe73d4e29fac9ac6d460f220c227ec13e4c (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C10 (UC-8 live E2E acceptance with a hosted model via an OpenAI-compatible endpoint, real GatewayServer, openhands-sdk==1.68.0, public Harbor task openssl-selfsigned-cert, step_k=2)
+
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert`
+  Repository: https://github.com/laude-institute/terminal-bench-2.git
+  Commit: 69671fbaac6d67a7ef0dfec016cc38a64ef7a77c
+  Path: openssl-selfsigned-cert
+Model: hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, with `LLM_BASE_URL` and `LLM_API_KEY` set in the environment; API source, endpoint, model ID, and non-zero upstream cost redacted).
+
+1. Source trial (>= 3 steps):
+
+$ export LLM_BASE_URL=https://example.invalid/v1 LLM_API_KEY=<redacted>
+$ harbor trial start --path /path/to/terminal-bench-2/openssl-selfsigned-cert \
+    --trials-dir /path/to/c10/trials \
+    --trial-name c10-source \
+    --env sprout.harbor:PodmanEnvironment \
+    --agent sprout.harbor:SproutOpenHandsSDK \
+    --agent-kwarg version=1.68.0 \
+    --model openai/<model>
+Starting trial: c10-source
+Task: openssl-selfsigned-cert
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: /path/to/c10/trials
+
+Trial completed!
+Trial name: c10-source
+Task: openssl-selfsigned-cert
+Started: 2026-12-14 02:14:53.504931+00:00
+Finished: 2026-12-14 02:16:11.104963+00:00
+Rewards: {'reward': 0.0}
+[exit code: 0]
+
+2. Inspect source trial checkpoints (18 steps captured; select step 2):
+
+$ python3 -c '
+import json, sys
+recs = [json.loads(l) for l in open(sys.argv[1])]
+ckpts = [r for r in recs if r["type"] == "checkpoint.captured"]
+print("total_checkpoints:", len(ckpts))
+for c in ckpts[:3]:
+    print("  ckpt:", c["step"], c["run_id"], c["snapshot_id"], c["captured"], c["final"])
+print("  ...")
+c = ckpts[-1]
+print("  ckpt:", c["step"], c["run_id"], c["snapshot_id"], c["captured"], c["final"])
+' /path/to/c10/trials/c10-source/agent/trajectory.jsonl
+total_checkpoints: 18
+  ckpt: 1 929e250a5dbe456c8817569caf6f2ecd sprout-a246d416616e-0001-step-1 True False
+  ckpt: 2 929e250a5dbe456c8817569caf6f2ecd sprout-a246d416616e-0002-step-2 True False
+  ckpt: 3 929e250a5dbe456c8817569caf6f2ecd sprout-a246d416616e-0003-step-3 True False
+  ...
+  ckpt: 18 929e250a5dbe456c8817569caf6f2ecd sprout-a246d416616e-0018-step-18 True True
+[exit code: 0]
+
+3. Write assistant message JSON containing one `terminal` tool call that writes a marker file:
+
+$ cat <<'EOF' > /tmp/inserted_assistant.json
+{"role": "assistant", "content": "Write marker file first.", "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\": \"echo inserted_ok > /tmp/sprout_marker.txt\"}"}}]}
+EOF
+[exit code: 0]
+
+4. Resume from step 2 (`sprout-a246d416616e-0002-step-2`) with `resume_assistant_message_file`:
+
+$ harbor trial start --path /path/to/terminal-bench-2/openssl-selfsigned-cert \
+    --trials-dir /path/to/c10/trials \
+    --trial-name c10-resumed \
+    --env sprout.harbor:PodmanEnvironment \
+    --environment-kwarg snapshot=sprout-a246d416616e-0002-step-2 \
+    --environment-kwarg source_run_id=929e250a5dbe456c8817569caf6f2ecd \
+    --environment-kwarg source_step=2 \
+    --agent sprout.harbor:SproutOpenHandsSDK \
+    --agent-kwarg version=1.68.0 \
+    --agent-kwarg resume_assistant_message_file=/tmp/inserted_assistant.json \
+    --model openai/<model>
+Starting trial: c10-resumed
+Task: openssl-selfsigned-cert
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: /path/to/c10/trials
+
+Trial completed!
+Trial name: c10-resumed
+Task: openssl-selfsigned-cert
+Started: 2026-12-14 02:16:49.730387+00:00
+Finished: 2026-12-14 02:17:49.380718+00:00
+Rewards: {'reward': 0.0}
+[exit code: 0]
+
+5. Inspect step-2 snapshot (`ro=true`, no marker), step-3 snapshot (marker present, step-2 key unchanged), resumed journal (`fork.origin`, `gateway.request` `status=inserted` with zero usage, checkpoints starting at step 3), tool call IDs (steps 1 and 2 did not rerun), and Harbor verifier result:
+
+$ python3 -c '
+import hashlib, json, pathlib, subprocess
+
+store = pathlib.Path.home() / "sprout-btrfs"
+src = pathlib.Path("/path/to/c10/trials/c10-source")
+res = pathlib.Path("/path/to/c10/trials/c10-resumed")
+src_recs = [json.loads(l) for l in (src / "agent" / "trajectory.jsonl").read_text().splitlines()]
+res_recs = [json.loads(l) for l in (res / "agent" / "trajectory.jsonl").read_text().splitlines()]
+[src_step2] = [r for r in src_recs if r["type"] == "checkpoint.captured" and r["step"] == 2]
+snap2 = src_step2["snapshot_id"]
+res_ckpts = [r for r in res_recs if r["type"] == "checkpoint.captured"]
+snap3 = [r for r in res_ckpts if r["step"] == 3][0]["snapshot_id"]
+
+ro = subprocess.run(["btrfs", "property", "get", str(store / "snapshots" / snap2), "ro"], capture_output=True, text=True, check=True).stdout.strip()
+print("snap2:", snap2, "src_run_id:", src_step2["run_id"])
+print("snap3:", snap3)
+print("snap2_ro:", ro)
+print("snap2_marker_exists:", (store / "snapshots" / snap2 / "tmp" / "sprout_marker.txt").exists())
+print("snap3_marker_text:", repr((store / "snapshots" / snap3 / "tmp" / "sprout_marker.txt").read_text()))
+key2 = hashlib.sha256((store / "snapshots" / snap2 / "app" / "ssl" / "server.key").read_bytes()).hexdigest()
+key3 = hashlib.sha256((store / "snapshots" / snap3 / "app" / "ssl" / "server.key").read_bytes()).hexdigest()
+print("server_key_sha256_equal_snap2_vs_snap3:", key2 == key3, key2[:16])
+[origin] = [r for r in res_recs if r["type"] == "fork.origin"]
+gws = [r for r in res_recs if r["type"] == "gateway.request"]
+print("fork.origin:", json.dumps({k: v for k, v in origin.items() if k != "ts"}))
+print("first_gateway_request:", json.dumps({k: v for k, v in gws[0].items() if k not in ("ts", "base_url", "requested_model", "upstream_model")}))
+print("total_resumed_gateway_requests:", len(gws), "statuses:", [g["status"] for g in gws])
+print("resumed_checkpoints_steps:", [(c["step"], c["snapshot_id"], c["captured"], c["final"]) for c in res_ckpts])
+src_traj = json.loads((src / "agent" / "trajectory.json").read_text())
+res_traj = json.loads((res / "agent" / "trajectory.json").read_text())
+print("src_first_tool_calls:", [(s["step_id"], [tc["tool_call_id"] for tc in s.get("tool_calls", [])]) for s in src_traj["steps"][:6] if s.get("tool_calls")])
+print("res_first_tool_calls:", [(s["step_id"], [tc["tool_call_id"] for tc in s.get("tool_calls", [])]) for s in res_traj["steps"][:6] if s.get("tool_calls")])
+result_json = json.loads((res / "result.json").read_text())
+print("resumed_exception_info:", result_json.get("exception_info"))
+print("resumed_verifier_result:", result_json.get("verifier_result"))
+'
+snap2: sprout-a246d416616e-0002-step-2 src_run_id: 929e250a5dbe456c8817569caf6f2ecd
+snap3: sprout-6a4ada193dea-0001-step-3
+snap2_ro: ro=true
+snap2_marker_exists: False
+snap3_marker_text: 'inserted_ok\n'
+server_key_sha256_equal_snap2_vs_snap3: True 721d78186b16dd9a
+fork.origin: {"v": 2, "type": "fork.origin", "seq": 1, "run_id": "f71a2a1b8c434c73aabc0beba8487118", "agent_id": "openhands-sdk", "sandbox_id": "sprout-6a4ada193dea", "snapshot_id": "sprout-a246d416616e-0002-step-2", "source_run_id": "929e250a5dbe456c8817569caf6f2ecd", "source_step": 2, "branch_step": 2}
+first_gateway_request: {"v": 2, "type": "gateway.request", "seq": 4, "run_id": "f71a2a1b8c434c73aabc0beba8487118", "agent_id": "openhands-sdk", "sandbox_id": "sprout-6a4ada193dea", "status": "inserted", "usage": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}, "spent_usd": 0.0}
+total_resumed_gateway_requests: 17 statuses: ['inserted', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok']
+resumed_checkpoints_steps: [(3, 'sprout-6a4ada193dea-0001-step-3', True, False), (4, 'sprout-6a4ada193dea-0002-step-4', True, False), (5, 'sprout-6a4ada193dea-0003-step-5', True, False), (6, 'sprout-6a4ada193dea-0004-step-6', True, False), (7, 'sprout-6a4ada193dea-0005-step-7', True, False), (8, 'sprout-6a4ada193dea-0006-step-8', True, False), (9, 'sprout-6a4ada193dea-0007-step-9', True, False), (10, 'sprout-6a4ada193dea-0008-step-10', True, False), (11, 'sprout-6a4ada193dea-0009-step-11', True, False), (12, 'sprout-6a4ada193dea-0010-step-12', True, False), (13, 'sprout-6a4ada193dea-0011-step-13', True, False), (14, 'sprout-6a4ada193dea-0012-step-14', True, False), (15, 'sprout-6a4ada193dea-0013-step-15', True, False), (16, 'sprout-6a4ada193dea-0014-step-16', True, False), (17, 'sprout-6a4ada193dea-0015-step-17', True, False), (18, 'sprout-6a4ada193dea-0016-step-18', True, False), (19, 'sprout-6a4ada193dea-0017-step-19', True, True)]
+src_first_tool_calls: [(3, ['call_eadb90a98284484983ff6f73']), (4, ['call_4fe91d313fd240a2be8187f8']), (5, ['call_2607528a8b59480e9a454984']), (6, ['call_be5f303e6f884d8ca72352e3'])]
+res_first_tool_calls: [(3, ['call_eadb90a98284484983ff6f73']), (4, ['call_4fe91d313fd240a2be8187f8']), (5, ['call_inserted_1']), (6, ['call_70dd9df36ea74684922f965f'])]
+resumed_exception_info: None
+resumed_verifier_result: {'rewards': {'reward': 0.0}}
+[exit code: 0]
+
+Note on verifier score (`0.0` in both source and resumed trials): official `tests/test_outputs.py` passed 5/6 checks (`test_directory_structure`, `test_key_file`, `test_certificate_file`, `test_combined_pem_file`, `test_verification_file`) and failed only `test_python_verification_script` because the model's `/app/check_cert.py` imported `cryptography`, which is not installed in the container's default `python` environment. Harbor's verifier ran cleanly and wrote `result.json` with `verifier_result.rewards = {'reward': 0.0}`.
+
+6. Verify step-2 snapshot (`sprout-a246d416616e-0002-step-2`) can be reused a second time (text-only assistant message against an unreachable upstream URL to also confirm 0 upstream calls in a live sandbox):
+
+$ cat <<'EOF' > /tmp/text_only_assistant.json
+{"role": "assistant", "content": "Done."}
+EOF
+$ LLM_BASE_URL=http://127.0.0.1:9/v1 LLM_API_KEY=fake-key \
+    harbor trial start --path /path/to/terminal-bench-2/openssl-selfsigned-cert \
+    --trials-dir /path/to/c10/trials \
+    --trial-name c10-reuse \
+    --env sprout.harbor:PodmanEnvironment \
+    --environment-kwarg snapshot=sprout-a246d416616e-0002-step-2 \
+    --environment-kwarg source_run_id=929e250a5dbe456c8817569caf6f2ecd \
+    --environment-kwarg source_step=2 \
+    --agent sprout.harbor:SproutOpenHandsSDK \
+    --agent-kwarg version=1.68.0 \
+    --agent-kwarg resume_assistant_message_file=/tmp/text_only_assistant.json \
+    --model openai/unused
+Starting trial: c10-reuse
+Task: openssl-selfsigned-cert
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: /path/to/c10/trials
+
+Trial completed!
+Trial name: c10-reuse
+Task: openssl-selfsigned-cert
+Started: 2026-12-14 02:18:53.292738+00:00
+Finished: 2026-12-14 02:19:09.102321+00:00
+Rewards: {'reward': 0.0}
+[exit code: 0]
+
+Second-reuse journal and step-2 snapshot check:
+reuse_journal: {"v": 2, "type": "fork.origin", "seq": 1, "run_id": "0be90ad9c06f4111a26946e68ac1685f", "agent_id": "openhands-sdk", "sandbox_id": "sprout-2544d3cf0fd9", "snapshot_id": "sprout-a246d416616e-0002-step-2", "source_run_id": "929e250a5dbe456c8817569caf6f2ecd", "source_step": 2, "branch_step": 2}
+reuse_journal: {"v": 2, "type": "gateway.request", "seq": 4, "run_id": "0be90ad9c06f4111a26946e68ac1685f", "agent_id": "openhands-sdk", "sandbox_id": "sprout-2544d3cf0fd9", "status": "inserted", "usage": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}, "spent_usd": 0.0}
+reuse_journal: {"v": 2, "type": "checkpoint.captured", "seq": 5, "run_id": "0be90ad9c06f4111a26946e68ac1685f", "agent_id": "openhands-sdk", "sandbox_id": "sprout-2544d3cf0fd9", "step": 3, "snapshot_id": "sprout-2544d3cf0fd9-0001-step-3", "captured": true, "reason": "captured", "disk_only": true, "final": true, "session_ckpt": "/var/lib/sprout-openhands", "source": "gateway"}
+reuse_journal: {"v": 2, "type": "run.finished", "seq": 6, "run_id": "0be90ad9c06f4111a26946e68ac1685f", "agent_id": "openhands-sdk", "sandbox_id": "sprout-2544d3cf0fd9", "status": "completed"}
+reuse_exception_info: None
+reuse_verifier_result: {'rewards': {'reward': 0.0}}
+snap2_ro_after_second_reuse: ro=true
+snap2_marker_exists_after_second_reuse: False
+
+7. Cleanup of all snapshots created by the C10 trials (shared store bases and unrelated snapshots untouched):
+c10-reuse: deleted=1 failed=0
+c10-resumed: deleted=17 failed=0
+c10-source: deleted=18 failed=0
+(0 remaining C10 containers, networks, sandboxes, or snapshots)

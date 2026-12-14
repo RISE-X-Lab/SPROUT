@@ -1,0 +1,49 @@
+Code commit: d9aa4fe73d4e29fac9ac6d460f220c227ec13e4c (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C7 (UC-8: real openhands-sdk==1.68.0 Runner resumes from step 2 with a text-only assistant message; ends at step 3 with 0 upstream calls, capture_final captures step 3)
+
+1. Real openhands-sdk==1.68.0 Runner + real GatewayServer + real StepCheckpointPolicy output (step_k=2, {"role": "assistant", "content": "Done."}):
+
+$ PYTHONPATH=src:. python3 -c '
+import json, subprocess, tempfile, venv
+from pathlib import Path
+from tests.harbor.model import OPENHANDS_VERSION
+from tests.harbor.test_openhands import REPLIES, Runner, called_tools, files_below
+
+with tempfile.TemporaryDirectory(prefix="sprout-evidence-") as tmp:
+    root = Path(tmp)
+    env_dir = root / "openhands-venv"
+    venv.create(env_dir, with_pip=True)
+    python = env_dir / "bin" / "python"
+    subprocess.run([python, "-m", "pip", "install", "-q", f"openhands-sdk=={OPENHANDS_VERSION}", f"openhands-tools=={OPENHANDS_VERSION}", "fastapi"], check=True)
+    host = root / "host"; host.mkdir()
+    runner = Runner(host, python)
+    first = runner.run(REPLIES)
+    snap2 = first.snapshots / "step-2"
+    before2 = files_below(snap2)
+    c7 = runner.run([], snapshot=snap2, inserted_message={"role": "assistant", "content": "Done."})
+    c7_ckpts = [{k: r[k] for k in ("step", "snapshot_id", "captured", "final", "source")} for r in c7.journal if r["type"] == "checkpoint.captured"]
+    c7_gw = [{k: r[k] for k in ("status", "usage", "spent_usd")} for r in c7.journal if r["type"] == "gateway.request"]
+    print("upstream_request_count:", len(c7.requests))
+    print("final_log_txt:", c7.log)
+    print("resumed_called_tools:", called_tools(c7.trajectory))
+    print("captured_snapshots:", sorted(p.name for p in c7.snapshots.iterdir()))
+    print("journal_checkpoints:", json.dumps(c7_ckpts))
+    print("journal_gateway_requests:", json.dumps(c7_gw))
+    print("source_snapshot_unchanged:", files_below(snap2) == before2)
+'
+upstream_request_count: 0
+final_log_txt: ['line-1', 'line-2']
+resumed_called_tools: ['call-1', 'call-2']
+captured_snapshots: ['step-3']
+journal_checkpoints: [{"step": 3, "snapshot_id": "step-3", "captured": true, "final": true, "source": "gateway"}]
+journal_gateway_requests: [{"status": "inserted", "usage": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}, "spent_usd": 0.0}]
+source_snapshot_unchanged: True
+[exit code: 0]
+
+2. C7 slow SDK test (from `python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -m slow`):
+
+tests/harbor/test_openhands.py::test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_model_call PASSED [ 92%]
+================= 13 passed, 36 deselected in 71.66s (0:01:11) =================
+[exit code: 0]
+
+Note: Harbor Trial verification (`result.verifier_result is not None`) is additionally demonstrated in `C7-text-only-assistant-trial-verifies.txt` and in the live Podman `c10-reuse` trial of `C10-live-model-e2e-acceptance.txt`.

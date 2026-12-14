@@ -1,0 +1,68 @@
+Code commit: d9aa4fe73d4e29fac9ac6d460f220c227ec13e4c (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C6 (UC-8: real openhands-sdk==1.68.0 Runner resumes from step 2 with an inserted assistant tool call; tool executes once as step 3, step-3 snapshot holds new line, gateway records status=inserted with zero usage, source snapshot unchanged)
+
+1. Real openhands-sdk==1.68.0 Runner + real GatewayServer + real StepCheckpointPolicy output (step_k=2, tool_call_sample):
+
+$ PYTHONPATH=src:. python3 -c '
+import json, subprocess, tempfile, venv
+from pathlib import Path
+from sprout.run.events import Usage
+from tests.harbor.model import OPENHANDS_VERSION, last_reply
+from tests.harbor.test_openhands import (
+    ASSISTANT_TOOL_CALL, REPLIES, Runner, called_tools, files_below, text_of,
+)
+
+with tempfile.TemporaryDirectory(prefix="sprout-evidence-") as tmp:
+    root = Path(tmp)
+    env_dir = root / "openhands-venv"
+    venv.create(env_dir, with_pip=True)
+    python = env_dir / "bin" / "python"
+    subprocess.run([python, "-m", "pip", "install", "-q", f"openhands-sdk=={OPENHANDS_VERSION}", f"openhands-tools=={OPENHANDS_VERSION}", "fastapi"], check=True)
+    host = root / "host"; host.mkdir()
+    runner = Runner(host, python)
+    first = runner.run(REPLIES)
+    snap2 = first.snapshots / "step-2"
+    before2 = files_below(snap2)
+    c6 = runner.run([last_reply()], snapshot=snap2, inserted_message=ASSISTANT_TOOL_CALL)
+    [req] = c6.requests
+    *history, inserted_msg, tool_result = req["messages"]
+    c6_ckpts = [{k: r[k] for k in ("step", "snapshot_id", "captured", "final", "source")} for r in c6.journal if r["type"] == "checkpoint.captured"]
+    c6_gw = [{k: r[k] for k in ("status", "usage", "spent_usd")} for r in c6.journal if r["type"] == "gateway.request"]
+    print("upstream_request_count:", len(c6.requests))
+    print("history_matches_step2:", history == first.requests[2]["messages"])
+    print("inserted_msg_role:", inserted_msg["role"])
+    print("inserted_msg_content:", repr(text_of(inserted_msg)))
+    print("inserted_msg_tool_calls:", json.dumps(inserted_msg["tool_calls"]))
+    print("tool_result_role:", tool_result["role"], "tool_call_id:", tool_result["tool_call_id"])
+    print("final_log_txt:", c6.log)
+    print("step3_snapshot_log_txt:", (c6.snapshots / "step-3" / "workspace" / "log.txt").read_text().splitlines())
+    print("first_called_tools:", called_tools(first.trajectory))
+    print("resumed_called_tools:", called_tools(c6.trajectory))
+    print("captured_snapshots:", sorted(p.name for p in c6.snapshots.iterdir()))
+    print("journal_checkpoints:", json.dumps(c6_ckpts))
+    print("journal_gateway_requests:", json.dumps(c6_gw))
+    print("inserted_usage_is_zero:", c6_gw[0]["usage"] == Usage().as_dict())
+    print("source_snapshot_unchanged:", files_below(snap2) == before2)
+'
+upstream_request_count: 1
+history_matches_step2: True
+inserted_msg_role: assistant
+inserted_msg_content: 'Check the log first.'
+inserted_msg_tool_calls: [{"id": "call_inserted_1", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\": \"echo inserted >> log.txt\"}"}}]
+tool_result_role: tool tool_call_id: call_inserted_1
+final_log_txt: ['line-1', 'line-2', 'inserted']
+step3_snapshot_log_txt: ['line-1', 'line-2', 'inserted']
+first_called_tools: ['call-1', 'call-2', 'call-3']
+resumed_called_tools: ['call-1', 'call-2', 'call_inserted_1']
+captured_snapshots: ['step-3', 'step-4']
+journal_checkpoints: [{"step": 3, "snapshot_id": "step-3", "captured": true, "final": false, "source": "gateway"}, {"step": 4, "snapshot_id": "step-4", "captured": true, "final": true, "source": "gateway"}]
+journal_gateway_requests: [{"status": "inserted", "usage": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}, "spent_usd": 0.0}, {"status": "ok", "usage": {"input_tokens": 11, "output_tokens": 7, "cached_input_tokens": 3, "cache_creation_tokens": 0, "reasoning_output_tokens": 5, "cost_usd": 0.0}, "spent_usd": 0.0}]
+inserted_usage_is_zero: True
+source_snapshot_unchanged: True
+[exit code: 0]
+
+2. C6 slow SDK test (from `python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -m slow`):
+
+tests/harbor/test_openhands.py::test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step PASSED [ 84%]
+================= 13 passed, 36 deselected in 71.66s (0:01:11) =================
+[exit code: 0]
