@@ -1,0 +1,50 @@
+Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C9 (user-message insertion preserved; no deleted tests in tests/harbor/test_openhands.py)
+
+1. Diff check confirming zero deleted test functions in tests/harbor/test_openhands.py:
+
+$ git diff origin/refactor...HEAD -- tests/harbor/test_openhands.py | grep '^-[[:space:]]*def test_'
+(no output)
+[exit code: 1]
+
+2. Real openhands_runner stand-in delivery across all 4 ADR-0010 MESSAGES samples:
+
+$ python3 -c '
+import tempfile
+from pathlib import Path
+import pytest
+from tests.harbor.test_openhands import MESSAGES, run_with_a_stand_in
+
+for idx, message in enumerate(MESSAGES, 1):
+    mp = pytest.MonkeyPatch()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            sent = run_with_a_stand_in(mp, Path(d), SPROUT_RESUME_MODE="1", message=message)
+            print(f"sample_{idx}: exact_match={sent == [message]} bytes={sent[0].encode()!r}")
+    finally:
+        mp.undo()
+'
+sample_1: exact_match=True bytes=b'Stop editing config; inspect tests/test_app.py and fix the failing assertion.'
+sample_2: exact_match=True bytes=b'{"hint": true, "step": 2}'
+sample_3: exact_match=True bytes=b'  Re-run pytest -q\nCheck exit code.'
+sample_4: exact_match=True bytes=b'One line.\r\nAnd one more.\r\n'
+[exit code: 0]
+
+3. Existing user-message fast tests unchanged and passing:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -k 'test_a_message_without_a_resume_is_refused or test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_journal or test_harbors_command_line_would_change_a_message_but_not_the_path_of_its_file or test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file or test_the_runner_sends_nothing_on_a_resume_without_a_message'
+============================= test session starts ==============================
+collecting ... collected 46 items / 37 deselected / 9 selected
+
+tests/harbor/test_openhands.py::test_a_message_without_a_resume_is_refused[asyncio] PASSED [ 11%]
+tests/harbor/test_openhands.py::test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_journal[asyncio-False] PASSED [ 22%]
+tests/harbor/test_openhands.py::test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_journal[asyncio-True] PASSED [ 33%]
+tests/harbor/test_openhands.py::test_harbors_command_line_would_change_a_message_but_not_the_path_of_its_file PASSED [ 44%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[sentence] PASSED [ 55%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[json] PASSED [ 66%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[spaces-and-newline] PASSED [ 77%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[crlf] PASSED [ 88%]
+tests/harbor/test_openhands.py::test_the_runner_sends_nothing_on_a_resume_without_a_message PASSED [100%]
+
+======================= 9 passed, 37 deselected in 2.00s =======================
+[exit code: 0]

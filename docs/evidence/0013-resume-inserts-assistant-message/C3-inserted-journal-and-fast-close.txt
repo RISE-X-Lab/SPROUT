@@ -1,0 +1,59 @@
+Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C3 (gateway.request status=inserted with zero usage; policy.close() returns without 10 s wait)
+
+1. Real GatewayServer + StepCheckpointPolicy journal record and close() timing:
+
+$ python3 -c '
+import json, tempfile, time
+from pathlib import Path
+import httpx
+from sprout.gateway import GatewayServer, ModelRoute, RoutingTable
+from sprout.harbor.checkpoint import StepCheckpointPolicy
+from sprout.run.journal import JournalWriter, read_journal
+from tests.support.http import chat_server
+
+cases = [
+    ("with_tool_call", {
+        "role": "assistant",
+        "content": "Check the log first.",
+        "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "terminal", "arguments": json.dumps({"command": "echo hi"})}}],
+    }),
+    ("text_only", {"role": "assistant", "content": "Done."}),
+]
+for label, msg in cases:
+    with tempfile.TemporaryDirectory() as d:
+        jp = Path(d) / "trajectory.jsonl"
+        with chat_server([]) as upstream, JournalWriter(jp, run_id="c3") as j:
+            table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key="fake-key")})
+            tok = table.mint("agent", run_id="c3").token
+            policy = StepCheckpointPolicy(
+                journal=j, take_snapshot=lambda n: f"sbx-{n}", session_ckpt="/conversation",
+                first_step=3, inserted_message=msg,
+            )
+            with GatewayServer(table, journal=j, request_policy=policy) as gw:
+                r = httpx.post(
+                    gw.base_url + "/v1/chat/completions",
+                    json={"model": "m", "messages": [{"role": "user", "content": "hi"}]},
+                    headers={"Authorization": f"Bearer {tok}"},
+                )
+                t0 = time.monotonic()
+                policy.close()
+                elapsed = time.monotonic() - t0
+        [rec] = [x for x in read_journal(jp) if x["type"] == "gateway.request"]
+        print(f"[{label}] http={r.status_code} upstream_calls={len(upstream.requests)} close_elapsed_s={elapsed:.4f} status={rec["status"]} usage={rec["usage"]} spent_usd={rec["spent_usd"]}")
+'
+[with_tool_call] http=200 upstream_calls=0 close_elapsed_s=0.0000 status=inserted usage={'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0, 'cache_creation_tokens': 0, 'reasoning_output_tokens': 0, 'cost_usd': 0.0} spent_usd=0.0
+[text_only] http=200 upstream_calls=0 close_elapsed_s=0.0000 status=inserted usage={'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0, 'cache_creation_tokens': 0, 'reasoning_output_tokens': 0, 'cost_usd': 0.0} spent_usd=0.0
+[exit code: 0]
+
+2. C3 automated test:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_checkpointing.py::test_an_inserted_answer_is_journaled_with_zero_usage_and_close_does_not_wait
+============================= test session starts ==============================
+collecting ... collected 2 items
+
+tests/harbor/test_checkpointing.py::test_an_inserted_answer_is_journaled_with_zero_usage_and_close_does_not_wait[with-tool-call] PASSED [ 50%]
+tests/harbor/test_checkpointing.py::test_an_inserted_answer_is_journaled_with_zero_usage_and_close_does_not_wait[text-only] PASSED [100%]
+
+============================== 2 passed in 2.02s ===============================
+[exit code: 0]

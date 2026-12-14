@@ -1,0 +1,107 @@
+Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C5 (assistant message file stays on host: 0 podman cp calls, no SPROUT_RESUME_MESSAGE_FILE)
+
+1. Real SproutOpenHandsSDK + GatewayServer run verifying host-only file read:
+
+$ python3 -c '
+import asyncio, json, tempfile
+from pathlib import Path
+import httpx, pytest
+from harbor.agents.installed.openhands_sdk import OpenHandsSDK
+from harbor.models.agent.context import AgentContext
+from harbor.models.task.config import EnvironmentConfig
+from harbor.models.trial.paths import TrialPaths
+from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK, openhands
+from sprout.run.journal import read_journal
+from tests.harbor.conftest import AGENT_MOUNTS
+from tests.support.http import chat_server
+from tests.support.tools import FakePodman, _install
+
+msg = {
+    "role": "assistant",
+    "content": "Check the log first.",
+    "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "terminal", "arguments": json.dumps({"command": "echo inserted >> log.txt"})}}],
+}
+
+async def main():
+    mp = pytest.MonkeyPatch()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            store = root / "store"
+            for sub in ("bases", "sandboxes", "snapshots"): (store / sub).mkdir(parents=True)
+            snap = "sprout-0123456789ab-0002-step-2"
+            (store / "snapshots" / snap).mkdir()
+            (store / "snapshots" / (snap + ".json")).write_text("{}")
+            fake_dir = root / "fakes"; fake_dir.mkdir()
+            for tool in ("podman", "btrfs", "findmnt"):
+                _install(fake_dir, mp, tool)
+            fp = FakePodman(records=fake_dir, monkeypatch=mp)
+            reply_file = root / "assistant.json"
+            reply_file.write_text(json.dumps(msg))
+            seen = {}
+            got = {}
+
+            async def fake_run(self, instruction, environment, context):
+                v = environment._merge_env(None)
+                seen.update(v)
+                async with httpx.AsyncClient(
+                    base_url=v["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+                    headers={"Authorization": "Bearer " + v["LLM_API_KEY"]},
+                ) as c:
+                    r = await c.post("/chat/completions", json={"model": "m", "messages": []})
+                got["status"] = r.status_code
+                got["body"] = r.json()
+
+            mp.setattr(OpenHandsSDK, "run", fake_run)
+            mp.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+            env_dir = root / "env"; env_dir.mkdir()
+            tpaths = TrialPaths(root / "trial"); tpaths.mkdir()
+            with chat_server([]) as upstream:
+                agent = SproutOpenHandsSDK(
+                    logs_dir=root / "logs",
+                    extra_env={"LLM_API_KEY": "fake-key", "LLM_BASE_URL": upstream.url + "/v1"},
+                    resume_assistant_message_file=reply_file,
+                )
+                (root / "logs").mkdir()
+                env = PodmanEnvironment(
+                    env_dir, "task", "trial__env", tpaths,
+                    EnvironmentConfig.model_validate({"docker_image": "docker.io/library/python:3.11-slim"}),
+                    store=store, mounts=AGENT_MOUNTS, snapshot=snap, source_run_id="run-1", source_step=2,
+                )
+                await env.start(force_build=False)
+                await agent.run("Solve the task.", env, AgentContext())
+                cp_calls = [c for c in fp.calls() if c[0] == "cp"]
+                await env.stop(delete=True)
+            recs = read_journal(root / "logs" / "trajectory.jsonl")
+            print("podman_cp_calls:", cp_calls)
+            print("sandbox_env_keys:", sorted(k for k in seen if k.startswith("SPROUT_")))
+            print("SPROUT_RESUME_MODE:", seen.get("SPROUT_RESUME_MODE"))
+            print("SPROUT_RESUME_MESSAGE_FILE:", seen.get("SPROUT_RESUME_MESSAGE_FILE"))
+            print("gateway_http_status:", got["status"], "upstream_calls:", len(upstream.requests))
+            print("reply_message_matches_host_file:", got["body"]["choices"][0]["message"] == msg)
+            print("journal_types_and_statuses:", [(r["type"], r.get("status")) for r in recs])
+    finally:
+        mp.undo()
+
+asyncio.run(main())
+'
+podman_cp_calls: []
+sandbox_env_keys: ['SPROUT_PERSISTENCE_DIR', 'SPROUT_RESUME_MODE']
+SPROUT_RESUME_MODE: 1
+SPROUT_RESUME_MESSAGE_FILE: None
+gateway_http_status: 200 upstream_calls: 0
+reply_message_matches_host_file: True
+journal_types_and_statuses: [('fork.origin', None), ('sandbox.created', None), ('run.started', None), ('gateway.request', 'inserted'), ('checkpoint.captured', None), ('run.finished', 'completed')]
+[exit code: 0]
+
+2. C5 automated test:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py::test_the_assistant_message_file_stays_on_the_host_and_is_not_copied
+============================= test session starts ==============================
+collecting ... collected 1 item
+
+tests/harbor/test_openhands.py::test_the_assistant_message_file_stays_on_the_host_and_is_not_copied[asyncio] PASSED [100%]
+
+============================== 1 passed in 1.08s ===============================
+[exit code: 0]

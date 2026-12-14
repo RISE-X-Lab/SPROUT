@@ -1,0 +1,79 @@
+Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C1 (request k+1 answered locally; requests k+2.. forwarded unchanged; checkpoints captured)
+
+1. Real GatewayServer + StepCheckpointPolicy run (first_step=3, inserted_message with tool call):
+
+$ python3 -c '
+import json, tempfile
+from pathlib import Path
+import httpx
+from sprout.gateway import GatewayServer, ModelRoute, RoutingTable
+from sprout.harbor.checkpoint import StepCheckpointPolicy
+from sprout.run.journal import JournalWriter, read_journal
+from tests.harbor.model import last_reply, terminal_reply
+from tests.support.http import chat_server
+
+inserted = {
+    "role": "assistant",
+    "content": "Check the log first.",
+    "tool_calls": [
+        {
+            "id": "call_inserted_1",
+            "type": "function",
+            "function": {"name": "terminal", "arguments": json.dumps({"command": "echo inserted >> log.txt"})},
+        }
+    ],
+}
+snaps = []
+with tempfile.TemporaryDirectory() as d:
+    jp = Path(d) / "trajectory.jsonl"
+    with chat_server([terminal_reply("d"), last_reply()]) as upstream, JournalWriter(jp, run_id="c1") as j:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key="fake-key")})
+        tok = table.mint("agent", run_id="c1").token
+        policy = StepCheckpointPolicy(
+            journal=j,
+            take_snapshot=lambda name: (snaps.append(name), f"sbx-{name}")[1],
+            session_ckpt="/conversation",
+            first_step=3,
+            inserted_message=inserted,
+        )
+        with GatewayServer(table, journal=j, request_policy=policy) as gw:
+            msgs = [{"role": "user", "content": "Solve the task."}]
+            for turn in (1, 2, 3):
+                r = httpx.post(
+                    gw.base_url + "/v1/chat/completions",
+                    json={"model": "scripted", "messages": msgs},
+                    headers={"Authorization": f"Bearer {tok}"},
+                )
+                msg = r.json()["choices"][0]["message"]
+                print(f"turn={turn} status={r.status_code} upstream_calls={len(upstream.requests)} finish={r.json()["choices"][0]["finish_reason"]} content={msg.get("content")!r}")
+                msgs = [*msgs, msg]
+                for call in msg.get("tool_calls", []):
+                    msgs = [*msgs, {"role": "tool", "tool_call_id": call["id"], "content": "ok"}]
+            policy.capture_final()
+        print("upstream_request_count:", len(upstream.requests))
+        print("first_upstream_roles:", [m["role"] for m in upstream.requests[0]["messages"]])
+        print("second_upstream_roles:", [m["role"] for m in upstream.requests[1]["messages"]])
+        print("checkpoints:", [(r["step"], r["snapshot_id"], r["final"]) for r in read_journal(jp) if r["type"] == "checkpoint.captured"])
+        print("gateway_statuses:", [(r["status"], r["usage"]["input_tokens"], r["usage"]["output_tokens"]) for r in read_journal(jp) if r["type"] == "gateway.request"])
+'
+turn=1 status=200 upstream_calls=0 finish=tool_calls content='Check the log first.'
+turn=2 status=200 upstream_calls=1 finish=tool_calls content='Working.'
+turn=3 status=200 upstream_calls=2 finish=stop content='Done.'
+upstream_request_count: 2
+first_upstream_roles: ['user', 'assistant', 'tool']
+second_upstream_roles: ['user', 'assistant', 'tool', 'assistant', 'tool']
+checkpoints: [(3, 'sbx-step-3', False), (4, 'sbx-step-4', False), (5, 'sbx-step-5', True)]
+gateway_statuses: [('inserted', 0, 0), ('ok', 11, 7), ('ok', 11, 7)]
+[exit code: 0]
+
+2. C1 automated test:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_checkpointing.py::test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest
+============================= test session starts ==============================
+collecting ... collected 1 item
+
+tests/harbor/test_checkpointing.py::test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest PASSED [100%]
+
+============================== 1 passed in 0.55s ===============================
+[exit code: 0]

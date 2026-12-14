@@ -1,0 +1,69 @@
+Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C2 (choices[0].message equals file JSON key-for-key; envelope and zero usage)
+
+1. Real GatewayServer LocalReply HTTP 200 responses for all 3 message shapes:
+
+$ python3 -c '
+import json, tempfile
+from pathlib import Path
+import httpx
+from sprout.gateway import GatewayServer, LocalReply, ModelRoute, RoutingTable
+from sprout.run.journal import JournalWriter, read_journal
+from tests.support.http import chat_server
+
+class LocalOnly:
+    control = None
+    def __init__(self, msg): self.msg = msg
+    def prepare_model_request(self, payload): return LocalReply(message=self.msg)
+
+cases = [
+    ("with_tool_calls_and_extra", {
+        "role": "assistant",
+        "content": "Check the log first.",
+        "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "terminal", "arguments": json.dumps({"command": "echo hi"})}}],
+        "reasoning_content": "Inspect before editing.",
+    }),
+    ("without_tool_calls", {"role": "assistant", "content": "Done."}),
+    ("empty_tool_calls", {"role": "assistant", "content": "Done.", "tool_calls": []}),
+]
+for label, msg in cases:
+    with tempfile.TemporaryDirectory() as d:
+        jp = Path(d) / "journal.jsonl"
+        with chat_server([]) as upstream, JournalWriter(jp, run_id="c2") as j:
+            table = RoutingTable({"default": ModelRoute(base_url=upstream.url)})
+            tok = table.mint("agent-1")
+            with GatewayServer(table, journal=j, request_policy=LocalOnly(msg)) as gw:
+                r = httpx.post(
+                    gw.base_url + "/v1/chat/completions",
+                    json={"model": "agent-model", "messages": []},
+                    headers={"Authorization": "Bearer " + tok.token},
+                )
+        body = r.json()
+        print(f"[{label}] status={r.status_code} upstream_calls={len(upstream.requests)} top_keys={sorted(body)} choice_keys={sorted(body["choices"][0])} finish_reason={body["choices"][0]["finish_reason"]} message_equal={body["choices"][0]["message"] == msg} usage={body["usage"]}")
+        print(f"  response={json.dumps(body)}")
+        [rec] = [x for x in read_journal(jp) if x["type"] == "gateway.request"]
+        print(f"  journal_status={rec["status"]} journal_usage={rec["usage"]} spent_usd={rec["spent_usd"]}")
+'
+[with_tool_calls_and_extra] status=200 upstream_calls=0 top_keys=['choices', 'created', 'id', 'model', 'object', 'usage'] choice_keys=['finish_reason', 'index', 'message'] finish_reason=tool_calls message_equal=True usage={'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0}
+  response={"id": "chatcmpl-sprout-380c1c6136f24e88915fd4479d9df142", "object": "chat.completion", "created": 1797213156, "model": "agent-model", "choices": [{"index": 0, "message": {"role": "assistant", "content": "Check the log first.", "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\": \"echo hi\"}"}}], "reasoning_content": "Inspect before editing."}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+  journal_status=inserted journal_usage={'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0, 'cache_creation_tokens': 0, 'reasoning_output_tokens': 0, 'cost_usd': 0.0} spent_usd=0.0
+[without_tool_calls] status=200 upstream_calls=0 top_keys=['choices', 'created', 'id', 'model', 'object', 'usage'] choice_keys=['finish_reason', 'index', 'message'] finish_reason=stop message_equal=True usage={'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0}
+  response={"id": "chatcmpl-sprout-62bcd3821d9747618eee08d5b9863d5a", "object": "chat.completion", "created": 1797213157, "model": "agent-model", "choices": [{"index": 0, "message": {"role": "assistant", "content": "Done."}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+  journal_status=inserted journal_usage={'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0, 'cache_creation_tokens': 0, 'reasoning_output_tokens': 0, 'cost_usd': 0.0} spent_usd=0.0
+[empty_tool_calls] status=200 upstream_calls=0 top_keys=['choices', 'created', 'id', 'model', 'object', 'usage'] choice_keys=['finish_reason', 'index', 'message'] finish_reason=stop message_equal=True usage={'prompt_tokens': 0, 'completion_tokens': 0, 'total_tokens': 0}
+  response={"id": "chatcmpl-sprout-618813a2910b46f2be519084cd6379ed", "object": "chat.completion", "created": 1797213158, "model": "agent-model", "choices": [{"index": 0, "message": {"role": "assistant", "content": "Done.", "tool_calls": []}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+  journal_status=inserted journal_usage={'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0, 'cache_creation_tokens': 0, 'reasoning_output_tokens': 0, 'cost_usd': 0.0} spent_usd=0.0
+[exit code: 0]
+
+2. C2 automated test:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/gateway/test_server.py::test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage
+============================= test session starts ==============================
+collecting ... collected 3 items
+
+tests/gateway/test_server.py::test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage[with-tool-calls-and-extra-field] PASSED [ 33%]
+tests/gateway/test_server.py::test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage[without-tool-calls] PASSED [ 66%]
+tests/gateway/test_server.py::test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage[with-empty-tool-calls] PASSED [100%]
+
+============================== 3 passed in 1.59s ===============================
+[exit code: 0]

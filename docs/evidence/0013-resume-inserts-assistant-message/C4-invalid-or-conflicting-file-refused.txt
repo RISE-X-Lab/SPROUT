@@ -1,0 +1,97 @@
+Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C4 (invalid JSON/shape, without resume, or with resume_message_file refused with ValueError before install)
+
+1. Real load_assistant_message validation outputs across invalid shapes:
+
+$ python3 -c '
+import asyncio, json, tempfile
+from pathlib import Path
+import pytest
+from harbor.models.task.config import EnvironmentConfig
+from harbor.models.trial.paths import TrialPaths
+from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK
+from sprout.harbor.openhands import load_assistant_message
+from tests.harbor.conftest import AGENT_MOUNTS
+from tests.support.tools import _install
+
+cases = [
+    ("invalid-json", "{not json"),
+    ("json-list", "[]"),
+    ("json-string", json.dumps("hello")),
+    ("wrong-role", json.dumps({"role": "user", "content": "hi"})),
+    ("non-list-tool-calls", json.dumps({"role": "assistant", "content": "x", "tool_calls": "bad"})),
+    ("tool-call-missing-id", json.dumps({"role": "assistant", "content": "x", "tool_calls": [{"type": "function", "function": {"name": "terminal"}}]})),
+    ("tool-call-wrong-type", json.dumps({"role": "assistant", "content": "x", "tool_calls": [{"id": "c1", "type": "custom", "function": {"name": "terminal"}}]})),
+    ("tool-call-missing-fn-name", json.dumps({"role": "assistant", "content": "x", "tool_calls": [{"id": "c1", "type": "function", "function": {"arguments": "{}"}}]})),
+]
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    for label, raw in cases:
+        p = root / f"{label}.json"
+        p.write_text(raw)
+        try:
+            load_assistant_message(p)
+            print(f"[{label}] UNEXPECTED_SUCCESS")
+        except ValueError as e:
+            print(f"[{label}] ValueError: {e}")
+    mp = pytest.MonkeyPatch()
+    try:
+        fake_dir = root / "fakes"; fake_dir.mkdir()
+        for tool in ("podman", "btrfs", "findmnt"): _install(fake_dir, mp, tool)
+        store = root / "store"
+        for sub in ("bases", "sandboxes", "snapshots"): (store / sub).mkdir(parents=True)
+        snap = "sprout-0123456789ab-0002-step-2"
+        (store / "snapshots" / snap).mkdir()
+        (store / "snapshots" / (snap + ".json")).write_text("{}")
+        valid = root / "valid.json"; valid.write_text(json.dumps({"role": "assistant", "content": "Done."}))
+        user_msg = root / "user.txt"; user_msg.write_text("Go on.")
+        env_dir = root / "env"; env_dir.mkdir()
+        tpaths = TrialPaths(root / "trial"); tpaths.mkdir()
+        img = EnvironmentConfig.model_validate({"docker_image": "docker.io/library/python:3.11-slim"})
+        fresh_env = PodmanEnvironment(env_dir, "task", "fresh", tpaths, img, store=store, mounts=AGENT_MOUNTS)
+        resumed_env = PodmanEnvironment(env_dir, "task", "resumed", tpaths, img, store=store, mounts=AGENT_MOUNTS, snapshot=snap, source_run_id="run-1", source_step=2)
+        for label, env, kw in [
+            ("without-resume", fresh_env, {"resume_assistant_message_file": valid}),
+            ("with-resume-message-file", resumed_env, {"resume_message_file": user_msg, "resume_assistant_message_file": valid}),
+        ]:
+            try:
+                asyncio.run(SproutOpenHandsSDK(logs_dir=root / "logs", **kw).setup(env))
+            except ValueError as e:
+                print(f"[{label}] ValueError: {e}")
+    finally:
+        mp.undo()
+'
+[invalid-json] ValueError: resume_assistant_message_file is not valid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[json-list] ValueError: resume_assistant_message_file must hold one JSON object
+[json-string] ValueError: resume_assistant_message_file must hold one JSON object
+[wrong-role] ValueError: resume_assistant_message_file must have role 'assistant'
+[non-list-tool-calls] ValueError: resume_assistant_message_file tool_calls must be a list
+[tool-call-missing-id] ValueError: resume_assistant_message_file tool_calls[0] must have a non-empty id
+[tool-call-wrong-type] ValueError: resume_assistant_message_file tool_calls[0] must have type 'function'
+[tool-call-missing-fn-name] ValueError: resume_assistant_message_file tool_calls[0] must have function.name
+[without-resume] ValueError: resume_assistant_message_file needs a resume; give the environment a snapshot
+[with-resume-message-file] ValueError: give at most one of resume_message_file and resume_assistant_message_file
+[exit code: 0]
+
+2. C4 Harbor Trial pre-install refusal test (all 13 parametrized cases including without-resume and mutual exclusion):
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install
+============================= test session starts ==============================
+collecting ... collected 13 items
+
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-invalid-json] PASSED [  7%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-json-list] PASSED [ 15%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-json-string] PASSED [ 23%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-wrong-role] PASSED [ 30%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-non-list-tool-calls] PASSED [ 38%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-tool-call-not-object] PASSED [ 46%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-tool-call-missing-id] PASSED [ 53%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-tool-call-empty-id] PASSED [ 61%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-tool-call-wrong-type] PASSED [ 69%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-tool-call-missing-function-name] PASSED [ 76%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-tool-call-empty-function-name] PASSED [ 84%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-without-resume] PASSED [ 92%]
+tests/harbor/test_openhands.py::test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install[asyncio-with-resume-message-file] PASSED [100%]
+
+============================== 13 passed in 4.90s ==============================
+[exit code: 0]

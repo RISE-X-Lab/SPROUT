@@ -1,0 +1,92 @@
+Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C8 (fast Harbor Trial: final-step resume with 0 requests raises ValueError and skips verifier)
+
+1. Real Harbor Trial run from final step 4 with 0 model requests:
+
+$ python3 -c '
+import asyncio, json, tempfile
+from pathlib import Path
+import pytest
+from harbor.agents.installed.openhands_sdk import OpenHandsSDK
+from harbor.models.trial.config import TrialConfig
+from harbor.trial.trial import Trial
+from sprout.harbor import openhands
+from sprout.run.journal import read_journal
+from tests.support.http import chat_server
+from tests.support.paths import HARBOR_SHELL_TASK
+from tests.support.tools import _install
+
+async def main():
+    mp = pytest.MonkeyPatch()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            store = root / "store"
+            for sub in ("bases", "sandboxes", "snapshots"): (store / sub).mkdir(parents=True)
+            snap = "sprout-0123456789ab-0004-step-4"
+            (store / "snapshots" / snap).mkdir()
+            (store / "snapshots" / (snap + ".json")).write_text("{}")
+            fake_dir = root / "fakes"; fake_dir.mkdir()
+            for tool in ("podman", "btrfs", "findmnt"):
+                _install(fake_dir, mp, tool)
+            reply_file = root / "assistant.json"
+            reply_file.write_text(json.dumps({
+                "role": "assistant", "content": "Check the log first.",
+                "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "terminal", "arguments": json.dumps({"command": "echo inserted >> log.txt"})}}],
+            }))
+
+            async def no_install(self, env): pass
+            async def exit_zero_requests(self, instruction, env, ctx): return None
+
+            mp.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+            mp.setattr(OpenHandsSDK, "install", no_install)
+            mp.setattr(OpenHandsSDK, "run", exit_zero_requests)
+            with chat_server([]) as upstream:
+                cfg = {
+                    "task": {"path": str(HARBOR_SHELL_TASK)},
+                    "trial_name": "c8-trial",
+                    "trials_dir": str(root / "trials"),
+                    "agent": {
+                        "name": "sprout.harbor:SproutOpenHandsSDK",
+                        "model_name": "openai/m",
+                        "env": {"LLM_API_KEY": "fake-key", "LLM_BASE_URL": upstream.url + "/v1"},
+                        "kwargs": {"resume_assistant_message_file": str(reply_file)},
+                    },
+                    "environment": {
+                        "import_path": "sprout.harbor:PodmanEnvironment",
+                        "kwargs": {"store": str(store), "snapshot": snap, "source_run_id": "run-1", "source_step": 4},
+                    },
+                }
+                trial = await Trial.create(TrialConfig.model_validate(cfg))
+                res = await trial.run()
+            recs = read_journal(root / "trials" / "c8-trial" / "agent" / "trajectory.jsonl")
+            print("exception_type:", res.exception_info.exception_type)
+            print("exception_message:", res.exception_info.exception_message)
+            print("verifier_result:", res.verifier_result)
+            print("upstream_calls:", len(upstream.requests))
+            for r in recs:
+                if r["type"] in ("fork.origin", "gateway.request", "checkpoint.captured", "run.finished"):
+                    print("journal:", json.dumps({k: v for k, v in r.items() if k not in ("ts", "run_id", "sandbox_id")}))
+    finally:
+        mp.undo()
+
+asyncio.run(main())
+'
+exception_type: ValueError
+exception_message: the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)
+verifier_result: None
+upstream_calls: 0
+journal: {"v": 2, "type": "fork.origin", "seq": 1, "agent_id": "openhands-sdk", "snapshot_id": "sprout-0123456789ab-0004-step-4", "source_run_id": "run-1", "source_step": 4, "branch_step": 4}
+journal: {"v": 2, "type": "run.finished", "seq": 4, "agent_id": "openhands-sdk", "status": "failed"}
+[exit code: 0]
+
+2. C8 fast Harbor Trial automated test:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py::test_a_trial_from_the_final_step_with_an_assistant_message_fails_without_verifying
+============================= test session starts ==============================
+collecting ... collected 1 item
+
+tests/harbor/test_openhands.py::test_a_trial_from_the_final_step_with_an_assistant_message_fails_without_verifying[asyncio] PASSED [100%]
+
+============================== 1 passed in 1.57s ===============================
+[exit code: 0]

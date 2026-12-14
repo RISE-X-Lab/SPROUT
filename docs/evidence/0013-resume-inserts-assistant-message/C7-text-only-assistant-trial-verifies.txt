@@ -1,0 +1,107 @@
+Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C7 (fast Harbor Trial: text-only assistant message finishes with 0 model calls, captures step 3 final=True, runs verifier)
+
+1. Real Harbor Trial run with text-only assistant message:
+
+$ python3 -c '
+import asyncio, json, tempfile
+from pathlib import Path
+import httpx, pytest
+from harbor.agents.installed.openhands_sdk import OpenHandsSDK
+from harbor.models.trial.config import TrialConfig
+from harbor.trial.trial import Trial
+from sprout.harbor import PodmanEnvironment, openhands
+from sprout.run.journal import read_journal
+from tests.support.http import chat_server
+from tests.support.paths import HARBOR_SHELL_TASK
+from tests.support.tools import _install
+
+async def main():
+    mp = pytest.MonkeyPatch()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            store = root / "store"
+            for sub in ("bases", "sandboxes", "snapshots"): (store / sub).mkdir(parents=True)
+            snap = "sprout-0123456789ab-0002-step-2"
+            (store / "snapshots" / snap).mkdir()
+            (store / "snapshots" / (snap + ".json")).write_text("{}")
+            fake_dir = root / "fakes"; fake_dir.mkdir()
+            for tool in ("podman", "btrfs", "findmnt"):
+                _install(fake_dir, mp, tool)
+            reply_file = root / "assistant.json"
+            text_only = {"role": "assistant", "content": "Done."}
+            reply_file.write_text(json.dumps(text_only))
+            real_exec = PodmanEnvironment.exec
+
+            async def no_install(self, env): pass
+            async def fake_run(self, instruction, env, ctx):
+                v = env._merge_env(None)
+                async with httpx.AsyncClient(
+                    base_url=v["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+                    headers={"Authorization": "Bearer " + v["LLM_API_KEY"]},
+                ) as c:
+                    r = await c.post("/chat/completions", json={"model": "m", "messages": []})
+                print("agent_received:", r.status_code, r.json()["choices"][0])
+            async def exec_reward(self, command, *a, **kw):
+                if "/tests/test.sh" in command:
+                    self.trial_paths.reward_text_path.write_text("1\n")
+                return await real_exec(self, command, *a, **kw)
+            async def no_dl(self, source_dir, target_dir): pass
+
+            mp.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+            mp.setattr(OpenHandsSDK, "install", no_install)
+            mp.setattr(OpenHandsSDK, "run", fake_run)
+            mp.setattr(PodmanEnvironment, "exec", exec_reward)
+            mp.setattr(PodmanEnvironment, "download_dir", no_dl)
+            with chat_server([]) as upstream:
+                cfg = {
+                    "task": {"path": str(HARBOR_SHELL_TASK)},
+                    "trial_name": "c7-trial",
+                    "trials_dir": str(root / "trials"),
+                    "agent": {
+                        "name": "sprout.harbor:SproutOpenHandsSDK",
+                        "model_name": "openai/m",
+                        "env": {"LLM_API_KEY": "fake-key", "LLM_BASE_URL": upstream.url + "/v1"},
+                        "kwargs": {"resume_assistant_message_file": str(reply_file)},
+                    },
+                    "environment": {
+                        "import_path": "sprout.harbor:PodmanEnvironment",
+                        "kwargs": {"store": str(store), "snapshot": snap, "source_run_id": "run-1", "source_step": 2},
+                    },
+                }
+                trial = await Trial.create(TrialConfig.model_validate(cfg))
+                res = await trial.run()
+            recs = read_journal(root / "trials" / "c7-trial" / "agent" / "trajectory.jsonl")
+            print("exception_info:", res.exception_info)
+            print("verifier_result:", res.verifier_result)
+            assert res.exception_info is None and res.verifier_result is not None
+            print("upstream_calls:", len(upstream.requests))
+            for r in recs:
+                if r["type"] in ("fork.origin", "gateway.request", "checkpoint.captured", "run.finished"):
+                    print("journal:", json.dumps({k: v for k, v in r.items() if k not in ("ts", "run_id", "sandbox_id")}))
+    finally:
+        mp.undo()
+
+asyncio.run(main())
+'
+agent_received: 200 {'index': 0, 'message': {'role': 'assistant', 'content': 'Done.'}, 'finish_reason': 'stop'}
+exception_info: None
+verifier_result: rewards={'reward': 1.0}
+upstream_calls: 0
+journal: {"v": 2, "type": "fork.origin", "seq": 1, "agent_id": "openhands-sdk", "snapshot_id": "sprout-0123456789ab-0002-step-2", "source_run_id": "run-1", "source_step": 2, "branch_step": 2}
+journal: {"v": 2, "type": "gateway.request", "seq": 4, "agent_id": "openhands-sdk", "status": "inserted", "requested_model": "m", "upstream_model": "m", "base_url": "http://127.0.0.1:39661", "usage": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}, "spent_usd": 0.0}
+journal: {"v": 2, "type": "checkpoint.captured", "seq": 5, "agent_id": "openhands-sdk", "step": 3, "snapshot_id": "sprout-114ff609fb05-0001-step-3", "captured": true, "reason": "captured", "disk_only": true, "final": true, "session_ckpt": "/var/lib/sprout-openhands", "source": "gateway"}
+journal: {"v": 2, "type": "run.finished", "seq": 6, "agent_id": "openhands-sdk", "status": "completed"}
+[exit code: 0]
+
+2. C7 fast Harbor Trial automated test:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py::test_a_trial_with_a_text_only_assistant_message_finishes_and_runs_the_verifier
+============================= test session starts ==============================
+collecting ... collected 1 item
+
+tests/harbor/test_openhands.py::test_a_trial_with_a_text_only_assistant_message_finishes_and_runs_the_verifier[asyncio] PASSED [100%]
+
+============================== 1 passed in 1.57s ===============================
+[exit code: 0]

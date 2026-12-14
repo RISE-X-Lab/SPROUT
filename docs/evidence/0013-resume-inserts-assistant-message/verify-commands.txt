@@ -1,0 +1,73 @@
+# ADR-0013 Part 1 Verification Command Log
+
+Code commit: `5dc49e6911c57cfef3ff3be891e4ac9e70a096f5` (branch: `feat/0013-resume-inserts-assistant-message`)
+
+## 1. Gates, full pytest suite, and Harbor upstream contracts
+
+Command:
+```bash
+./gate/run.sh && python3 -m pytest -q && python3 ops/contracts/ci_check.py --slot harbor
+```
+Exit code: `0`
+
+Output:
+```text
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 27 source files
+gate: pass  gate/checks/type_hints.py
+........................................................................ [ 13%]
+........................................................................ [ 26%]
+........................................................................ [ 40%]
+........................................................................ [ 53%]
+........................................................................ [ 67%]
+........................................................................ [ 80%]
+........................................................................ [ 94%]
+..............................                                           [100%]
+[...]
+534 passed, 20 warnings in 267.20s (0:04:27)
+
+== harbor ==
+  ok      harbor == 0.22.0
+[...]
+  ok      harbor.models.task.config.VerifierConfig field collect
+
+49 checks, 0 failures, 0 skipped
+```
+
+## 2. C9 diff check (no deleted test functions in `tests/harbor/test_openhands.py`)
+
+Command:
+```bash
+git diff origin/refactor...HEAD -- tests/harbor/test_openhands.py | grep '^-[[:space:]]*def test_'
+```
+Exit code: `1` (no matches)
+
+Output:
+```text
+(no output)
+```
+
+## 3. Diff scope check against `origin/refactor`
+
+Command:
+```bash
+git diff --stat origin/refactor...5dc49e6911c57cfef3ff3be891e4ac9e70a096f5
+```
+Exit code: `0`
+
+Output:
+```text
+ src/sprout/gateway/__init__.py     |   4 +-
+ src/sprout/gateway/server.py       |  76 +++++++--
+ src/sprout/harbor/checkpoint.py    |  27 ++-
+ src/sprout/harbor/openhands.py     |  66 +++++++-
+ tests/gateway/test_server.py       |  77 ++++++++-
+ tests/harbor/test_checkpointing.py | 110 +++++++++++-
+ tests/harbor/test_openhands.py     | 333 ++++++++++++++++++++++++++++++++++++-
+ 7 files changed, 655 insertions(+), 38 deletions(-)
+```
