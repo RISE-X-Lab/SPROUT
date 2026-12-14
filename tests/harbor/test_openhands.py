@@ -38,8 +38,9 @@ from harbor.trial.trial import Trial  # noqa: E402
 
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable  # noqa: E402
 from sprout.gateway.server import GatewayServer  # noqa: E402
-from sprout.harbor import SproutOpenHandsSDK, openhands  # noqa: E402
+from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK, openhands  # noqa: E402
 from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
+from sprout.run.events import Usage  # noqa: E402
 from sprout.run.journal import JournalWriter, read_journal  # noqa: E402
 from tests.harbor.conftest import commands  # noqa: E402
 from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
@@ -77,17 +78,27 @@ async def test_another_environment_is_refused(agent):
         await agent.run("Solve the task.", object(), AgentContext())
 
 
-async def trial_result(directory: Path, task: Path, environment: dict[str, Any]) -> TrialResult:
+async def trial_result(
+    directory: Path,
+    task: Path,
+    environment: dict[str, Any],
+    *,
+    agent_kwargs: dict[str, Any] | None = None,
+    agent_env: dict[str, str] | None = None,
+) -> TrialResult:
     """The result of Harbor's trial of the agent on ``task``, as ``harbor trial start`` runs it."""
+    agent_config: dict[str, Any] = {
+        "name": "sprout.harbor:SproutOpenHandsSDK",
+        "model_name": "openai/m",
+        "env": CONNECTION if agent_env is None else agent_env,
+    }
+    if agent_kwargs:
+        agent_config["kwargs"] = agent_kwargs
     config = {
         "task": {"path": str(task)},
         "trial_name": "trial",
         "trials_dir": str(directory / "trials"),
-        "agent": {
-            "name": "sprout.harbor:SproutOpenHandsSDK",
-            "model_name": "openai/m",
-            "env": CONNECTION,
-        },
+        "agent": agent_config,
         "environment": environment,
     }
     trial = await Trial.create(TrialConfig.model_validate(config))
@@ -297,6 +308,314 @@ async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_jour
         "branch_step": 2,
     }
     await resumed.stop(delete=True)
+
+
+def _seed_snapshot(podman_store: Path, step: int = 2) -> dict[str, Any]:
+    """Create a fake btrfs snapshot on disk and return the PodmanEnvironment resume kwargs for it."""
+    snapshot = f"sprout-0123456789ab-000{step}-step-{step}"
+    (podman_store / "snapshots" / snapshot).mkdir(parents=True)
+    (podman_store / "snapshots" / (snapshot + ".json")).write_text("{}")
+    return {"snapshot": snapshot, "source_run_id": "run-1", "source_step": step}
+
+
+ASSISTANT_TOOL_CALL = {
+    "role": "assistant",
+    "content": "Check the log first.",
+    "tool_calls": [
+        {
+            "id": "call_inserted_1",
+            "type": "function",
+            "function": {"name": "terminal", "arguments": '{"command": "echo inserted >> log.txt"}'},
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("raw", "is_resume", "with_user_message", "match"),
+    [
+        ("{not json", True, False, "not valid JSON"),
+        ("[]", True, False, "one JSON object"),
+        ('"hello"', True, False, "one JSON object"),
+        (json.dumps({"role": "user", "content": "hi"}), True, False, "role 'assistant'"),
+        (
+            json.dumps({"role": "assistant", "content": "x", "tool_calls": "bad"}),
+            True,
+            False,
+            "tool_calls must be a list",
+        ),
+        (
+            json.dumps({"role": "assistant", "content": "x", "tool_calls": ["bad"]}),
+            True,
+            False,
+            "must be an object",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"type": "function", "function": {"name": "terminal"}}],
+                }
+            ),
+            True,
+            False,
+            "non-empty id",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "", "type": "function", "function": {"name": "terminal"}}],
+                }
+            ),
+            True,
+            False,
+            "non-empty id",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "custom", "function": {"name": "terminal"}}],
+                }
+            ),
+            True,
+            False,
+            "type 'function'",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "function", "function": {"arguments": "{}"}}],
+                }
+            ),
+            True,
+            False,
+            "function.name",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "function", "function": {"name": ""}}],
+                }
+            ),
+            True,
+            False,
+            "function.name",
+        ),
+        (
+            json.dumps({"role": "assistant", "content": "Done."}),
+            False,
+            False,
+            "resume_assistant_message_file needs a resume",
+        ),
+        (
+            json.dumps({"role": "assistant", "content": "Done."}),
+            True,
+            True,
+            "at most one of resume_message_file and resume_assistant_message_file",
+        ),
+    ],
+    ids=[
+        "invalid-json",
+        "json-list",
+        "json-string",
+        "wrong-role",
+        "non-list-tool-calls",
+        "tool-call-not-object",
+        "tool-call-missing-id",
+        "tool-call-empty-id",
+        "tool-call-wrong-type",
+        "tool-call-missing-function-name",
+        "tool-call-empty-function-name",
+        "without-resume",
+        "with-resume-message-file",
+    ],
+)
+async def test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install(
+    tmp_path, fake_podman, podman_store, raw, is_resume, with_user_message, match
+):
+    reply_file = tmp_path / "assistant.json"
+    reply_file.write_text(raw)
+    agent_kwargs: dict[str, Any] = {"resume_assistant_message_file": str(reply_file)}
+    if with_user_message:
+        user_file = tmp_path / "user.txt"
+        user_file.write_text("Go on.")
+        agent_kwargs["resume_message_file"] = str(user_file)
+    options: dict[str, Any] = {"store": str(podman_store)}
+    if is_resume:
+        options |= _seed_snapshot(podman_store, step=2)
+
+    result = await trial_result(
+        tmp_path,
+        HARBOR_SHELL_TASK,
+        {"import_path": "sprout.harbor:PodmanEnvironment", "kwargs": options},
+        agent_kwargs=agent_kwargs,
+    )
+
+    [receipt] = (tmp_path / "trials" / "trial").glob("*.podman.json")
+    sandbox_id = json.loads(receipt.read_text())["sandbox_id"]
+    execs = [call for call in fake_podman.calls() if call[:1] == ["exec"] and sandbox_id in call]
+    assert result.exception_info is not None
+    assert result.exception_info.exception_type == "ValueError"
+    assert match in result.exception_info.exception_message
+    assert result.verifier_result is None
+    assert "openhands" not in json.dumps(execs).replace(openhands.PERSISTENCE_DIR, "")
+    assert not list((tmp_path / "trials").rglob("trajectory.jsonl"))
+
+
+async def test_the_assistant_message_file_stays_on_the_host_and_is_not_copied(
+    tmp_path, monkeypatch, make_environment, fake_podman, podman_store
+):
+    source = _seed_snapshot(podman_store, step=2)
+    reply_file = tmp_path / "assistant.json"
+    reply_file.write_text(json.dumps(ASSISTANT_TOOL_CALL))
+    seen: dict[str, str] = {}
+    reply_body: dict[str, Any] = {}
+
+    async def run(self, instruction, environment, context):
+        variables = environment._merge_env(None)
+        seen.update(variables)
+        async with httpx.AsyncClient(
+            base_url=variables["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+            headers={"Authorization": "Bearer " + variables["LLM_API_KEY"]},
+        ) as client:
+            response = await client.post("/chat/completions", json={"model": "m", "messages": []})
+        assert response.status_code == 200
+        reply_body.update(response.json())
+
+    monkeypatch.setattr(OpenHandsSDK, "run", run)
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    with chat_server([]) as upstream:
+        agent = SproutOpenHandsSDK(
+            logs_dir=tmp_path,
+            extra_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
+            resume_assistant_message_file=reply_file,
+        )
+        resumed = make_environment(**source)
+        await resumed.start(force_build=False)
+        try:
+            await agent.run("Solve the task.", resumed, AgentContext())
+            copies = [call for call in fake_podman.calls() if call[0] == "cp"]
+            ran = commands(fake_podman, resumed)
+        finally:
+            await resumed.stop(delete=True)
+
+    records = read_journal(tmp_path / "trajectory.jsonl")
+    assert copies == []
+    assert seen["SPROUT_RESUME_MODE"] == "1"
+    assert "SPROUT_RESUME_MESSAGE_FILE" not in seen
+    assert not any("chmod a+r" in line for line in ran)
+    assert upstream.requests == []
+    assert reply_body["choices"][0]["message"] == ASSISTANT_TOOL_CALL
+    assert [r["status"] for r in records if r["type"] == "gateway.request"] == ["inserted"]
+
+
+async def test_a_trial_with_a_text_only_assistant_message_finishes_and_runs_the_verifier(
+    tmp_path, monkeypatch, fake_podman, podman_store
+):
+    source = _seed_snapshot(podman_store, step=2)
+    reply_file = tmp_path / "assistant.json"
+    text_only = {"role": "assistant", "content": "Done."}
+    reply_file.write_text(json.dumps(text_only))
+    real_exec = PodmanEnvironment.exec
+
+    async def no_install(self, environment):
+        pass
+
+    async def fake_agent_run(self, instruction, environment, context):
+        variables = environment._merge_env(None)
+        async with httpx.AsyncClient(
+            base_url=variables["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+            headers={"Authorization": "Bearer " + variables["LLM_API_KEY"]},
+        ) as client:
+            response = await client.post("/chat/completions", json={"model": "m", "messages": []})
+        assert response.status_code == 200
+        choice = response.json()["choices"][0]
+        assert (choice["message"], choice["finish_reason"]) == (text_only, "stop")
+
+    async def exec_with_verifier_reward(self, command, *args, **kwargs):
+        if "/tests/test.sh" in command:
+            self.trial_paths.reward_text_path.write_text("1\n")
+        return await real_exec(self, command, *args, **kwargs)
+
+    async def no_download_dir(self, source_dir, target_dir):
+        pass
+
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(OpenHandsSDK, "install", no_install)
+    monkeypatch.setattr(OpenHandsSDK, "run", fake_agent_run)
+    monkeypatch.setattr(PodmanEnvironment, "exec", exec_with_verifier_reward)
+    monkeypatch.setattr(PodmanEnvironment, "download_dir", no_download_dir)
+
+    with chat_server([]) as upstream:
+        result = await trial_result(
+            tmp_path,
+            HARBOR_SHELL_TASK,
+            {
+                "import_path": "sprout.harbor:PodmanEnvironment",
+                "kwargs": {"store": str(podman_store), **source},
+            },
+            agent_kwargs={"resume_assistant_message_file": str(reply_file)},
+            agent_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
+        )
+
+    records = read_journal(tmp_path / "trials" / "trial" / "agent" / "trajectory.jsonl")
+    [gw] = [r for r in records if r["type"] == "gateway.request"]
+    [ckpt] = [r for r in records if r["type"] == "checkpoint.captured"]
+    assert result.exception_info is None
+    assert result.verifier_result is not None
+    assert result.verifier_result.rewards == {"reward": 1.0}
+    assert upstream.requests == []
+    assert (gw["status"], gw["usage"]) == ("inserted", Usage().as_dict())
+    assert (ckpt["step"], ckpt["final"]) == (3, True)
+    assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "completed"
+
+
+async def test_a_trial_from_the_final_step_with_an_assistant_message_fails_without_verifying(
+    tmp_path, monkeypatch, fake_podman, podman_store
+):
+    source = _seed_snapshot(podman_store, step=4)
+    reply_file = tmp_path / "assistant.json"
+    reply_file.write_text(json.dumps(ASSISTANT_TOOL_CALL))
+
+    async def no_install(self, environment):
+        pass
+
+    async def exit_without_request(self, instruction, environment, context):
+        return None
+
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(OpenHandsSDK, "install", no_install)
+    monkeypatch.setattr(OpenHandsSDK, "run", exit_without_request)
+
+    with chat_server([]) as upstream:
+        result = await trial_result(
+            tmp_path,
+            HARBOR_SHELL_TASK,
+            {
+                "import_path": "sprout.harbor:PodmanEnvironment",
+                "kwargs": {"store": str(podman_store), **source},
+            },
+            agent_kwargs={"resume_assistant_message_file": str(reply_file)},
+            agent_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
+        )
+
+    records = read_journal(tmp_path / "trials" / "trial" / "agent" / "trajectory.jsonl")
+    assert result.exception_info is not None
+    assert result.exception_info.exception_type == "ValueError"
+    assert "not inserted" in result.exception_info.exception_message
+    assert result.verifier_result is None
+    assert upstream.requests == []
+    assert [r for r in records if r["type"] in ("gateway.request", "checkpoint.captured")] == []
+    assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "failed"
 
 
 # --- The runner, on the real SDK ---
