@@ -1,6 +1,6 @@
 # ADR-0012 Part 3 Evidence: UC-1 / C7 (Multi-step Harbor OpenHands trial with per-step btrfs snapshots and no `runtime/`)
 
-Code commit: `37416c458f1738f00986026b792989eebc93b2df`
+Code commit: `4cad49ebf48321fd3e18a0dc98b68d102688e0f4`
 Params (ADR-0012 C7): `{runner: harbor, harness: openhands, backend: podman, runtime_bin: none, task_type: prebuilt_image_networked, min_steps: 3}`
 
 ## 1. Live Harbor OpenHands suite (`tests/harbor/test_live.py -m slow -v`)
@@ -36,7 +36,7 @@ tests/harbor/test_live.py::test_commands_run_as_the_images_user_who_can_write_th
 tests/harbor/test_live.py::test_the_network_policy_of_a_phase_applies_to_the_running_container[asyncio] PASSED [100%]
 
 [...]
-================== 13 passed, 2 warnings in 69.73s (0:01:09) ===================
+================== 13 passed, 2 warnings in 68.77s (0:01:08) ===================
 ```
 
 ## 2. Live Podman + btrfs sandbox suite (`tests/sprout_sandbox/test_podman_live.py -m slow -v`)
@@ -79,5 +79,5 @@ tests/sprout_sandbox/test_podman_live.py::test_a_branch_has_each_attribute_of_ea
 tests/sprout_sandbox/test_podman_live.py::test_a_subvolume_made_inside_a_sandbox_refuses_its_snapshot[asyncio] PASSED [ 95%]
 tests/sprout_sandbox/test_podman_live.py::test_a_destroy_deletes_a_subvolume_made_inside_the_sandbox[asyncio] PASSED [100%]
 
-============================= 21 passed in 38.87s ==============================
+============================= 21 passed in 39.13s ==============================
 ```

@@ -1,6 +1,6 @@
 # ADR-0012 Part 3 Evidence: C1 (No `runtime/`, no `sprout-runtime` in `src/` or `pyproject.toml`)
 
-Code commit: `37416c458f1738f00986026b792989eebc93b2df`
+Code commit: `4cad49ebf48321fd3e18a0dc98b68d102688e0f4`
 
 ## 1. Automated constraint test (`tests/repo/test_no_runtime.py`)
 

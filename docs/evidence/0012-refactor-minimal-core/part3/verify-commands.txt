@@ -1,6 +1,6 @@
 # ADR-0012 Part 3 Verification Command Log
 
-Code commit: `37416c458f1738f00986026b792989eebc93b2df`
+Code commit: `4cad49ebf48321fd3e18a0dc98b68d102688e0f4`
 
 ## 1. Gates, full pytest suite (fast + live/slow), and Harbor upstream contracts
 
@@ -26,9 +26,9 @@ gate: pass  gate/checks/type_hints.py
 ........................................................................ [ 57%]
 ........................................................................ [ 71%]
 ........................................................................ [ 86%]
-.....................................................................    [100%]
+......................................................................   [100%]
 [...]
-501 passed, 5 warnings in 240.84s (0:04:00)
+502 passed, 5 warnings in 239.96s (0:03:59)
 
 == harbor ==
   ok      harbor == 0.22.0
@@ -38,7 +38,20 @@ gate: pass  gate/checks/type_hints.py
 49 checks, 0 failures, 0 skipped
 ```
 
-## 2. Unit tests for `podman_exec` and safe `remove_leftovers` cleanup
+## 2. Live OpenHands SDK runner suite (`tests/harbor/test_openhands.py -m slow -v`)
+
+Command:
+```bash
+python3 -m pytest tests/harbor/test_openhands.py -m slow -v
+```
+Exit code: `0`
+
+Output:
+```text
+================= 10 passed, 20 deselected in 62.37s (0:01:02) =================
+```
+
+## 3. Unit tests for `podman_exec` (`tests/sprout_sandbox/test_podman_exec.py -v`)
 
 Command:
 ```bash
@@ -48,30 +61,10 @@ Exit code: `0`
 
 Output:
 ```text
-tests/sprout_sandbox/test_podman_exec.py::test_normalize_max_output_bytes_clamps_to_bounds[0-15728640] PASSED [  5%]
-tests/sprout_sandbox/test_podman_exec.py::test_normalize_max_output_bytes_clamps_to_bounds[-10-15728640] PASSED [ 10%]
-tests/sprout_sandbox/test_podman_exec.py::test_normalize_max_output_bytes_clamps_to_bounds[512-1024] PASSED [ 15%]
-tests/sprout_sandbox/test_podman_exec.py::test_normalize_max_output_bytes_clamps_to_bounds[4096-4096] PASSED [ 21%]
-tests/sprout_sandbox/test_podman_exec.py::test_normalize_max_output_bytes_clamps_to_bounds[67108865-67108864] PASSED [ 26%]
-tests/sprout_sandbox/test_podman_exec.py::test_bounded_stream_preserves_all_bytes_up_to_limit[0] PASSED [ 31%]
-tests/sprout_sandbox/test_podman_exec.py::test_bounded_stream_preserves_all_bytes_up_to_limit[200] PASSED [ 36%]
-tests/sprout_sandbox/test_podman_exec.py::test_bounded_stream_preserves_all_bytes_up_to_limit[500] PASSED [ 42%]
-tests/sprout_sandbox/test_podman_exec.py::test_bounded_stream_preserves_all_bytes_up_to_limit[750] PASSED [ 47%]
-tests/sprout_sandbox/test_podman_exec.py::test_bounded_stream_preserves_all_bytes_up_to_limit[1024] PASSED [ 52%]
-tests/sprout_sandbox/test_podman_exec.py::test_bounded_stream_keeps_40_percent_head_and_60_percent_tail_on_overflow PASSED [ 57%]
-tests/sprout_sandbox/test_podman_exec.py::test_exec_passes_user_cwd_env_and_preserves_streams_and_exit_code[asyncio] PASSED [ 63%]
-tests/sprout_sandbox/test_podman_exec.py::test_exec_timeout_kills_reported_process_group_with_sh_builtin[asyncio] PASSED [ 68%]
-tests/sprout_sandbox/test_podman_exec.py::test_exec_timeout_never_signals_pgid_1[asyncio] PASSED [ 73%]
-tests/sprout_sandbox/test_podman_exec.py::test_exec_returns_125_and_255_when_container_is_running[asyncio-125] PASSED [ 78%]
-tests/sprout_sandbox/test_podman_exec.py::test_exec_returns_125_and_255_when_container_is_running[asyncio-255] PASSED [ 84%]
-tests/sprout_sandbox/test_podman_exec.py::test_exec_raises_podman_error_when_125_or_255_hits_a_dead_container[asyncio-125] PASSED [ 89%]
-tests/sprout_sandbox/test_podman_exec.py::test_exec_raises_podman_error_when_125_or_255_hits_a_dead_container[asyncio-255] PASSED [ 94%]
-tests/sprout_sandbox/test_podman_exec.py::test_remove_leftovers_only_removes_containers_owned_by_this_test[asyncio] PASSED [100%]
-
-============================== 19 passed in 0.92s ==============================
+============================== 19 passed in 0.91s ==============================
 ```
 
-## 3. Real Podman / btrfs fake-fidelity check (`tests/support/test_fakes.py -m slow -v`)
+## 4. Real Podman / btrfs fake-fidelity check (`tests/support/test_fakes.py -m slow -v`)
 
 Command:
 ```bash
@@ -81,10 +74,10 @@ Exit code: `0`
 
 Output:
 ```text
-====================== 15 passed, 15 deselected in 3.10s =======================
+====================== 15 passed, 15 deselected in 3.11s =======================
 ```
 
-## 4. Branch-target guard (C3) & PR #7 merge-conflict check
+## 5. Branch-target guard (C3) & PR #7 merge-conflict check
 
 Commands:
 ```bash
@@ -96,10 +89,10 @@ Exit codes: `0`, `0`
 Output:
 ```text
 no pull requests match your search in RISE-X-Lab/SPROUT
-7615a19febd975973b38332aa0cff529668e57f0
+14e0357379358bb3c5c2a1865104c2f77334a3e6
 ```
 
-## 5. GitHub Actions CI on code commit `37416c4`
+## 6. GitHub Actions CI on code commit `4cad49e`
 
-Run ID: `49173252562` (`CI` / `Python Tests`, no Go toolchain)
-Result: `completed` / `success` (`Gates`, `Test every layer`, `Upstream contracts (Harbor)` all succeeded).
+Run ID: `49182933897` (`CI` / `Python Tests`, no Go toolchain)
+Result: `completed` / `success`.
