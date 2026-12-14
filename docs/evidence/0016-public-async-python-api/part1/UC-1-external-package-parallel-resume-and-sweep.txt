@@ -1,54 +1,63 @@
-Code commit: e43e6e9755fa23e9ca2b530ebdab0ccbff0f94a6 (branch: feat/0016-public-async-python-api-part1)
-Constraint: ADR-0016 UC-1 (C3) + ADR-0017 (external Python package outside `src/` imports only top-level `sprout`, runs a baseline trial, calls `list_snapshots`, forks two concurrent resumes from step 2 via `asyncio.gather`—one plain and one with a JSON user `message_file`—verifies Harbor rewards, read-only step-2 snapshot integrity, unchanged source trial including refusing same-name overlap, and deletes all snapshots via `await sprout.sweep(...)` inside the active event loop with retry after transient delete failure; redacted `****` agent.env placeholders stripped on resume)
+Code commit: d9674f92e2351b14ab4566b1f731d3425c8cfffc (branch: feat/0016-public-async-python-api-part1)
+Constraint: ADR-0016 UC-1 (C3) + ADR-0017 (external Python package outside `src/` imports only top-level `sprout`, runs a baseline trial, calls `list_snapshots`, forks two concurrent resumes from step 2 via `asyncio.gather`—one plain and one with a JSON user `message_file`—verifies Harbor rewards, read-only step-2 snapshot integrity, unchanged source trial including refusing occupied destinations, and deletes both the snapshot subvolume and adjacent image JSON via `await sprout.sweep(...)` inside the active event loop with retry after transient subvolume or JSON deletion failures; redacted `****` agent.env placeholders stripped on resume)
 
-1. Real run on live Podman + btrfs store with a scripted local OpenAI-compatible endpoint:
+1. Real run on live Podman + btrfs store with a scripted local endpoint:
 
-$ PYTHONPATH=src:. python3 /path/to/ev_uc1_uc2_live.py  # UC-1 section
-=== UC-1 (C3): External package outside src/ imports only `sprout` ===
-  external_imports=['asyncio', 'sprout'] internal_sprout_imports=[]
-  baseline: trial_name=shell-task__uK5LoCf ok=True rewards={'reward': 1.0} result_json_reward=1.0
-  list_snapshots: swept=False note='SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.'
-    step=1 id=sprout-0a41f1d1441f-0001-step-1 resumable=True final=False status=present
-    step=2 id=sprout-0a41f1d1441f-0002-step-2 resumable=True final=False status=present
-    step=3 id=sprout-0a41f1d1441f-0003-step-3 resumable=True final=False status=present
-    step=4 id=sprout-0a41f1d1441f-0004-step-4 resumable=True final=True status=present
-  branch_1 (plain):  trial_name=shell-task__NT9w8KK ok=True rewards={'reward': 1.0} result_json_reward=1.0 model_requests=2
-  branch_2 (guided): trial_name=shell-task__w3CdjNU ok=True rewards={'reward': 1.0} result_json_reward=1.0 model_requests=2 delivered_user_msg='Also record guided mode in /app/guided.txt before writing /app/answer.txt.'
-  same_name_resume_refused: exc=InvalidResumeError source_unchanged=True
-  step2_integrity: ro=ro=true files=['one.txt', 'three.txt', 'two.txt'] source_unchanged=True journal_step2_id_match=True
+$ PYTHONPATH=src:. python3 /path/to/ev_uc1_uc7_live_r2.py  # UC-1 section
+=== Live UC-1 & UC-7 (Podman + btrfs) ===
+  baseline: trial_name=shell-task__FjxGX3H ok=True rewards={'reward': 1.0} result_json_reward=1.0
+    step=1 id=sprout-1608ab3455aa-0001-step-1 resumable=True final=False status=present
+    step=2 id=sprout-1608ab3455aa-0002-step-2 resumable=True final=False status=present
+    step=3 id=sprout-1608ab3455aa-0003-step-3 resumable=True final=False status=present
+    step=4 id=sprout-1608ab3455aa-0004-step-4 resumable=True final=True status=present
+  branch_1 (plain):  trial_name=shell-task__3EWGuV7 ok=True rewards={'reward': 1.0} model_requests=2
+  branch_2 (guided): trial_name=shell-task__PNgpnq6 ok=True rewards={'reward': 1.0} model_requests=2 delivered_user_msg='Also record guided mode in /app/guided.txt before writing /app/answer.txt.'
+  occupied_branch_reuse_refused: exc=InvalidResumeError branch1_unchanged=True source_unchanged=True
+  step2_integrity: ro=ro=true files=['one.txt', 'three.txt', 'two.txt'] source_unchanged=True
   sweep(branch_1): dry_run=False already_swept=False deleted=2 failed=0 remaining_in_store=[]
   sweep(branch_2): dry_run=False already_swept=False deleted=2 failed=0 remaining_in_store=[]
   sweep(baseline): dry_run=False already_swept=False deleted=4 failed=0 remaining_in_store=[]
 [exit code: 0]
 
-2. Real run of `await sprout.sweep(...)` retry after transient btrfs delete failure (D6):
+2. Real run of `await sprout.sweep(...)` retry after transient btrfs subvolume delete failure, JSON unlink failure, and directory permission failure (UC-1/UC-5, D6):
 
-$ PYTHONPATH=src:. python3 /path/to/ev_uc7_and_fixes.py  # UC-1 sweep retry section
-=== 3. UC-1 & D6: sweep retry after transient delete failure ===
+$ PYTHONPATH=src:. python3 /path/to/ev_round2_fixes.py  # UC-1 sweep retry section
+=== UC-1 & D6: sweep retry after subvolume delete failure and JSON unlink failure ===
 sprout-000000000009-0001: btrfs subvolume delete failed (exit 1): ERROR: simulated delete failure
-  attempt_1_failing: deleted=0 failed=1 already_swept=False on_disk=True
-  attempt_2_recovered: deleted=1 failed=0 already_swept=False on_disk=False
-  attempt_3_idempotent: deleted=0 failed=0 already_swept=True on_disk=False
+  btrfs_delete_fail attempt_1: deleted=0 failed=1 already_swept=False sub_exists=True cfg_exists=True swept=False
+  btrfs_delete_fail attempt_2: deleted=1 failed=0 already_swept=False sub_exists=False cfg_exists=False swept=True
+  btrfs_delete_fail attempt_3: deleted=0 failed=0 already_swept=True sub_exists=False cfg_exists=False swept=True
   total_btrfs_delete_attempts=2
+sprout-000000000009-0001: temporary unlink failure
+  json_unlink_fail attempt_1: deleted=0 failed=1 already_swept=False sub_exists=False cfg_exists=True swept=False
+  json_unlink_fail attempt_2: deleted=1 failed=0 already_swept=False sub_exists=False cfg_exists=False swept=True
+  json_unlink_fail attempt_3: deleted=0 failed=0 already_swept=True sub_exists=False cfg_exists=False swept=True
+sprout-000000000009-0001: [Errno 13] Permission denied: '/tmp/tmpbnax2gvc/store-chmod-fail/snapshots/sprout-000000000009-0001.json'
+  chmod_0555 attempt_1: deleted=0 failed=1 already_swept=False sub_exists=False cfg_exists=True swept=False
+  chmod_0755 attempt_2: deleted=1 failed=0 already_swept=False sub_exists=False cfg_exists=False swept=True
 [exit code: 0]
 
-3. UC-1 fast external-package, source-isolation, redacted `agent.env`, and sweep-retry tests (`tests/api/test_external_package.py`, `tests/run/test_cleanup_commands.py`) and live slow test (`tests/api/test_api_live.py::test_uc1_parallel_resume`):
+3. UC-1 fast external-package, source-isolation, redacted `agent.env`, and sweep-retry tests (`tests/api/test_external_package.py`, `tests/run/test_cleanup_commands.py`, `tests/sprout_sandbox/test_btrfs_store.py`) and live slow test (`tests/api/test_api_live.py::test_uc1_parallel_resume`):
 
 $ python3 -m pytest --no-header -v -W ignore::DeprecationWarning \
   tests/api/test_external_package.py \
-  tests/run/test_cleanup_commands.py::test_sweep_retry_deletes_remaining_snapshot_after_transient_failure
-tests/api/test_external_package.py::test_uc1_external_package_runs_lists_parallel_resumes_and_sweeps[asyncio] PASSED [ 14%]
-tests/api/test_external_package.py::test_uc2_no_snapshots_typed_result[asyncio] PASSED [ 28%]
-tests/api/test_external_package.py::test_resume_strips_redacted_sensitive_env_and_keeps_templates[asyncio] PASSED [ 42%]
-tests/api/test_external_package.py::test_resume_resolved_output_dir_isolates_source_even_when_reusing_name[asyncio] PASSED [ 57%]
-tests/api/test_external_package.py::test_run_top_level_snapshots_takes_precedence_over_agent_kwargs[asyncio] PASSED [ 71%]
-tests/api/test_external_package.py::test_resume_does_not_infer_podman_environment_when_source_omits_environment[asyncio] PASSED [ 85%]
-tests/run/test_cleanup_commands.py::test_sweep_retry_deletes_remaining_snapshot_after_transient_failure[asyncio] PASSED [100%]
-============================== 7 passed in 0.87s ===============================
+  tests/run/test_cleanup_commands.py::test_sweep_retry_deletes_remaining_snapshot_after_transient_failure \
+  tests/run/test_cleanup_commands.py::test_sweep_retry_deletes_remaining_image_config_after_unlink_failure \
+  tests/sprout_sandbox/test_btrfs_store.py::test_deleting_a_snapshot_with_only_its_image_config_left_removes_the_config
+tests/api/test_external_package.py::test_uc1_external_package_runs_lists_parallel_resumes_and_sweeps[asyncio] PASSED [ 11%]
+tests/api/test_external_package.py::test_uc2_no_snapshots_typed_result[asyncio] PASSED [ 22%]
+tests/api/test_external_package.py::test_resume_strips_redacted_sensitive_env_and_keeps_templates[asyncio] PASSED [ 33%]
+tests/api/test_external_package.py::test_resume_resolved_output_dir_isolates_source_even_when_reusing_name[asyncio] PASSED [ 44%]
+tests/api/test_external_package.py::test_run_top_level_snapshots_takes_precedence_over_agent_kwargs[asyncio] PASSED [ 55%]
+tests/api/test_external_package.py::test_resume_does_not_infer_podman_environment_when_source_omits_environment[asyncio] PASSED [ 66%]
+tests/run/test_cleanup_commands.py::test_sweep_retry_deletes_remaining_snapshot_after_transient_failure[asyncio] PASSED [ 77%]
+tests/run/test_cleanup_commands.py::test_sweep_retry_deletes_remaining_image_config_after_unlink_failure[asyncio] PASSED [ 88%]
+tests/sprout_sandbox/test_btrfs_store.py::test_deleting_a_snapshot_with_only_its_image_config_left_removes_the_config[asyncio] PASSED [100%]
+============================== 9 passed in 0.86s ===============================
 [exit code: 0]
 
 $ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/api/test_api_live.py -m slow
 tests/api/test_api_live.py::test_uc1_parallel_resume[asyncio] PASSED     [ 33%]
 [...]
-================== 3 passed, 9 warnings in 118.75s (0:01:58) ===================
+======================== 3 passed in 115.60s (0:01:55) =========================
 [exit code: 0]

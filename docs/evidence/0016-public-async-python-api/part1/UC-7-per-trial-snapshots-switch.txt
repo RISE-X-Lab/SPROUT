@@ -1,47 +1,50 @@
-Code commit: e43e6e9755fa23e9ca2b530ebdab0ccbff0f94a6 (branch: feat/0016-public-async-python-api-part1)
-Constraint: ADR-0012 UC-7 (per-trial `snapshots: bool = True` switch on `SproutOpenHandsSDK`, `StepCheckpointPolicy`, and top-level `sprout.run`/`sprout.resume`; `_step` advances before `take_snapshot is None` return; non-bool rejected fast; top-level `snapshots` takes precedence over nested `agent_kwargs['snapshots']`; `snapshots=False` trial creates 0 btrfs snapshots, emits 0 `checkpoint.captured` events, and cannot be used as a resume source)
+Code commit: d9674f92e2351b14ab4566b1f731d3425c8cfffc (branch: feat/0016-public-async-python-api-part1)
+Constraint: ADR-0012 UC-7 (per-trial `snapshots: bool = True` switch on `SproutOpenHandsSDK`, `StepCheckpointPolicy`, and top-level `sprout.run`/`sprout.resume`; `_step` advances before `take_snapshot is None` return; non-bool rejected fast; top-level `snapshots` takes precedence over nested `agent_kwargs['snapshots']`; occupied trial destinations are refused before writing so a `snapshots=False` leaf cannot inherit old checkpoints; `snapshots=False` trial creates 0 btrfs snapshots, emits 0 `checkpoint.captured` events, has 0 resumable steps, and cannot be used as a resume source)
 
-1. Real run of `StepCheckpointPolicy(take_snapshot=None)`, `SproutOpenHandsSDK(snapshots=...)`, and `sprout.run` top-level `snapshots` precedence:
+1. Real run of `StepCheckpointPolicy(take_snapshot=None)`, `SproutOpenHandsSDK(snapshots=...)`, top-level `snapshots` precedence, occupied destination refusal, and fresh `snapshots=False` leaf behavior:
 
-$ PYTHONPATH=src:. python3 /path/to/ev_uc7_and_fixes.py  # UC-7 sections
-=== 1. ADR-0012 UC-7: StepCheckpointPolicy(take_snapshot=None) & SproutOpenHandsSDK(snapshots=...) ===
-  policy_take_snapshot_none: step_counter=3 checkpoints=[] late_refused="the agent's run is over"
-  journal_events: types=['gateway.request', 'gateway.request', 'gateway.request'] checkpoint_count=0
+$ PYTHONPATH=src:. python3 /path/to/ev_round2_fixes.py  # UC-7 section
+=== ADR-0012 UC-7: snapshots=False switch, precedence, and occupied destination refusal ===
+  policy_take_snapshot_none: step_counter=3 checkpoint_count=0 late_refused="the agent's run is over"
   non_bool_snapshots_refused: ValueError("snapshots must be a bool, got 'no'")
-
-=== 2. UC-2 & UC-7: top-level snapshots precedence over agent_kwargs ===
-  top=True nested=None recorded_steps=4
-  top=True nested=False recorded_steps=4
-  top=False nested=True recorded_steps=0
+  precedence: top=True nested=None recorded_steps=4
+  precedence: top=True nested=False recorded_steps=4
+  precedence: top=False nested=True recorded_steps=0
+  occupied_resume_refused: exc=InvalidResumeError podman_calls=0 source_unchanged=True occupied_unchanged=True
+  occupied_run_refused: exc=SproutError podman_calls=0 occupied_unchanged=True
+  fresh_leaf: ok=True resumable_steps=[] resume_leaf_exc=SnapshotNotFoundError
 [exit code: 0]
 
-2. Live Podman + btrfs run with `snapshots=False` on `sprout.run` and `sprout.resume`, plus refusing a `snapshots=False` trial as resume source:
+2. Live Podman + btrfs run verifying occupied branch reuse is refused with `InvalidResumeError` and a fresh `snapshots=False` leaf adds 0 snapshots to `<store>/snapshots/`, lists 0 recorded snapshots, and cannot be resumed:
 
-$ PYTHONPATH=src:. python3 /path/to/ev_uc1_uc2_live.py  # UC-2 & UC-7 section
-=== UC-2 (C4) & ADR-0012 UC-7: External RL package parallel snapshots=False + typed TrialRun ===
-  store_snapshots_count: before=12 after=12 delta=0 identical=True
-  step2_ro=ro=true
-  run_1: type=TrialRun ok=True rewards={'reward': 1.0} reward=1.0 recorded_snapshots=0
-  run_2: type=TrialRun ok=True rewards={'reward': 1.0} reward=1.0 recorded_snapshots=0
-  resume_step2: type=TrialRun ok=True rewards={'reward': 1.0} reward=1.0 recorded_snapshots=0
-  resume_from_no_snapshot_trial: exc=SnapshotNotFoundError msg='step 1 has no checkpoint in <tmp>/uc2-trials/shell-task__tUuhFwy'
-  cleanup sweep(source): deleted=4 failed=0
+$ PYTHONPATH=src:. python3 /path/to/ev_uc1_uc7_live_r2.py  # UC-7 section
+=== Live UC-1 & UC-7 (Podman + btrfs) ===
+  baseline: trial_name=shell-task__FjxGX3H ok=True rewards={'reward': 1.0} result_json_reward=1.0
+  branch_1 (plain):  trial_name=shell-task__3EWGuV7 ok=True rewards={'reward': 1.0} model_requests=2
+  occupied_branch_reuse_refused: exc=InvalidResumeError branch1_unchanged=True source_unchanged=True
+  live_leaf_no_snapshots: trial_name=shell-task__MbDLXob ok=True reward=1.0 store_snapshots_delta=0 identical=True recorded_snapshots=0 resume_leaf_exc=SnapshotNotFoundError
+  step2_integrity: ro=ro=true files=['one.txt', 'three.txt', 'two.txt'] source_unchanged=True
+  sweep(branch_1): dry_run=False already_swept=False deleted=2 failed=0 remaining_in_store=[]
+  sweep(branch_2): dry_run=False already_swept=False deleted=2 failed=0 remaining_in_store=[]
+  sweep(baseline): dry_run=False already_swept=False deleted=4 failed=0 remaining_in_store=[]
 [exit code: 0]
 
-3. UC-7 unit and precedence tests (`tests/harbor/test_checkpointing.py`, `tests/harbor/test_openhands.py`, `tests/api/test_external_package.py`):
+3. UC-7 unit, precedence, and occupied-destination regression tests (`tests/harbor/test_checkpointing.py`, `tests/harbor/test_openhands.py`, `tests/api/test_external_package.py`, `tests/api/test_resume_errors.py`):
 
 $ python3 -m pytest --no-header -v -W ignore::DeprecationWarning \
   tests/harbor/test_checkpointing.py::test_disabling_snapshots_skips_captures_but_keeps_step_counts_and_close_semantics \
   tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool \
   tests/harbor/test_openhands.py::test_snapshots_false_takes_no_btrfs_snapshots_and_writes_no_checkpoints \
-  tests/api/test_external_package.py::test_run_top_level_snapshots_takes_precedence_over_agent_kwargs
-tests/harbor/test_checkpointing.py::test_disabling_snapshots_skips_captures_but_keeps_step_counts_and_close_semantics PASSED [ 12%]
-tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool['no'] PASSED [ 25%]
-tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool['false'] PASSED [ 37%]
-tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool[0] PASSED [ 50%]
-tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool[1] PASSED [ 62%]
-tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool[None] PASSED [ 75%]
-tests/harbor/test_openhands.py::test_snapshots_false_takes_no_btrfs_snapshots_and_writes_no_checkpoints[asyncio] PASSED [ 87%]
-tests/api/test_external_package.py::test_run_top_level_snapshots_takes_precedence_over_agent_kwargs[asyncio] PASSED [100%]
-============================== 8 passed in 3.09s ===============================
+  tests/api/test_external_package.py::test_run_top_level_snapshots_takes_precedence_over_agent_kwargs \
+  tests/api/test_resume_errors.py::test_resume_and_run_refuse_occupied_trial_destination_outside_source
+tests/harbor/test_checkpointing.py::test_disabling_snapshots_skips_captures_but_keeps_step_counts_and_close_semantics PASSED [ 11%]
+tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool['no'] PASSED [ 22%]
+tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool['false'] PASSED [ 33%]
+tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool[0] PASSED [ 44%]
+tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool[1] PASSED [ 55%]
+tests/harbor/test_openhands.py::test_snapshots_option_rejects_non_bool[None] PASSED [ 66%]
+tests/harbor/test_openhands.py::test_snapshots_false_takes_no_btrfs_snapshots_and_writes_no_checkpoints[asyncio] PASSED [ 77%]
+tests/api/test_external_package.py::test_run_top_level_snapshots_takes_precedence_over_agent_kwargs[asyncio] PASSED [ 88%]
+tests/api/test_resume_errors.py::test_resume_and_run_refuse_occupied_trial_destination_outside_source[asyncio] PASSED [100%]
+============================== 9 passed in 3.62s ===============================
 [exit code: 0]
