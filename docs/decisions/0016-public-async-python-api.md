@@ -41,6 +41,11 @@ head `a5c85ce` (open). The EM read each path below. Nothing below has run.
 - E7 → D2: `src/sprout/gateway/server.py:88` and `:96` bind each gateway to its own free port (port 0) with its own thread. `src/sprout/harbor/openhands.py:99-132` makes one journal, one policy and one gateway for each `run`. `src/sprout_sandbox/podman_pool.py:193-195` gives each sandbox a new subvolume, a snapshot of the read-only source. `src/sprout_sandbox/podman_images.py:105-139` publishes an image base by rename, and a process that loses the race deletes its copy. `git grep` finds no module-level mutable state and no `os.environ` write in `src/`. Not checked: two snapshots of one read-only source at the same moment.
 - E8 → D3: ADR-0012 D7 (branch `adr/0012-refactor-minimal-core`) moves data export to a later ADR. ADR-0015 (raw model records and export, branch `adr/0015-raw-model-records-and-export`) is that ADR. It was drafted at the same time as this one, and is not accepted. PM's request: `export` here reuses ADR-0015, and the two are not one ADR. So `export` takes ADR-0015's record format and its function, and adds no format of its own.
 - E9 → D5: ADR-0012 E36 quotes PM: a check before the start for an assistant message at the final step 「不作为 UC-8 的硬性要求」. ADR-0013 C8 makes it an error after the run.
+- E10 → D4: PM-SPROUT's questions and options, 2026-12-13, quoted unchanged, behind the user's answer 「1A 2B 但是要说明parent source step 3B」:
+  问题 1（原始记录存什么？）：`1A（推荐）`：每步同时存 raw request + raw response（原样保留全部字段，仅保留已有错误体 key 脱敏），附带 `step`、`snapshot_id`、`fork_origin` 与插入消息。`1B`：只存 raw response，不存 request。
+  问题 2（对 `resume` 出来的分支跑 `sprout export` 时，默认拼不拼父 trial？）：`2A（推荐）`：默认只导当前分支（带 `fork_origin` 指向父 trial 和 `source_step`），传 `--with-parent` 时才向上拼接第 1..k 步完整链。`2B`：默认就自动向上拼接出完整 1..N 步。（用户选 2B 并补充「但是要说明parent source step」。）
+  问题 3（公开 Python 接口形态是同步还是异步？）：`3A（推荐）`：同步函数（一次调用对应一个 trial，并发调度由外部搜索/RL 插件自己管，Core 不再引入队列）。`3B`：提供 `async` 异步接口（方便外部 `asyncio` / RL 框架直接 `await` 并发多个 trial）。
+  So the user chose 3B (not the PM's recommended 3A): the functions are `async def` (C1). 1A and 2B are ADR-0015: its records and its default join of the parent chain with `parent` and `source_step` are what `export` returns (D3, C3, C4) (EM).
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
