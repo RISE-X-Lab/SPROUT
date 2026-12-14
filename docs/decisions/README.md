@@ -16,3 +16,4 @@ supersedes it.
 | [0014](0014-mini-swe-agent-via-harbor.md) | mini-swe-agent runs through Harbor on `refactor`, with the same snapshot and resume features as OpenHands | Accepted | 2026-12-14 |
 | [0015](0015-raw-model-records-and-export.md) | The gateway keeps the raw model request and reply of each step, and `sprout export` writes the full trajectory from step 1, on `refactor` | Accepted | 2026-12-14 |
 | [0016](0016-public-async-python-api.md) | `import sprout` gives a thin public `async` API (`run`, `list_snapshots`, `resume`, `export`, `sweep`), and the `sprout` command calls it, on `refactor` | Accepted | 2026-12-14 |
+| [0017](0017-resume-message-one-json-file.md) | A resume takes one JSON message file, and its `role` picks a user or an assistant insertion, on `refactor` | Accepted | 2026-12-14 |
