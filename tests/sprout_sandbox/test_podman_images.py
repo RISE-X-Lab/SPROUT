@@ -6,6 +6,7 @@ of ``EXPORT_BYTES`` zero bytes, and its ``unshare tar`` writes the size it read 
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ import pytest
 
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_cli import PodmanError
-from sprout_sandbox.podman_images import EXTRACTION_FORMAT, digest_reference, docker_reference
+from sprout_sandbox.podman_images import EXTRACTION_FORMAT, digest_reference, docker_reference, read_config
 from tests.support.fakes.podman import EXPORT_BYTES, EXTRACTION_CONTAINER_ID
 
 pytestmark = pytest.mark.anyio
@@ -257,3 +258,34 @@ async def test_a_failed_extraction_leaves_no_partial_base_and_no_export_containe
 
     assert names_in(podman_store / "bases") == []
     assert ["rm", "-f", EXTRACTION_CONTAINER_ID] in fake_podman.calls()
+
+
+async def test_concurrent_first_extractions_of_one_image_both_succeed(
+    pool, podman_store, fake_btrfs, monkeypatch
+):
+    """C8: concurrent cold-cache extractions do not discard a mid-publish base config."""
+    base_path = podman_store / "bases" / fake_image_id(IMAGE)
+    orphan_config = config_path(base_path)
+    orphan_config.write_text(
+        json.dumps({"image": IMAGE, "extract": EXTRACTION_FORMAT, "config": FAKE_CONFIG})
+    )
+    real_create = pool.store.create
+    saw_config_survive = False
+
+    async def create_checking_config(path: Path) -> None:
+        nonlocal saw_config_survive
+        saw_config_survive = saw_config_survive or orphan_config.is_file()
+        await real_create(path)
+
+    monkeypatch.setattr(pool.store, "create", create_checking_config)
+
+    first, second = await asyncio.gather(pool.prepare(IMAGE), pool.prepare(IMAGE))
+
+    assert saw_config_survive is True
+    assert first == second == base_path
+    assert base_path.is_dir() and config_path(base_path).is_file()
+    assert read_config(base_path) == FAKE_CONFIG
+    assert names_in(podman_store / "bases") == [base_path.name, base_path.name + ".json"]
+    assert not any(
+        call[:2] == ["subvolume", "delete"] and call[2] == str(base_path) for call in fake_btrfs.calls()
+    )

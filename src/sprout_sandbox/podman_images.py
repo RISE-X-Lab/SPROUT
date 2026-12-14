@@ -98,9 +98,9 @@ async def ensure_base(
     info = await image_info(image, podman_bin=podman_bin, timeout=bulk_timeout, cwd=store.path)
     digest = _image_digest(info.get("Id") or "")
     base = store.bases / digest
-    if base.is_dir() and _extraction_format(base) == EXTRACTION_FORMAT:
+    if base.is_dir() and config_path(base).is_file() and _extraction_format(base) == EXTRACTION_FORMAT:
         return base
-    if base.is_dir() or config_path(base).exists():
+    if base.is_dir():
         await store.discard(base)
     # The extraction lands in a .partial- subvolume, and a rename publishes it, so a base that
     # exists is complete.

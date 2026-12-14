@@ -36,7 +36,7 @@ class StepCheckpointPolicy:
         self,
         *,
         journal: JournalWriter,
-        take_snapshot: Callable[[str], str | None],
+        take_snapshot: Callable[[str], str | None] | None,
         session_ckpt: str,
         first_step: int = 1,
         inserted_message: dict[str, Any] | None = None,
@@ -109,6 +109,8 @@ class StepCheckpointPolicy:
 
     def _capture(self, *, final: bool) -> None:
         self._step += 1
+        if self._take_snapshot is None:
+            return
         snapshot_id = self._take_snapshot(f"step-{self._step}")
         self._journal.emit(
             CHECKPOINT_CAPTURED,
