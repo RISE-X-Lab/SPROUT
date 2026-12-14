@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="sprout-evidence-") as tmp:
             c9 = runner.run([last_reply()], snapshot=snap, message=msg)
             [r9] = c9.requests
             *hist, added = r9["messages"]
-            print(f"step={step} sample={idx} added_role={added[\"role\"]} exact_match={text_of(added) == msg} bytes={text_of(added).encode()!r} log={c9.log} source_unchanged={files_below(snap) == before}")
+            print(f"step={step} sample={idx} added_role={added["role"]} exact_match={text_of(added) == msg} bytes={text_of(added).encode()!r} log={c9.log} source_unchanged={files_below(snap) == before}")
 '
 step=2 sample=1 added_role=user exact_match=True bytes=b'Stop editing config; inspect tests/test_app.py and fix the failing assertion.' log=['line-1', 'line-2'] source_unchanged=True
 step=2 sample=2 added_role=user exact_match=True bytes=b'{"hint": true, "step": 2}' log=['line-1', 'line-2'] source_unchanged=True

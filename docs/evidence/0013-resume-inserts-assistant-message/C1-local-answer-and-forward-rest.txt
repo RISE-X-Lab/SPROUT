@@ -50,7 +50,7 @@ def run_case(label: str, *, retry_first: bool) -> None:
                     )
                     print(
                         f"attempt=1(dropped) status={dropped.status_code} upstream_calls={len(upstream.requests)} "
-                        f"finish={dropped.json()[\"choices\"][0][\"finish_reason\"]} snapshots={snaps}"
+                        f"finish={dropped.json()["choices"][0]["finish_reason"]} snapshots={snaps}"
                     )
                 for turn in (1, 2, 3):
                     r = httpx.post(
@@ -62,7 +62,7 @@ def run_case(label: str, *, retry_first: bool) -> None:
                     finish = r.json()["choices"][0]["finish_reason"]
                     print(
                         f"turn={turn} status={r.status_code} upstream_calls={len(upstream.requests)} "
-                        f"finish={finish} content={msg.get(\"content\")!r}"
+                        f"finish={finish} content={msg.get("content")!r}"
                     )
                     msgs = [*msgs, msg]
                     for call in msg.get("tool_calls", []):
