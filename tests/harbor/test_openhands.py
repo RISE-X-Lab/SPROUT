@@ -15,11 +15,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import venv
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -38,8 +43,9 @@ from harbor.trial.trial import Trial  # noqa: E402
 
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable  # noqa: E402
 from sprout.gateway.server import GatewayServer  # noqa: E402
-from sprout.harbor import SproutOpenHandsSDK, openhands  # noqa: E402
+from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK, openhands  # noqa: E402
 from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
+from sprout.run.events import Usage  # noqa: E402
 from sprout.run.journal import JournalWriter, read_journal  # noqa: E402
 from tests.harbor.conftest import commands  # noqa: E402
 from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
@@ -77,17 +83,27 @@ async def test_another_environment_is_refused(agent):
         await agent.run("Solve the task.", object(), AgentContext())
 
 
-async def trial_result(directory: Path, task: Path, environment: dict[str, Any]) -> TrialResult:
+async def trial_result(
+    directory: Path,
+    task: Path,
+    environment: dict[str, Any],
+    *,
+    agent_kwargs: dict[str, Any] | None = None,
+    agent_env: dict[str, str] | None = None,
+) -> TrialResult:
     """The result of Harbor's trial of the agent on ``task``, as ``harbor trial start`` runs it."""
+    agent_config: dict[str, Any] = {
+        "name": "sprout.harbor:SproutOpenHandsSDK",
+        "model_name": "openai/m",
+        "env": CONNECTION if agent_env is None else agent_env,
+    }
+    if agent_kwargs:
+        agent_config["kwargs"] = agent_kwargs
     config = {
         "task": {"path": str(task)},
         "trial_name": "trial",
         "trials_dir": str(directory / "trials"),
-        "agent": {
-            "name": "sprout.harbor:SproutOpenHandsSDK",
-            "model_name": "openai/m",
-            "env": CONNECTION,
-        },
+        "agent": agent_config,
         "environment": environment,
     }
     trial = await Trial.create(TrialConfig.model_validate(config))
@@ -299,6 +315,320 @@ async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_jour
     await resumed.stop(delete=True)
 
 
+def _seed_snapshot(podman_store: Path, step: int = 2) -> dict[str, Any]:
+    """Create a fake btrfs snapshot on disk and return the PodmanEnvironment resume kwargs for it."""
+    snapshot = f"sprout-0123456789ab-000{step}-step-{step}"
+    (podman_store / "snapshots" / snapshot).mkdir(parents=True)
+    (podman_store / "snapshots" / (snapshot + ".json")).write_text("{}")
+    return {"snapshot": snapshot, "source_run_id": "run-1", "source_step": step}
+
+
+ASSISTANT_TOOL_CALL = {
+    "role": "assistant",
+    "content": "Check the log first.",
+    "tool_calls": [
+        {
+            "id": "call_inserted_1",
+            "type": "function",
+            "function": {"name": "terminal", "arguments": '{"command": "echo inserted >> log.txt"}'},
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("raw", "is_resume", "with_user_message", "match"),
+    [
+        ("{not json", True, False, "not valid JSON"),
+        ('{"role": "assistant", "content": "Done.", "confidence": NaN}', True, False, "not valid JSON"),
+        ('{"role": "assistant", "content": "Done.", "confidence": Infinity}', True, False, "not valid JSON"),
+        ('{"role": "assistant", "content": "Done.", "confidence": -Infinity}', True, False, "not valid JSON"),
+        ("[]", True, False, "one JSON object"),
+        ('"hello"', True, False, "one JSON object"),
+        (json.dumps({"role": "user", "content": "hi"}), True, False, "role 'assistant'"),
+        (
+            json.dumps({"role": "assistant", "content": "x", "tool_calls": "bad"}),
+            True,
+            False,
+            "tool_calls must be a list",
+        ),
+        (
+            json.dumps({"role": "assistant", "content": "x", "tool_calls": ["bad"]}),
+            True,
+            False,
+            "must be an object",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"type": "function", "function": {"name": "terminal"}}],
+                }
+            ),
+            True,
+            False,
+            "non-empty id",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "", "type": "function", "function": {"name": "terminal"}}],
+                }
+            ),
+            True,
+            False,
+            "non-empty id",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "custom", "function": {"name": "terminal"}}],
+                }
+            ),
+            True,
+            False,
+            "type 'function'",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "function", "function": {"arguments": "{}"}}],
+                }
+            ),
+            True,
+            False,
+            "function.name",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "function", "function": {"name": ""}}],
+                }
+            ),
+            True,
+            False,
+            "function.name",
+        ),
+        (
+            json.dumps({"role": "assistant", "content": "Done."}),
+            False,
+            False,
+            "resume_assistant_message_file needs a resume",
+        ),
+        (
+            json.dumps({"role": "assistant", "content": "Done."}),
+            True,
+            True,
+            "at most one of resume_message_file and resume_assistant_message_file",
+        ),
+    ],
+    ids=[
+        "invalid-json",
+        "json-nan",
+        "json-infinity",
+        "json-neg-infinity",
+        "json-list",
+        "json-string",
+        "wrong-role",
+        "non-list-tool-calls",
+        "tool-call-not-object",
+        "tool-call-missing-id",
+        "tool-call-empty-id",
+        "tool-call-wrong-type",
+        "tool-call-missing-function-name",
+        "tool-call-empty-function-name",
+        "without-resume",
+        "with-resume-message-file",
+    ],
+)
+async def test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install(
+    tmp_path, fake_podman, podman_store, raw, is_resume, with_user_message, match
+):
+    reply_file = tmp_path / "assistant.json"
+    reply_file.write_text(raw)
+    agent_kwargs: dict[str, Any] = {"resume_assistant_message_file": str(reply_file)}
+    if with_user_message:
+        user_file = tmp_path / "user.txt"
+        user_file.write_text("Go on.")
+        agent_kwargs["resume_message_file"] = str(user_file)
+    options: dict[str, Any] = {"store": str(podman_store)}
+    if is_resume:
+        options |= _seed_snapshot(podman_store, step=2)
+
+    result = await trial_result(
+        tmp_path,
+        HARBOR_SHELL_TASK,
+        {"import_path": "sprout.harbor:PodmanEnvironment", "kwargs": options},
+        agent_kwargs=agent_kwargs,
+    )
+
+    [receipt] = (tmp_path / "trials" / "trial").glob("*.podman.json")
+    sandbox_id = json.loads(receipt.read_text())["sandbox_id"]
+    execs = [call for call in fake_podman.calls() if call[:1] == ["exec"] and sandbox_id in call]
+    assert result.exception_info is not None
+    assert result.exception_info.exception_type == "ValueError"
+    assert match in result.exception_info.exception_message
+    assert result.verifier_result is None
+    assert "openhands" not in json.dumps(execs).replace(openhands.PERSISTENCE_DIR, "")
+    assert not list((tmp_path / "trials").rglob("trajectory.jsonl"))
+
+
+async def test_the_assistant_message_file_stays_on_the_host_and_is_not_copied(
+    tmp_path, monkeypatch, make_environment, fake_podman, podman_store
+):
+    source = _seed_snapshot(podman_store, step=2)
+    reply_file = tmp_path / "assistant.json"
+    reply_file.write_text(json.dumps(ASSISTANT_TOOL_CALL))
+    seen: dict[str, str] = {}
+    reply_body: dict[str, Any] = {}
+
+    async def run(self, instruction, environment, context):
+        variables = environment._merge_env(None)
+        seen.update(variables)
+        async with httpx.AsyncClient(
+            base_url=variables["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+            headers={"Authorization": "Bearer " + variables["LLM_API_KEY"]},
+        ) as client:
+            response = await client.post("/chat/completions", json={"model": "m", "messages": []})
+        assert response.status_code == 200
+        reply_body.update(response.json())
+
+    monkeypatch.setattr(OpenHandsSDK, "run", run)
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    with chat_server([]) as upstream:
+        agent = SproutOpenHandsSDK(
+            logs_dir=tmp_path,
+            extra_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
+            resume_assistant_message_file=reply_file,
+        )
+        resumed = make_environment(**source)
+        await resumed.start(force_build=False)
+        try:
+            await agent.run("Solve the task.", resumed, AgentContext())
+            copies = [call for call in fake_podman.calls() if call[0] == "cp"]
+            ran = commands(fake_podman, resumed)
+        finally:
+            await resumed.stop(delete=True)
+
+    records = read_journal(tmp_path / "trajectory.jsonl")
+    assert copies == []
+    assert seen["SPROUT_RESUME_MODE"] == "1"
+    assert "SPROUT_RESUME_MESSAGE_FILE" not in seen
+    assert not any("chmod a+r" in line for line in ran)
+    assert upstream.requests == []
+    assert reply_body["choices"][0]["message"] == ASSISTANT_TOOL_CALL
+    assert [r["status"] for r in records if r["type"] == "gateway.request"] == ["inserted"]
+
+
+async def test_a_trial_with_a_text_only_assistant_message_finishes_and_runs_the_verifier(
+    tmp_path, monkeypatch, fake_podman, podman_store
+):
+    source = _seed_snapshot(podman_store, step=2)
+    reply_file = tmp_path / "assistant.json"
+    text_only = {"role": "assistant", "content": "Done."}
+    reply_file.write_text(json.dumps(text_only))
+    real_exec = PodmanEnvironment.exec
+
+    async def no_install(self, environment):
+        pass
+
+    async def fake_agent_run(self, instruction, environment, context):
+        variables = environment._merge_env(None)
+        async with httpx.AsyncClient(
+            base_url=variables["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+            headers={"Authorization": "Bearer " + variables["LLM_API_KEY"]},
+        ) as client:
+            response = await client.post("/chat/completions", json={"model": "m", "messages": []})
+        assert response.status_code == 200
+        choice = response.json()["choices"][0]
+        assert (choice["message"], choice["finish_reason"]) == (text_only, "stop")
+
+    async def exec_with_verifier_reward(self, command, *args, **kwargs):
+        if "/tests/test.sh" in command:
+            self.trial_paths.reward_text_path.write_text("1\n")
+        return await real_exec(self, command, *args, **kwargs)
+
+    async def no_download_dir(self, source_dir, target_dir):
+        pass
+
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(OpenHandsSDK, "install", no_install)
+    monkeypatch.setattr(OpenHandsSDK, "run", fake_agent_run)
+    monkeypatch.setattr(PodmanEnvironment, "exec", exec_with_verifier_reward)
+    monkeypatch.setattr(PodmanEnvironment, "download_dir", no_download_dir)
+
+    with chat_server([]) as upstream:
+        result = await trial_result(
+            tmp_path,
+            HARBOR_SHELL_TASK,
+            {
+                "import_path": "sprout.harbor:PodmanEnvironment",
+                "kwargs": {"store": str(podman_store), **source},
+            },
+            agent_kwargs={"resume_assistant_message_file": str(reply_file)},
+            agent_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
+        )
+
+    records = read_journal(tmp_path / "trials" / "trial" / "agent" / "trajectory.jsonl")
+    [gw] = [r for r in records if r["type"] == "gateway.request"]
+    [ckpt] = [r for r in records if r["type"] == "checkpoint.captured"]
+    assert result.exception_info is None
+    assert result.verifier_result is not None
+    assert result.verifier_result.rewards == {"reward": 1.0}
+    assert upstream.requests == []
+    assert (gw["status"], gw["usage"]) == ("inserted", Usage().as_dict())
+    assert (ckpt["step"], ckpt["final"]) == (3, True)
+    assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "completed"
+
+
+async def test_a_trial_from_the_final_step_with_an_assistant_message_fails_without_verifying(
+    tmp_path, monkeypatch, fake_podman, podman_store
+):
+    source = _seed_snapshot(podman_store, step=4)
+    reply_file = tmp_path / "assistant.json"
+    reply_file.write_text(json.dumps(ASSISTANT_TOOL_CALL))
+
+    async def no_install(self, environment):
+        pass
+
+    async def exit_without_request(self, instruction, environment, context):
+        return None
+
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(OpenHandsSDK, "install", no_install)
+    monkeypatch.setattr(OpenHandsSDK, "run", exit_without_request)
+
+    with chat_server([]) as upstream:
+        result = await trial_result(
+            tmp_path,
+            HARBOR_SHELL_TASK,
+            {
+                "import_path": "sprout.harbor:PodmanEnvironment",
+                "kwargs": {"store": str(podman_store), **source},
+            },
+            agent_kwargs={"resume_assistant_message_file": str(reply_file)},
+            agent_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
+        )
+
+    records = read_journal(tmp_path / "trials" / "trial" / "agent" / "trajectory.jsonl")
+    assert result.exception_info is not None
+    assert result.exception_info.exception_type == "ValueError"
+    assert "not inserted" in result.exception_info.exception_message
+    assert result.verifier_result is None
+    assert upstream.requests == []
+    assert [r for r in records if r["type"] in ("gateway.request", "checkpoint.captured")] == []
+    assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "failed"
+
+
 # --- The runner, on the real SDK ---
 
 INSTRUCTION = "Write three lines to log.txt."
@@ -321,6 +651,7 @@ class Run:
     trajectory: dict[str, Any]
     snapshots: Path
     log: list[str]
+    journal: list[dict[str, Any]]
 
 
 class Runner:
@@ -333,7 +664,14 @@ class Runner:
         )
         shutil.copy(Path(openhands.__file__).with_name("openhands_runner.py"), root / "run_agent.py")
 
-    def run(self, replies: list[Any], *, snapshot: Path | None = None, message: str | None = None) -> Run:
+    def run(
+        self,
+        replies: list[Any],
+        *,
+        snapshot: Path | None = None,
+        message: str | None = None,
+        inserted_message: dict[str, Any] | None = None,
+    ) -> Run:
         """Run on an empty disk, or on ``snapshot`` at the path where it was taken, as a sandbox does."""
         output = Path(tempfile.mkdtemp(prefix="run-", dir=self._root))
         disk = self._root / "disk"
@@ -359,39 +697,44 @@ class Runner:
                 take_snapshot=take_snapshot,
                 session_ckpt="conversation",
                 first_step=int(snapshot.name.removeprefix("step-")) + 1 if snapshot else 1,
+                inserted_message=inserted_message,
             )
             with GatewayServer(table, journal=journal, request_policy=policy) as gateway:
-                environment = {
-                    "PATH": os.environ["PATH"],
-                    "HOME": str(disk / "home"),
-                    "TMUX_TMPDIR": str(output),
-                    "LLM_MODEL": "openai/scripted",
-                    "LLM_API_KEY": table.mint("agent", run_id=journal.run_id).token,
-                    "LLM_BASE_URL": gateway.base_url + "/v1",
-                    "SPROUT_PERSISTENCE_DIR": str(disk / "conversation"),
-                    **variables,
-                }
-                command = [
-                    str(self._python), str(self._root / "run_agent.py"),
-                    "--instruction", INSTRUCTION,
-                    "--logs-dir", str(output),
-                    "--trajectory-path", str(output / "trajectory.json"),
-                ]  # fmt: skip
-                done = subprocess.run(
-                    command,
-                    cwd=disk / "workspace",
-                    env=environment,
-                    capture_output=True,
-                    text=True,
-                    timeout=180,
-                )
-            assert done.returncode == 0, done.stdout + done.stderr
-            policy.capture_final()
+                try:
+                    environment = {
+                        "PATH": os.environ["PATH"],
+                        "HOME": str(disk / "home"),
+                        "TMUX_TMPDIR": str(output),
+                        "LLM_MODEL": "openai/scripted",
+                        "LLM_API_KEY": table.mint("agent", run_id=journal.run_id).token,
+                        "LLM_BASE_URL": gateway.base_url + "/v1",
+                        "SPROUT_PERSISTENCE_DIR": str(disk / "conversation"),
+                        **variables,
+                    }
+                    command = [
+                        str(self._python), str(self._root / "run_agent.py"),
+                        "--instruction", INSTRUCTION,
+                        "--logs-dir", str(output),
+                        "--trajectory-path", str(output / "trajectory.json"),
+                    ]  # fmt: skip
+                    done = subprocess.run(
+                        command,
+                        cwd=disk / "workspace",
+                        env=environment,
+                        capture_output=True,
+                        text=True,
+                        timeout=180,
+                    )
+                    assert done.returncode == 0, done.stdout + done.stderr
+                    policy.capture_final()
+                finally:
+                    policy.close()
         return Run(
             requests=model.requests,
             trajectory=json.loads((output / "trajectory.json").read_text()),
             snapshots=output / "snapshots",
             log=(disk / "workspace" / "log.txt").read_text().splitlines(),
+            journal=read_journal(output / "trajectory.jsonl"),
         )
 
 
@@ -464,6 +807,168 @@ def test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step(runn
         assert history[-1]["role"] == "assistant"
     assert (added["role"], text_of(added)) == ("user", message)
     assert resumed.log == [f"line-{n}" for n in range(1, min(step, 3) + 1)]
+    assert files_below(snapshot) == before
+
+
+@pytest.mark.slow
+def test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step(runner, first):
+    """UC-8 (C6): an inserted assistant tool call executes once as step 3 without calling the model."""
+    snapshot = first.snapshots / "step-2"
+    before = files_below(snapshot)
+
+    resumed = runner.run([last_reply()], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+
+    [request] = resumed.requests
+    *history, inserted_msg, tool_result = request["messages"]
+    assert history == first.requests[2]["messages"]
+    assert inserted_msg["role"] == "assistant"
+    assert text_of(inserted_msg) == ASSISTANT_TOOL_CALL["content"]
+    [call] = inserted_msg["tool_calls"]
+    assert (call["id"], call["type"], call["function"]["name"]) == ("call_inserted_1", "function", "terminal")
+    assert json.loads(call["function"]["arguments"]) == {"command": "echo inserted >> log.txt"}
+    assert (tool_result["role"], tool_result["tool_call_id"]) == ("tool", "call_inserted_1")
+    assert resumed.log == ["line-1", "line-2", "inserted"]
+    assert called_tools(resumed.trajectory) == [*called_tools(first.trajectory)[:2], "call_inserted_1"]
+    assert sorted(p.name for p in resumed.snapshots.iterdir()) == ["step-3", "step-4"]
+    step3_log = (resumed.snapshots / "step-3" / "workspace" / "log.txt").read_text().splitlines()
+    assert step3_log == ["line-1", "line-2", "inserted"]
+    checkpoints = [r for r in resumed.journal if r["type"] == "checkpoint.captured"]
+    assert [(c["step"], c["snapshot_id"], c["captured"], c["final"]) for c in checkpoints] == [
+        (3, "step-3", True, False),
+        (4, "step-4", True, True),
+    ]
+    gateway_records = [r for r in resumed.journal if r["type"] == "gateway.request"]
+    assert len(gateway_records) == 2
+    assert (gateway_records[0]["status"], gateway_records[0]["usage"]) == ("inserted", Usage().as_dict())
+    assert gateway_records[1]["status"] == "ok"
+    assert files_below(snapshot) == before
+
+
+@contextmanager
+def _drop_first_response(
+    gateway_cls: type[GatewayServer], seen: list[list[dict[str, Any]]], *args: Any, **kwargs: Any
+) -> Iterator[SimpleNamespace]:
+    """Relay to a real ``GatewayServer`` and close the socket before delivering the first response."""
+    with gateway_cls(*args, **kwargs) as gateway:
+        lock = threading.Lock()
+
+        class Relay(BaseHTTPRequestHandler):
+            def log_message(self, *log_args: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length)
+                upstream = httpx.post(
+                    gateway.base_url + self.path,
+                    content=body,
+                    headers={
+                        name: self.headers[name]
+                        for name in ("Content-Type", "Authorization")
+                        if name in self.headers
+                    },
+                    timeout=30,
+                )
+                messages = json.loads(body)["messages"]
+                with lock:
+                    seen.append(messages)
+                    drop = len(seen) == 1
+                if drop:
+                    self.close_connection = True
+                    return
+                self.send_response(upstream.status_code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(upstream.content)))
+                self.end_headers()
+                self.wfile.write(upstream.content)
+
+        host = str(urlsplit(gateway.base_url).hostname)
+        with ThreadingHTTPServer((host, 0), Relay) as relay:
+            relay.daemon_threads = True
+            thread = threading.Thread(target=relay.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            try:
+                yield SimpleNamespace(base_url=f"http://{host}:{relay.server_port}")
+            finally:
+                relay.shutdown()
+                thread.join(timeout=5)
+
+
+@pytest.mark.slow
+def test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry(runner, first, monkeypatch):
+    """UC-8 (C6): if the first local reply is lost in transit, the SDK retry still gets it locally."""
+    snapshot = first.snapshots / "step-2"
+    before = files_below(snapshot)
+    seen: list[list[dict[str, Any]]] = []
+    real_gateway = GatewayServer
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "GatewayServer",
+        lambda *args, **kwargs: _drop_first_response(real_gateway, seen, *args, **kwargs),
+    )
+
+    resumed = runner.run([last_reply()], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+
+    assert len(seen) >= 2
+    assert seen[0] == seen[1] == first.requests[2]["messages"]
+    [request] = resumed.requests
+    *history, inserted_msg, tool_result = request["messages"]
+    assert history == first.requests[2]["messages"]
+    assert inserted_msg["role"] == "assistant"
+    assert text_of(inserted_msg) == ASSISTANT_TOOL_CALL["content"]
+    [call] = inserted_msg["tool_calls"]
+    assert (call["id"], call["type"], call["function"]["name"]) == ("call_inserted_1", "function", "terminal")
+    assert json.loads(call["function"]["arguments"]) == {"command": "echo inserted >> log.txt"}
+    assert (tool_result["role"], tool_result["tool_call_id"]) == ("tool", "call_inserted_1")
+    assert resumed.log == ["line-1", "line-2", "inserted"]
+    assert called_tools(resumed.trajectory) == [*called_tools(first.trajectory)[:2], "call_inserted_1"]
+    assert sorted(p.name for p in resumed.snapshots.iterdir()) == ["step-3", "step-4"]
+    step3_log = (resumed.snapshots / "step-3" / "workspace" / "log.txt").read_text().splitlines()
+    assert step3_log == ["line-1", "line-2", "inserted"]
+    checkpoints = [r for r in resumed.journal if r["type"] == "checkpoint.captured"]
+    assert [(c["step"], c["snapshot_id"], c["captured"], c["final"]) for c in checkpoints] == [
+        (3, "step-3", True, False),
+        (4, "step-4", True, True),
+    ]
+    gateway_records = [r for r in resumed.journal if r["type"] == "gateway.request"]
+    assert [r["status"] for r in gateway_records] == ["inserted", "inserted", "ok"]
+    assert all(r["usage"] == Usage().as_dict() for r in gateway_records[:2])
+    assert files_below(snapshot) == before
+
+
+@pytest.mark.slow
+def test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_model_call(runner, first):
+    """UC-8 (C7): a text-only assistant message ends the run at step 3 with zero upstream calls."""
+    snapshot = first.snapshots / "step-2"
+    before = files_below(snapshot)
+
+    resumed = runner.run([], snapshot=snapshot, inserted_message={"role": "assistant", "content": "Done."})
+
+    assert resumed.requests == []
+    assert resumed.log == ["line-1", "line-2"]
+    assert called_tools(resumed.trajectory) == called_tools(first.trajectory)[:2]
+    assert sorted(p.name for p in resumed.snapshots.iterdir()) == ["step-3"]
+    [checkpoint] = [r for r in resumed.journal if r["type"] == "checkpoint.captured"]
+    assert (checkpoint["step"], checkpoint["snapshot_id"], checkpoint["captured"], checkpoint["final"]) == (
+        3,
+        "step-3",
+        True,
+        True,
+    )
+    [gateway_record] = [r for r in resumed.journal if r["type"] == "gateway.request"]
+    assert (gateway_record["status"], gateway_record["usage"]) == ("inserted", Usage().as_dict())
+    assert files_below(snapshot) == before
+
+
+@pytest.mark.slow
+def test_a_resume_from_the_final_step_with_an_assistant_message_fails(runner, first):
+    """UC-8 (C8): resuming a finished final step with an assistant message raises ValueError."""
+    snapshot = first.snapshots / "step-4"
+    before = files_below(snapshot)
+
+    with pytest.raises(ValueError, match="not inserted"):
+        runner.run([], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+
     assert files_below(snapshot) == before
 
 

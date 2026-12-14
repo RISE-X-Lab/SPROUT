@@ -1,0 +1,39 @@
+Code commit: d9aa4fe73d4e29fac9ac6d460f220c227ec13e4c (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C8 (UC-8: real openhands-sdk==1.68.0 Runner resumes from final step 4 of a finished conversation with an assistant message; raises ValueError saying the message was not inserted)
+
+1. Real openhands-sdk==1.68.0 Runner + real GatewayServer + real StepCheckpointPolicy output (step_k=4, tool_call_sample):
+
+$ PYTHONPATH=src:. python3 -c '
+import subprocess, tempfile, venv
+from pathlib import Path
+from tests.harbor.model import OPENHANDS_VERSION
+from tests.harbor.test_openhands import ASSISTANT_TOOL_CALL, REPLIES, Runner, files_below
+
+with tempfile.TemporaryDirectory(prefix="sprout-evidence-") as tmp:
+    root = Path(tmp)
+    env_dir = root / "openhands-venv"
+    venv.create(env_dir, with_pip=True)
+    python = env_dir / "bin" / "python"
+    subprocess.run([python, "-m", "pip", "install", "-q", f"openhands-sdk=={OPENHANDS_VERSION}", f"openhands-tools=={OPENHANDS_VERSION}", "fastapi"], check=True)
+    host = root / "host"; host.mkdir()
+    runner = Runner(host, python)
+    first = runner.run(REPLIES)
+    snap4 = first.snapshots / "step-4"
+    before4 = files_below(snap4)
+    try:
+        runner.run([], snapshot=snap4, inserted_message=ASSISTANT_TOOL_CALL)
+    except ValueError as err:
+        print("raised:", type(err).__name__, str(err))
+    print("source_snapshot_unchanged:", files_below(snap4) == before4)
+'
+raised: ValueError the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)
+source_snapshot_unchanged: True
+[exit code: 0]
+
+2. C8 slow SDK test (from `python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -m slow`):
+
+tests/harbor/test_openhands.py::test_a_resume_from_the_final_step_with_an_assistant_message_fails PASSED [100%]
+================= 13 passed, 36 deselected in 71.66s (0:01:11) =================
+[exit code: 0]
+
+Note: Harbor Trial failure without verifying (`result.exception_info.exception_type == "ValueError"` and `result.verifier_result is None`) is additionally demonstrated in `C8-final-step-assistant-trial-fails.txt`.

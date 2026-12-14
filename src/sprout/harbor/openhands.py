@@ -10,16 +10,18 @@ The gateway keeps the provider's key: the sandbox gets a token that only the gat
 as it is.
 
 In an environment that started from the snapshot of step k, the agent continues the saved conversation
-with step k+1. It sends no instruction again, only the message of ``resume_message_file`` if there is one.
+with step k+1. It sends no instruction again, only the message of ``resume_message_file`` if there is one,
+or inserts ``resume_assistant_message_file`` locally through the gateway as reply k+1.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urlsplit
 
 from harbor.agents.installed import openhands_sdk
@@ -46,12 +48,18 @@ _MESSAGE = f"{_INSTALLED}/resume_message.txt"
 class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
     """Harbor's ``openhands-sdk`` agent on a ``PodmanEnvironment``, with one snapshot for each step."""
 
-    def __init__(self, *args: Any, resume_message_file: str | Path | None = None, **kwargs: Any) -> None:
-        """``resume_message_file`` is a file on this host. A resume adds its exact text as one user message.
-
-        It is a file because Harbor strips the value of an agent option and parses it as JSON."""
+    def __init__(
+        self,
+        *args: Any,
+        resume_message_file: str | Path | None = None,
+        resume_assistant_message_file: str | Path | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """``resume_message_file`` adds one user message; ``resume_assistant_message_file`` inserts
+        one assistant reply on resume. Both are files on this host."""
         super().__init__(*args, **kwargs)
         self._resume_message_file = resume_message_file
+        self._resume_assistant_message_file = resume_assistant_message_file
 
     @property
     def extra_env(self) -> dict[str, str]:
@@ -81,6 +89,11 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
         Raises ``ValueError`` without ``LLM_BASE_URL``, for an agent phase without a network, and for a
         ``resume_message_file`` in an environment that did not start from a snapshot."""
         sandbox = self._checked(environment)
+        inserted_message = (
+            load_assistant_message(Path(self._resume_assistant_message_file))
+            if self._resume_assistant_message_file
+            else None
+        )
         base_url = self._get_env(_BASE_URL)
         if not base_url:
             raise ValueError(f"set {_BASE_URL} to the provider's OpenAI-compatible endpoint")
@@ -127,6 +140,7 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
                 take_snapshot=_snapshots_of(sandbox),
                 session_ckpt=PERSISTENCE_DIR,
                 first_step=(sandbox.source_step or 0) + 1,
+                inserted_message=inserted_message,
             )
             gateway = GatewayServer(table, journal=journal, host=_host_address(), request_policy=policy)
             gateway.start()
@@ -155,9 +169,55 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
             raise ValueError(
                 "OpenHands in the sandbox needs a network to reach its model; the task allows none"
             )
+        if self._resume_message_file and self._resume_assistant_message_file:
+            raise ValueError("give at most one of resume_message_file and resume_assistant_message_file")
         if self._resume_message_file and not environment.snapshot:
             raise ValueError("resume_message_file needs a resume; give the environment a snapshot")
+        if self._resume_assistant_message_file and not environment.snapshot:
+            raise ValueError("resume_assistant_message_file needs a resume; give the environment a snapshot")
+        if self._resume_assistant_message_file:
+            load_assistant_message(Path(self._resume_assistant_message_file))
         return environment
+
+
+def _reject_json_constant(token: str) -> NoReturn:
+    raise ValueError(f"unexpected non-standard JSON constant {token!r}")
+
+
+def load_assistant_message(path: Path) -> dict[str, Any]:
+    """Load and validate one Chat Completions assistant message JSON object from ``path``."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+    except ValueError as error:
+        raise ValueError(f"resume_assistant_message_file is not valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise ValueError("resume_assistant_message_file must hold one JSON object")
+    if data.get("role") != "assistant":
+        raise ValueError("resume_assistant_message_file must have role 'assistant'")
+    tool_calls = data.get("tool_calls")
+    if tool_calls is not None:
+        if not isinstance(tool_calls, list):
+            raise ValueError("resume_assistant_message_file tool_calls must be a list")
+        for index, call in enumerate(tool_calls):
+            if not isinstance(call, dict):
+                raise ValueError(f"resume_assistant_message_file tool_calls[{index}] must be an object")
+            call_id = call.get("id")
+            if not isinstance(call_id, str) or not call_id:
+                raise ValueError(
+                    f"resume_assistant_message_file tool_calls[{index}] must have a non-empty id"
+                )
+            if call.get("type") != "function":
+                raise ValueError(
+                    f"resume_assistant_message_file tool_calls[{index}] must have type 'function'"
+                )
+            function = call.get("function")
+            if (
+                not isinstance(function, dict)
+                or not isinstance(function.get("name"), str)
+                or not function["name"]
+            ):
+                raise ValueError(f"resume_assistant_message_file tool_calls[{index}] must have function.name")
+    return data
 
 
 def _snapshots_of(sandbox: PodmanEnvironment) -> Callable[[str], str | None]:

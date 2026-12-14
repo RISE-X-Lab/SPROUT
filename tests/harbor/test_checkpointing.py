@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -15,6 +16,7 @@ import pytest
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable
 from sprout.gateway.server import GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
+from sprout.run.events import Usage
 from sprout.run.journal import JournalWriter, read_journal
 from tests.harbor.model import last_reply, terminal_reply
 from tests.support.http import chat_server, silent_endpoint
@@ -66,9 +68,16 @@ class Agent:
 class Run:
     """One run of an agent through the gateway, and the checkpoints that its journal names."""
 
-    def __init__(self, agent: Agent, policy: StepCheckpointPolicy, journal_path: Path) -> None:
+    def __init__(
+        self,
+        agent: Agent,
+        policy: StepCheckpointPolicy,
+        journal_path: Path,
+        requests: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.agent, self.policy = agent, policy
         self._journal_path = journal_path
+        self.requests: list[dict[str, Any]] = requests if requests is not None else []
 
     def checkpoints(self, *keys: str) -> list[tuple[Any, ...]]:
         records = read_journal(self._journal_path)
@@ -76,15 +85,36 @@ class Run:
 
 
 @contextmanager
-def running(tmp_path: Path, sandbox: Sandbox, *replies: Any, first_step: int = 1) -> Iterator[Run]:
+def running(
+    tmp_path: Path,
+    sandbox: Sandbox,
+    *replies: Any,
+    first_step: int = 1,
+    inserted_message: dict[str, Any] | None = None,
+) -> Iterator[Run]:
     path = tmp_path / "trajectory.jsonl"
     with chat_server(list(replies)) as provider:
-        with running_against(provider.url, path, sandbox, first_step=first_step) as run:
+        with running_against(
+            provider.url,
+            path,
+            sandbox,
+            first_step=first_step,
+            inserted_message=inserted_message,
+            requests=provider.requests,
+        ) as run:
             yield run
 
 
 @contextmanager
-def running_against(url: str, path: Path, sandbox: Sandbox, *, first_step: int = 1) -> Iterator[Run]:
+def running_against(
+    url: str,
+    path: Path,
+    sandbox: Sandbox,
+    *,
+    first_step: int = 1,
+    inserted_message: dict[str, Any] | None = None,
+    requests: list[dict[str, Any]] | None = None,
+) -> Iterator[Run]:
     """A run whose journal is ``path``, with the provider at ``url``."""
     with JournalWriter(path, run_id="run-1") as journal:
         table = RoutingTable({DEFAULT_ROUTE: ModelRoute(base_url=url, api_key="key")})
@@ -94,9 +124,10 @@ def running_against(url: str, path: Path, sandbox: Sandbox, *, first_step: int =
             take_snapshot=sandbox.take_snapshot,
             session_ckpt="/conversation",
             first_step=first_step,
+            inserted_message=inserted_message,
         )
         with GatewayServer(table, journal=journal, request_policy=policy) as server:
-            yield Run(Agent(server.base_url, token, sandbox), policy, path)
+            yield Run(Agent(server.base_url, token, sandbox), policy, path, requests)
 
 
 def test_each_reply_is_one_step_captured_after_its_tool_calls(tmp_path):
@@ -261,3 +292,120 @@ def test_the_policy_returns_each_request_unchanged(tmp_path, change):
         payload = {"messages": [TASK], **change}
 
         assert run.policy.prepare_model_request(payload) is payload
+
+
+def test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest(tmp_path):
+    inserted = {
+        "role": "assistant",
+        "content": "Check the log first.",
+        "tool_calls": [
+            {
+                "id": "call_inserted_1",
+                "type": "function",
+                "function": {"name": "terminal", "arguments": '{"command": "echo inserted >> log.txt"}'},
+            }
+        ],
+    }
+    sandbox = Sandbox()
+    with running(
+        tmp_path,
+        sandbox,
+        terminal_reply("d"),
+        last_reply(),
+        first_step=3,
+        inserted_message=inserted,
+    ) as run:
+        run.agent.turn()
+        assert run.requests == []
+        before_req_4 = list(run.agent.messages)
+
+        run.agent.turn()
+        before_req_5 = list(run.agent.messages)
+
+        run.agent.turn()
+        run.policy.capture_final()
+
+        assert len(run.requests) == 2
+        assert run.requests[0] == {"model": "m", "messages": before_req_4}
+        assert run.requests[1] == {"model": "m", "messages": before_req_5}
+        assert sandbox.events == ["tool call", "step-3", "tool call", "step-4", "step-5"]
+        assert run.checkpoints("step", "final") == [(3, False), (4, False), (5, True)]
+
+
+def test_an_identical_retry_of_the_first_request_still_gets_the_inserted_message_locally(tmp_path):
+    inserted = {
+        "role": "assistant",
+        "content": "Check the log first.",
+        "tool_calls": [
+            {
+                "id": "call_inserted_1",
+                "type": "function",
+                "function": {"name": "terminal", "arguments": '{"command": "echo inserted >> log.txt"}'},
+            }
+        ],
+    }
+    sandbox = Sandbox()
+    with running(
+        tmp_path,
+        sandbox,
+        terminal_reply("d"),
+        last_reply(),
+        first_step=3,
+        inserted_message=inserted,
+    ) as run:
+        dropped = run.agent.request()
+        assert dropped.status_code == 200
+        assert dropped.json()["choices"][0]["message"] == inserted
+        assert (run.requests, sandbox.events) == ([], [])
+
+        run.agent.turn()
+        assert run.requests == []
+        assert sandbox.events == ["tool call"]
+        before_req_4 = list(run.agent.messages)
+
+        run.agent.turn()
+        run.agent.turn()
+        run.policy.capture_final()
+        run.policy.close()
+
+        assert len(run.requests) == 2
+        assert run.requests[0] == {"model": "m", "messages": before_req_4}
+        assert sandbox.events == ["tool call", "step-3", "tool call", "step-4", "step-5"]
+        assert run.checkpoints("step", "final") == [(3, False), (4, False), (5, True)]
+
+    gateway_records = [
+        r for r in read_journal(tmp_path / "trajectory.jsonl") if r["type"] == "gateway.request"
+    ]
+    assert [r["status"] for r in gateway_records] == ["inserted", "inserted", "ok", "ok"]
+    assert all(r["usage"] == Usage().as_dict() for r in gateway_records[:2])
+
+
+@pytest.mark.parametrize(
+    "inserted",
+    [
+        {
+            "role": "assistant",
+            "content": "Check the log first.",
+            "tool_calls": [
+                {
+                    "id": "call_inserted_1",
+                    "type": "function",
+                    "function": {"name": "terminal", "arguments": '{"command": "echo hi"}'},
+                }
+            ],
+        },
+        {"role": "assistant", "content": "Done."},
+    ],
+    ids=["with-tool-call", "text-only"],
+)
+def test_an_inserted_answer_is_journaled_with_zero_usage_and_close_does_not_wait(tmp_path, inserted):
+    with running(tmp_path, Sandbox(), first_step=3, inserted_message=inserted) as run:
+        run.agent.turn()
+        started = time.monotonic()
+        run.policy.close()
+        elapsed = time.monotonic() - started
+
+    assert run.requests == []
+    assert elapsed < 1.0
+    [record] = [r for r in read_journal(tmp_path / "trajectory.jsonl") if r["type"] == "gateway.request"]
+    assert (record["status"], record["usage"], record["spent_usd"]) == ("inserted", Usage().as_dict(), 0.0)

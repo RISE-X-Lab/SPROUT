@@ -1,0 +1,59 @@
+Code commit: d9aa4fe73d4e29fac9ac6d460f220c227ec13e4c (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C9 (user-message insertion of ADR-0010 preserved after Part 1 and Part 2; no deleted tests in tests/harbor/test_openhands.py)
+
+1. Diff check confirming zero deleted test functions in tests/harbor/test_openhands.py:
+
+$ git diff origin/refactor...HEAD -- tests/harbor/test_openhands.py | grep '^-[[:space:]]*def test_'
+(no output)
+[exit code: 1]
+
+2. Real openhands-sdk==1.68.0 Runner delivery of all 4 ADR-0010 MESSAGES samples after step 2 and after final step 4:
+
+$ PYTHONPATH=src:. python3 -c '
+import subprocess, tempfile, venv
+from pathlib import Path
+from tests.harbor.model import OPENHANDS_VERSION, last_reply
+from tests.harbor.test_openhands import MESSAGES, REPLIES, Runner, files_below, text_of
+
+with tempfile.TemporaryDirectory(prefix="sprout-evidence-") as tmp:
+    root = Path(tmp)
+    env_dir = root / "openhands-venv"
+    venv.create(env_dir, with_pip=True)
+    python = env_dir / "bin" / "python"
+    subprocess.run([python, "-m", "pip", "install", "-q", f"openhands-sdk=={OPENHANDS_VERSION}", f"openhands-tools=={OPENHANDS_VERSION}", "fastapi"], check=True)
+    host = root / "host"; host.mkdir()
+    runner = Runner(host, python)
+    first = runner.run(REPLIES)
+    for step in (2, 4):
+        for idx, msg in enumerate(MESSAGES, 1):
+            snap = first.snapshots / f"step-{step}"
+            before = files_below(snap)
+            c9 = runner.run([last_reply()], snapshot=snap, message=msg)
+            [r9] = c9.requests
+            *hist, added = r9["messages"]
+            print(f"step={step} sample={idx} added_role={added["role"]} exact_match={text_of(added) == msg} bytes={text_of(added).encode()!r} log={c9.log} source_unchanged={files_below(snap) == before}")
+'
+step=2 sample=1 added_role=user exact_match=True bytes=b'Stop editing config; inspect tests/test_app.py and fix the failing assertion.' log=['line-1', 'line-2'] source_unchanged=True
+step=2 sample=2 added_role=user exact_match=True bytes=b'{"hint": true, "step": 2}' log=['line-1', 'line-2'] source_unchanged=True
+step=2 sample=3 added_role=user exact_match=True bytes=b'  Re-run pytest -q\nCheck exit code.' log=['line-1', 'line-2'] source_unchanged=True
+step=2 sample=4 added_role=user exact_match=True bytes=b'One line.\r\nAnd one more.\r\n' log=['line-1', 'line-2'] source_unchanged=True
+step=4 sample=1 added_role=user exact_match=True bytes=b'Stop editing config; inspect tests/test_app.py and fix the failing assertion.' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+step=4 sample=2 added_role=user exact_match=True bytes=b'{"hint": true, "step": 2}' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+step=4 sample=3 added_role=user exact_match=True bytes=b'  Re-run pytest -q\nCheck exit code.' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+step=4 sample=4 added_role=user exact_match=True bytes=b'One line.\r\nAnd one more.\r\n' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+[exit code: 0]
+
+3. All existing ADR-0010 user-message slow SDK tests passing unchanged (from `python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -m slow`):
+
+tests/harbor/test_openhands.py::test_a_resume_from_step_2_sends_the_request_that_followed_it_and_runs_no_tool_again PASSED [  7%]
+tests/harbor/test_openhands.py::test_a_resume_from_the_final_step_asks_the_model_nothing_and_keeps_the_whole_history PASSED [ 15%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-sentence] PASSED [ 23%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-json] PASSED [ 30%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-spaces-and-newline] PASSED [ 38%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-crlf] PASSED [ 46%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-sentence] PASSED [ 53%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-json] PASSED [ 61%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-spaces-and-newline] PASSED [ 69%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-crlf] PASSED [ 76%]
+================= 13 passed, 36 deselected in 71.66s (0:01:11) =================
+[exit code: 0]

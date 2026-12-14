@@ -21,9 +21,10 @@ from typing import Any
 import httpx
 import pytest
 
-from sprout.gateway import GatewayServer, ModelRoute, RoutingTable
+from sprout.gateway import GatewayServer, LocalReply, ModelRoute, RoutingTable
 from sprout.gateway.routing import SlotToken
 from sprout.run.control import RunControl
+from sprout.run.events import Usage
 from sprout.run.journal import JournalWriter, read_journal
 from tests.support.waiting import wait_until
 
@@ -205,6 +206,18 @@ class Stoppable:
 
     def prepare_model_request(self, payload: dict[str, Any]) -> dict[str, Any]:
         return payload
+
+
+class AnswerLocally:
+    """A request policy that answers each request locally with ``message``."""
+
+    control = None
+
+    def __init__(self, message: dict[str, Any]) -> None:
+        self.message = message
+
+    def prepare_model_request(self, payload: dict[str, Any]) -> LocalReply:
+        return LocalReply(message=self.message)
 
 
 # --- refusals before the provider -----------------------------------------------------------
@@ -396,6 +409,68 @@ def test_a_request_that_the_policy_refuses_gets_a_400_with_its_reason_and_is_not
         error("invalid_request_error", "rollout turn budget exhausted"),
         [],
     )
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_finish_reason"),
+    [
+        (
+            {
+                "role": "assistant",
+                "content": "Check the log first.",
+                "tool_calls": [
+                    {
+                        "id": "call_inserted_1",
+                        "type": "function",
+                        "function": {"name": "terminal", "arguments": '{"command": "echo hi"}'},
+                    }
+                ],
+                "reasoning_content": "Inspect before editing.",
+            },
+            "tool_calls",
+        ),
+        ({"role": "assistant", "content": "Done."}, "stop"),
+        ({"role": "assistant", "content": "Done.", "tool_calls": []}, "stop"),
+    ],
+    ids=["with-tool-calls-and-extra-field", "without-tool-calls", "with-empty-tool-calls"],
+)
+def test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage(
+    tmp_path, message, expected_finish_reason
+):
+    journal_path = tmp_path / "journal.jsonl"
+    with provider() as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url, pricing=ONE_DOLLAR_A_TOKEN)})
+        token = table.mint("agent-1")
+        policy = AnswerLocally(message)
+        with gateway(table, journal_path, request_policy=policy) as server:
+            response = ask(server, token, {"model": "agent-model", "messages": []})
+
+    body = response.json()
+    [choice] = body["choices"]
+    assert (response.status_code, upstream.requests) == (200, [])
+    assert set(body) == {"id", "object", "created", "model", "choices", "usage"}
+    assert isinstance(body["id"], str) and body["id"]
+    assert body["object"] == "chat.completion"
+    assert isinstance(body["created"], int)
+    assert body["model"] == "agent-model"
+    assert set(choice) == {"index", "message", "finish_reason"}
+    assert choice["index"] == 0
+    assert choice["message"] == message
+    assert choice["finish_reason"] == expected_finish_reason
+    assert body["usage"] == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    assert token.spent_usd == 0.0
+    assert gateway_records(journal_path) == [
+        {
+            "type": "gateway.request",
+            "agent_id": "agent-1",
+            "status": "inserted",
+            "requested_model": "agent-model",
+            "upstream_model": "agent-model",
+            "base_url": upstream.url,
+            "usage": Usage().as_dict(),
+            "spent_usd": 0.0,
+        }
+    ]
 
 
 # --- what comes back to the agent -----------------------------------------------------------

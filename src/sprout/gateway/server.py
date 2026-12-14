@@ -19,6 +19,9 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
+import uuid
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 
@@ -59,17 +62,23 @@ _STRIP_RESPONSE_HEADERS = {
 GATEWAY_EVENT = "gateway.request"  # wire-level tap event type
 
 
+@dataclass(frozen=True)
+class LocalReply:
+    """An assistant message that the gateway returns locally as a Chat Completions reply."""
+
+    message: dict[str, Any]
+
+
 class RequestPolicy(Protocol):
     """What a run applies to each model request before the gateway forwards it.
 
-    ``prepare_model_request`` returns the payload to send, or raises ValueError to refuse
-    it. When ``control`` stops the run, the gateway cancels the upstream request in flight.
-    """
+    ``prepare_model_request`` returns the payload, a ``LocalReply``, or raises ValueError to
+    refuse it. When ``control`` stops the run, the gateway cancels the upstream request in flight."""
 
     @property
     def control(self) -> RunControl | None: ...
 
-    def prepare_model_request(self, payload: dict[str, Any], /) -> dict[str, Any]: ...
+    def prepare_model_request(self, payload: dict[str, Any], /) -> dict[str, Any] | LocalReply: ...
 
 
 class GatewayServer:
@@ -193,8 +202,16 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         prepared = self._prepare_upstream_request(payload)
         if prepared is None:
             return
-        route, body = prepared
-        self._forward_or_report(route=route, body=body, token=token, requested_model=requested_model)
+        route, outcome = prepared
+        if isinstance(outcome, LocalReply):
+            self._answer_locally(outcome, route=route, token=token, requested_model=requested_model)
+            return
+        self._forward_or_report(
+            route=route,
+            body=json.dumps(outcome).encode(),
+            token=token,
+            requested_model=requested_model,
+        )
 
     # --- admission --------------------------------------------------
     def _read_payload(self) -> dict[str, Any] | None:
@@ -236,8 +253,10 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         )
         return True
 
-    def _prepare_upstream_request(self, payload: dict[str, Any]) -> tuple[ModelRoute, bytes] | None:
-        """The route and the body to forward, or None after the gateway answers an error."""
+    def _prepare_upstream_request(
+        self, payload: dict[str, Any]
+    ) -> tuple[ModelRoute, dict[str, Any] | LocalReply] | None:
+        """The route and payload or local reply, or None after the gateway answers an error."""
         try:
             route = self._gateway.table.route_for(payload.get("model"))
         except KeyError as error:
@@ -245,13 +264,50 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             return None
         if route.upstream_model:
             payload["model"] = route.upstream_model
+        outcome: dict[str, Any] | LocalReply = payload
         if self._gateway.request_policy is not None:
             try:
-                payload = self._gateway.request_policy.prepare_model_request(payload)
+                outcome = self._gateway.request_policy.prepare_model_request(payload)
             except ValueError as error:
                 self._error(400, str(error), "invalid_request_error")
                 return None
-        return route, json.dumps(payload).encode()
+        return route, outcome
+
+    def _answer_locally(
+        self,
+        reply: LocalReply,
+        *,
+        route: ModelRoute,
+        token: SlotToken,
+        requested_model: object,
+    ) -> None:
+        """Answer with ``reply`` locally, record zero usage, and send no upstream request."""
+        model = str(route.upstream_model or requested_model or "")
+        body = {
+            "id": f"chatcmpl-sprout-{uuid.uuid4().hex}",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": reply.message,
+                    "finish_reason": "tool_calls" if reply.message.get("tool_calls") else "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        }
+        # Record before writing the reply so an open-request counter drops to zero before the client returns.
+        self._gateway.record(
+            agent_id=token.agent_id,
+            status="inserted",
+            requested_model=requested_model,
+            upstream_model=model,
+            base_url=route.base_url,
+            usage=Usage().as_dict(),
+            spent_usd=round(token.spent_usd, 6),
+        )
+        self._json(200, body)
 
     # --- forwarding -------------------------------------------------
     def _forward_or_report(
