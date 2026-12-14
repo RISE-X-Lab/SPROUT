@@ -237,3 +237,43 @@ async def test_sweep_retry_deletes_remaining_snapshot_after_transient_failure(
     third = await sprout.sweep(journal)
     assert (third.deleted, third.failed, third.already_swept) == (0, 0, True)
     assert sum(call[:2] == ["subvolume", "delete"] for call in fake_btrfs.calls()) == 2
+
+
+@pytest.mark.anyio
+async def test_sweep_retry_deletes_remaining_image_config_after_unlink_failure(
+    tmp_path, monkeypatch, fake_btrfs: FakeBtrfs, fake_btrfs_store
+):
+    """UC-1/D6 regression: retry after JSON unlink failure removes the JSON before marking swept."""
+    journal = podman_journal(tmp_path / "run.jsonl", store=fake_btrfs_store, snapshot_ids=SNAPSHOTS[:1])
+    snapshot_subvolumes(fake_btrfs_store, SNAPSHOTS[0])
+    sub = fake_btrfs_store / "snapshots" / SNAPSHOTS[0]
+    cfg = sub.with_name(sub.name + ".json")
+
+    real_unlink = Path.unlink
+
+    def fail_cfg_unlink(path: Path, *args, **kwargs):
+        if path == cfg:
+            raise PermissionError("temporary unlink failure")
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_cfg_unlink)
+    first = await sprout.sweep(journal)
+    assert (first.deleted, first.failed, first.already_swept) == (0, 1, False)
+    assert not sub.exists()
+    assert cfg.exists()
+    assert journal_snapshots(journal).swept is False
+    assert (await sprout.list_snapshots(journal)).swept is False
+
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    second = await sprout.sweep(journal)
+    assert (second.deleted, second.failed, second.already_swept) == (1, 0, False)
+    assert not sub.exists()
+    assert not cfg.exists()
+    assert snapshots_left(fake_btrfs_store) == []
+    assert journal_snapshots(journal).swept is True
+    assert (await sprout.list_snapshots(journal)).swept is True
+
+    third = await sprout.sweep(journal)
+    assert (third.deleted, third.failed, third.already_swept) == (0, 0, True)
+    assert not sub.exists()
+    assert not cfg.exists()

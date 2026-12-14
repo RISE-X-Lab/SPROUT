@@ -223,7 +223,14 @@ def _write_config(subvolume: Path, payload: dict[str, Any]) -> None:
 
 def read_config(subvolume: Path) -> dict[str, Any]:
     """The OCI config subset saved beside a subvolume (``CONFIG_KEYS``)."""
-    config: dict[str, Any] = json.loads(config_path(subvolume).read_text()).get("config") or {}
+    data = json.loads(config_path(subvolume).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object in %s" % config_path(subvolume))
+    config = data.get("config")
+    if config is None:
+        return {}
+    if not isinstance(config, dict):
+        raise ValueError("expected 'config' to be a JSON object in %s" % config_path(subvolume))
     return config
 
 

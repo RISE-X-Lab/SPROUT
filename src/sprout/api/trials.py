@@ -51,7 +51,11 @@ def _clean_inherited_env(raw_env: object) -> dict[str, str]:
     return cleaned
 
 
-async def _execute_trial(config: Any) -> TrialRun:
+async def _execute_trial(config: Any, *, exists_error: type[SproutError] = SproutError) -> TrialRun:
+    target_dir = (Path(config.trials_dir) / str(config.trial_name)).resolve()
+    if target_dir.exists():
+        raise exists_error(f"trial directory already exists: {target_dir}")
+
     from harbor.trial.trial import Trial
 
     trial = await Trial.create(config)
@@ -256,4 +260,4 @@ async def resume(
         raise InvalidResumeError(
             f"resumed trial directory {target_dir} must not overlap source trial {source_dir}"
         )
-    return await _execute_trial(config)
+    return await _execute_trial(config, exists_error=InvalidResumeError)

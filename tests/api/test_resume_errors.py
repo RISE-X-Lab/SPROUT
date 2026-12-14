@@ -410,6 +410,53 @@ async def test_resume_refuses_target_directory_overlapping_source_trial(
     assert _tree_hashes(source_dir) == before
 
 
+async def test_resume_and_run_refuse_occupied_trial_destination_outside_source(
+    tmp_path, fake_podman, fake_btrfs_store
+):
+    """ADR-0012 UC-7 regression: reusing an occupied trial directory is refused before writing."""
+    source_dir = _seed_source_trial(tmp_path / "a", fake_btrfs_store)
+    occupied_dir = _seed_source_trial(
+        tmp_path / "b",
+        fake_btrfs_store,
+        checkpoints=[
+            {
+                "step": 3,
+                "snapshot_id": "sprout-0123456789cd-0001-step-3",
+                "captured": True,
+                "reason": "captured",
+                "final": False,
+            }
+        ],
+    )
+    source_before = _tree_hashes(source_dir)
+    occupied_before = _tree_hashes(occupied_dir)
+
+    with chat_server([]) as upstream:
+        with pytest.raises(sprout.InvalidResumeError, match="already exists") as resume_err:
+            await sprout.resume(
+                source_dir,
+                step=2,
+                snapshots=False,
+                trials_dir=occupied_dir.parent,
+                trial_name=occupied_dir.name,
+            )
+        with pytest.raises(sprout.SproutError, match="already exists"):
+            await sprout.run(
+                HARBOR_SHELL_TASK,
+                model="openai/scripted",
+                snapshots=False,
+                trials_dir=occupied_dir.parent,
+                trial_name=occupied_dir.name,
+                store=fake_btrfs_store,
+            )
+
+    assert isinstance(resume_err.value, sprout.SproutError)
+    assert fake_podman.calls() == []
+    assert upstream.requests == []
+    assert _tree_hashes(source_dir) == source_before
+    assert _tree_hashes(occupied_dir) == occupied_before
+
+
 async def test_incomplete_snapshot_without_image_config_is_unresumable_and_refused_preflight(
     tmp_path, fake_podman, fake_btrfs_store
 ):
@@ -422,6 +469,44 @@ async def test_incomplete_snapshot_without_image_config_is_unresumable_and_refus
     listed_before = await sprout.list_snapshots(source_dir)
     step2_id = listed_before.snapshots[1].snapshot_id
     (fake_btrfs_store / "snapshots" / f"{step2_id}.json").unlink()
+
+    listed_after = await sprout.list_snapshots(source_dir)
+    assert listed_after.snapshots[0].resumable is True
+    assert listed_after.snapshots[0].store_status == "present"
+    assert listed_after.snapshots[1].resumable is False
+    assert listed_after.snapshots[1].store_status == "missing"
+
+    with chat_server([]) as upstream:
+        with pytest.raises(sprout.SnapshotNotFoundError) as raised:
+            await sprout.resume(source_dir, step=2, trials_dir=trials_dir)
+
+    assert isinstance(raised.value, sprout.SproutError)
+    assert fake_podman.calls() == []
+    assert list(trials_dir.iterdir()) == []
+    assert upstream.requests == []
+    assert _tree_hashes(source_dir) == before
+
+
+@pytest.mark.parametrize(
+    "raw_config",
+    [
+        pytest.param("{", id="truncated-json"),
+        pytest.param("[]", id="non-object-json"),
+        pytest.param('{"config": "bad"}', id="non-object-config"),
+    ],
+)
+async def test_corrupt_snapshot_image_config_is_unresumable_and_refused_preflight(
+    tmp_path, fake_podman, fake_btrfs_store, raw_config
+):
+    """UC-3 (C5) regression: corrupt/truncated snapshot image JSON fails pre-flight via ``read_config``."""
+    source_dir = _seed_source_trial(tmp_path / "src", fake_btrfs_store)
+    before = _tree_hashes(source_dir)
+    trials_dir = tmp_path / "out-trials"
+    trials_dir.mkdir()
+
+    listed_before = await sprout.list_snapshots(source_dir)
+    step2_id = listed_before.snapshots[1].snapshot_id
+    (fake_btrfs_store / "snapshots" / f"{step2_id}.json").write_text(raw_config, encoding="utf-8")
 
     listed_after = await sprout.list_snapshots(source_dir)
     assert listed_after.snapshots[0].resumable is True

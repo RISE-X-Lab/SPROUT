@@ -132,7 +132,7 @@ class BtrfsStore:
         if not snapshot_id or "/" in snapshot_id or snapshot_id in (".", ".."):
             raise ValueError("not a snapshot id: %r" % snapshot_id)
         path = self.snapshots / snapshot_id
-        if not path.is_dir():
+        if not path.is_dir() and not config_path(path).exists():
             raise PodmanError("no snapshot %r in %s" % (snapshot_id, self.snapshots))
         await self.discard(path)
 

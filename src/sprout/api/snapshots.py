@@ -20,7 +20,8 @@ def inspect_snapshots(
     from sprout._run.events import CHECKPOINT_CAPTURED, SANDBOX_CREATED
     from sprout._run.journal import journal_events
     from sprout._run.sweep import journal_path
-    from sprout_sandbox.btrfs_store import config_path, default_podman_store
+    from sprout_sandbox.btrfs_store import default_podman_store
+    from sprout_sandbox.podman_images import read_config
 
     target_path = Path(target).expanduser().resolve()
     trial_dir = target_path if target_path.is_dir() else None
@@ -64,9 +65,14 @@ def inspect_snapshots(
             store_status = "none"
         else:
             snapshot_path = resolved_store / "snapshots" / snapshot_id
-            store_status = (
-                "present" if snapshot_path.is_dir() and config_path(snapshot_path).is_file() else "missing"
-            )
+            store_status = "missing"
+            if snapshot_path.is_dir():
+                try:
+                    read_config(snapshot_path)
+                except (OSError, ValueError):
+                    pass
+                else:
+                    store_status = "present"
         resumable = captured and bool(snapshot_id) and store_status == "present"
         items.append(
             SnapshotInfo(

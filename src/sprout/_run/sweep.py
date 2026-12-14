@@ -17,6 +17,7 @@ from pathlib import Path
 from sprout._run.events import CHECKPOINT_CAPTURED, SANDBOX_CREATED
 from sprout._run.journal import journal_events
 from sprout_sandbox import BtrfsStore
+from sprout_sandbox.btrfs_store import config_path
 
 
 @dataclass(frozen=True)
@@ -76,10 +77,10 @@ def snapshot_deleter(backend: str, store: str | None) -> Callable[[str], bool] |
         return "a podman run: %s" % error
 
     def delete(snapshot_id: str) -> bool:
-        if not (btrfs.snapshots / snapshot_id).is_dir():
-            return True
         try:
-            asyncio.run(btrfs.delete_snapshot(snapshot_id))
+            path = btrfs.snapshots / snapshot_id
+            if path.is_dir() or config_path(path).exists():
+                asyncio.run(btrfs.delete_snapshot(snapshot_id))
         except Exception as error:  # noqa: BLE001 - reported per snapshot, never raised
             print("%s: %s" % (snapshot_id, error), file=sys.stderr)
             return False
@@ -132,11 +133,10 @@ async def sweep_async(snapshots: JournalSnapshots, store: Path | str) -> tuple[i
     btrfs = BtrfsStore(store)
     deleted = failed = 0
     for snapshot_id in snapshots.ids:
-        if not (btrfs.snapshots / snapshot_id).is_dir():
-            deleted += 1
-            continue
         try:
-            await btrfs.delete_snapshot(snapshot_id)
+            path = btrfs.snapshots / snapshot_id
+            if path.is_dir() or config_path(path).exists():
+                await btrfs.delete_snapshot(snapshot_id)
         except Exception as error:  # noqa: BLE001 - reported per snapshot, never raised
             print("%s: %s" % (snapshot_id, error), file=sys.stderr)
             failed += 1
