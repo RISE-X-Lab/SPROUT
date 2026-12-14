@@ -128,7 +128,7 @@ def sweep(snapshots: JournalSnapshots, delete: Callable[[str], bool]) -> tuple[i
 
 
 async def sweep_async(snapshots: JournalSnapshots, store: Path | str) -> tuple[int, int]:
-    """Delete each of ``snapshots`` from ``store`` on the running event loop and mark the journal."""
+    """Delete each of ``snapshots`` from ``store`` on the running event loop; mark when all succeed."""
     btrfs = BtrfsStore(store)
     deleted = failed = 0
     for snapshot_id in snapshots.ids:
@@ -142,5 +142,6 @@ async def sweep_async(snapshots: JournalSnapshots, store: Path | str) -> tuple[i
             failed += 1
         else:
             deleted += 1
-    _mark_swept(snapshots, deleted, failed)
+    if failed == 0:
+        _mark_swept(snapshots, deleted, failed)
     return deleted, failed

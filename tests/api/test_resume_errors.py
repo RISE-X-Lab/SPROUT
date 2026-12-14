@@ -373,3 +373,93 @@ async def test_final_step_resume_with_assistant_message_returns_failed_trial_run
     assert result.trial_dir.is_dir()
     assert upstream.requests == []
     assert _tree_hashes(source_dir) == before
+
+
+@pytest.mark.parametrize(
+    ("trials_dir_kind", "trial_name"),
+    [
+        pytest.param("inherited", "source-trial", id="same-name-inherited-trials-dir"),
+        pytest.param("parent", "source-trial", id="same-name-explicit-parent-dir"),
+        pytest.param("source", "leaf", id="target-inside-source-dir"),
+        pytest.param("source", None, id="target-inside-source-dir-auto-name"),
+        pytest.param("parent", ".", id="target-dot-overlaps-source-dir"),
+        pytest.param("parent", "sub/../source-trial", id="target-traversal-to-source-dir"),
+    ],
+)
+async def test_resume_refuses_target_directory_overlapping_source_trial(
+    tmp_path, fake_podman, fake_btrfs_store, trials_dir_kind, trial_name
+):
+    """UC-1/UC-2/UC-7 regression: ``resume`` cannot write into or overlap its source trial directory."""
+    source_dir = _seed_source_trial(tmp_path / "src", fake_btrfs_store)
+    before = _tree_hashes(source_dir)
+    trials_dir = {
+        "inherited": None,
+        "parent": source_dir.parent,
+        "source": source_dir,
+    }[trials_dir_kind]
+
+    with chat_server([]) as upstream:
+        with pytest.raises(sprout.InvalidResumeError, match="must not overlap source trial") as raised:
+            await sprout.resume(
+                source_dir, step=2, snapshots=False, trials_dir=trials_dir, trial_name=trial_name
+            )
+
+    assert isinstance(raised.value, sprout.SproutError)
+    assert fake_podman.calls() == []
+    assert upstream.requests == []
+    assert _tree_hashes(source_dir) == before
+
+
+async def test_incomplete_snapshot_without_image_config_is_unresumable_and_refused_preflight(
+    tmp_path, fake_podman, fake_btrfs_store
+):
+    """UC-3 regression: a snapshot directory missing its adjacent ``.json`` config fails pre-flight."""
+    source_dir = _seed_source_trial(tmp_path / "src", fake_btrfs_store)
+    before = _tree_hashes(source_dir)
+    trials_dir = tmp_path / "out-trials"
+    trials_dir.mkdir()
+
+    listed_before = await sprout.list_snapshots(source_dir)
+    step2_id = listed_before.snapshots[1].snapshot_id
+    (fake_btrfs_store / "snapshots" / f"{step2_id}.json").unlink()
+
+    listed_after = await sprout.list_snapshots(source_dir)
+    assert listed_after.snapshots[0].resumable is True
+    assert listed_after.snapshots[0].store_status == "present"
+    assert listed_after.snapshots[1].resumable is False
+    assert listed_after.snapshots[1].store_status == "missing"
+
+    with chat_server([]) as upstream:
+        with pytest.raises(sprout.SnapshotNotFoundError) as raised:
+            await sprout.resume(source_dir, step=2, trials_dir=trials_dir)
+
+    assert isinstance(raised.value, sprout.SproutError)
+    assert fake_podman.calls() == []
+    assert list(trials_dir.iterdir()) == []
+    assert upstream.requests == []
+    assert _tree_hashes(source_dir) == before
+
+
+async def test_fresh_run_with_resume_message_file_raises_invalid_resume_error_before_start(
+    tmp_path, fake_podman, fake_btrfs_store
+):
+    """UC-3 + ADR-0017 C3 regression: ``sprout.run`` rejects ``resume_message_file`` pre-flight."""
+    message_file = tmp_path / "user.json"
+    message_file.write_text(json.dumps({"role": "user", "content": "Try again."}), encoding="utf-8")
+    trials_dir = tmp_path / "out-trials"
+    trials_dir.mkdir()
+
+    with chat_server([]) as upstream:
+        with pytest.raises(sprout.InvalidResumeError, match="needs a resume") as raised:
+            await sprout.run(
+                HARBOR_SHELL_TASK,
+                model="openai/scripted",
+                store=fake_btrfs_store,
+                trials_dir=trials_dir,
+                agent_kwargs={"resume_message_file": str(message_file)},
+            )
+
+    assert isinstance(raised.value, sprout.SproutError)
+    assert fake_podman.calls() == []
+    assert list(trials_dir.iterdir()) == []
+    assert upstream.requests == []

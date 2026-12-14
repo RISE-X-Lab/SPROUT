@@ -379,3 +379,97 @@ async def test_resume_strips_redacted_sensitive_env_and_keeps_templates(
         "API_SECRET": "${API_SECRET}",
         "LLM_BASE_URL": "http://127.0.0.1:9009/v1",
     }
+
+
+async def test_resume_resolved_output_dir_isolates_source_even_when_reusing_name(
+    tmp_path, monkeypatch, fake_btrfs_store
+):
+    """UC-1/UC-2/UC-7 regression: distinct target dirs succeed while reusing source name in-place fails."""
+    harness = _FakeTrialHarness(fake_btrfs_store)
+    harness.install(monkeypatch)
+    trials_dir = tmp_path / "trials"
+    source = await sprout.run(
+        HARBOR_SHELL_TASK,
+        model="openai/scripted",
+        trials_dir=trials_dir,
+        trial_name="base-trial",
+        store=fake_btrfs_store,
+    )
+    source_before = _tree_hashes(source.trial_dir)
+
+    distinct_name = await sprout.resume(source.trial_dir, step=2, snapshots=False, trial_name="separate-leaf")
+    assert distinct_name.trial_dir == (trials_dir / "separate-leaf").resolve()
+    assert distinct_name.trial_dir != source.trial_dir
+    assert (await sprout.list_snapshots(distinct_name.trial_dir)).snapshots == ()
+    assert _tree_hashes(source.trial_dir) == source_before
+
+    other_trials_dir = tmp_path / "other-trials"
+    reused_in_other_dir = await sprout.resume(
+        source.trial_dir,
+        step=2,
+        snapshots=False,
+        trials_dir=other_trials_dir,
+        trial_name=source.trial_name,
+    )
+    assert reused_in_other_dir.trial_dir == (other_trials_dir / source.trial_name).resolve()
+    assert reused_in_other_dir.trial_dir != source.trial_dir
+    assert (await sprout.list_snapshots(reused_in_other_dir.trial_dir)).snapshots == ()
+    with pytest.raises(sprout.SnapshotNotFoundError):
+        await sprout.resume(reused_in_other_dir.trial_dir, step=2, trials_dir=tmp_path / "third")
+
+    with pytest.raises(sprout.InvalidResumeError):
+        await sprout.resume(source.trial_dir, step=2, snapshots=False, trial_name=source.trial_name)
+    assert _tree_hashes(source.trial_dir) == source_before
+
+
+async def test_run_top_level_snapshots_takes_precedence_over_agent_kwargs(
+    tmp_path, monkeypatch, fake_btrfs_store
+):
+    """UC-2/UC-7 regression: top-level ``snapshots`` overrides any nested ``agent_kwargs['snapshots']``."""
+    harness = _FakeTrialHarness(fake_btrfs_store)
+    harness.install(monkeypatch)
+    trials_dir = tmp_path / "trials"
+
+    cases = [
+        (True, {}, 4),
+        (True, {"snapshots": False}, 4),
+        (False, {"snapshots": True}, 0),
+    ]
+    for index, (flag, nested, expected_steps) in enumerate(cases):
+        nested_copy = dict(nested)
+        result = await sprout.run(
+            HARBOR_SHELL_TASK,
+            model="openai/scripted",
+            trials_dir=trials_dir,
+            store=fake_btrfs_store,
+            snapshots=flag,
+            agent_kwargs=nested,
+        )
+        assert nested == nested_copy
+        listed = await sprout.list_snapshots(result.trial_dir)
+        assert len(listed.snapshots) == expected_steps
+        cfg_kwargs = harness.configs[index].agent.kwargs
+        if flag:
+            assert "snapshots" not in cfg_kwargs
+        else:
+            assert cfg_kwargs["snapshots"] is False
+
+
+async def test_resume_does_not_infer_podman_environment_when_source_omits_environment(
+    tmp_path, monkeypatch, fake_btrfs_store
+):
+    """Regression: ``resume`` does not infer ``PodmanEnvironment`` when source ``config.json`` lacks one."""
+    harness = _FakeTrialHarness(fake_btrfs_store)
+    harness.install(monkeypatch)
+    trials_dir = tmp_path / "trials"
+    source = await sprout.run(
+        HARBOR_SHELL_TASK, model="openai/scripted", trials_dir=trials_dir, store=fake_btrfs_store
+    )
+    cfg_path = source.trial_dir / "config.json"
+    raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    raw.pop("environment")
+    cfg_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+    await sprout.resume(source.trial_dir, step=2, trials_dir=trials_dir)
+
+    assert harness.configs[1].environment.import_path is None

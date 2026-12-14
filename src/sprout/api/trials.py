@@ -56,7 +56,7 @@ async def _execute_trial(config: Any) -> TrialRun:
 
     trial = await Trial.create(config)
     result = await trial.run()
-    trial_dir = Path(config.trials_dir).expanduser().resolve() / str(result.trial_name)
+    trial_dir = (Path(config.trials_dir) / str(result.trial_name)).resolve()
     verifier = result.verifier_result
     rewards = dict(verifier.rewards) if verifier is not None and verifier.rewards is not None else None
     exc = result.exception_info
@@ -97,10 +97,11 @@ async def run(
         raise SproutError(f"task directory not found: {task_path}")
 
     resolved_agent_kwargs = dict(agent_kwargs) if agent_kwargs is not None else {}
+    if resolved_agent_kwargs.get("resume_message_file") is not None:
+        raise InvalidResumeError("resume_message_file needs a resume; use sprout.resume() instead")
+    resolved_agent_kwargs.pop("snapshots", None)
     if snapshots is False:
         resolved_agent_kwargs["snapshots"] = False
-    elif "snapshots" in resolved_agent_kwargs and not _is_bool(resolved_agent_kwargs["snapshots"]):
-        raise SproutError(f"snapshots must be a bool, got {resolved_agent_kwargs['snapshots']!r}")
 
     env_kwargs: dict[str, Any] = {}
     if store is not None:
@@ -221,8 +222,6 @@ async def resume(
     if podman_bin is not None:
         env_kwargs["podman_bin"] = podman_bin
     env_data["kwargs"] = env_kwargs
-    if not env_data.get("import_path") and env_data.get("type") is None:
-        env_data["import_path"] = _PODMAN_ENV_IMPORT
     data["environment"] = env_data
 
     agent_data = dict(data.get("agent") or {})
@@ -252,4 +251,9 @@ async def resume(
         config = TrialConfig.model_validate(data)
     except ValueError as error:
         raise TrialNotFoundError(f"invalid source trial config in {source_dir}: {error}") from error
+    target_dir = (Path(config.trials_dir) / config.trial_name).resolve()
+    if target_dir.is_relative_to(source_dir) or source_dir.is_relative_to(target_dir):
+        raise InvalidResumeError(
+            f"resumed trial directory {target_dir} must not overlap source trial {source_dir}"
+        )
     return await _execute_trial(config)

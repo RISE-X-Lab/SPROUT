@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import sprout
 from sprout._run.journal import JournalWriter, journal_events
 from sprout._run.reap import _pid_alive, parse_duration
 from sprout._run.sweep import journal_snapshots, snapshot_deleter, sweep, sweep_async
@@ -210,3 +211,29 @@ async def test_sweep_async_deletes_snapshots_inside_a_running_event_loop(
         "torn_tail": '{"v": 2, "type": "tool.finished", "output": "cut',
     }
     assert any(call[:2] == ["subvolume", "delete"] for call in fake_btrfs.calls())
+
+
+@pytest.mark.anyio
+async def test_sweep_retry_deletes_remaining_snapshot_after_transient_failure(
+    tmp_path, fake_btrfs: FakeBtrfs, fake_btrfs_store
+):
+    """UC-1/D6 regression: a failed async sweep does not mark the journal swept, so retry deletes it."""
+    journal = podman_journal(tmp_path / "run.jsonl", store=fake_btrfs_store, snapshot_ids=SNAPSHOTS[:1])
+    snapshot_subvolumes(fake_btrfs_store, SNAPSHOTS[0])
+
+    fake_btrfs.fail("delete")
+    first = await sprout.sweep(journal)
+    assert (first.deleted, first.failed, first.already_swept) == (0, 1, False)
+    assert (fake_btrfs_store / "snapshots" / SNAPSHOTS[0]).is_dir()
+    assert journal_snapshots(journal).swept is False
+    assert (await sprout.list_snapshots(journal)).swept is False
+
+    fake_btrfs.fail()
+    second = await sprout.sweep(journal)
+    assert (second.deleted, second.failed, second.already_swept) == (1, 0, False)
+    assert snapshots_left(fake_btrfs_store) == []
+    assert journal_snapshots(journal).swept is True
+
+    third = await sprout.sweep(journal)
+    assert (third.deleted, third.failed, third.already_swept) == (0, 0, True)
+    assert sum(call[:2] == ["subvolume", "delete"] for call in fake_btrfs.calls()) == 2
