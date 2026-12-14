@@ -19,7 +19,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from sprout.gateway.server import GATEWAY_EVENT
+from sprout.gateway.server import GATEWAY_EVENT, LocalReply
 from sprout.run.control import RunControl
 from sprout.run.events import CHECKPOINT_CAPTURED
 from sprout.run.journal import JournalWriter
@@ -30,7 +30,7 @@ _CANCEL_TIMEOUT_S = 10.0
 
 
 class StepCheckpointPolicy:
-    """The ``RequestPolicy`` of a gateway that captures each step. It never changes a request."""
+    """The ``RequestPolicy`` of a gateway that captures each step, and can insert one reply."""
 
     def __init__(
         self,
@@ -39,11 +39,12 @@ class StepCheckpointPolicy:
         take_snapshot: Callable[[str], str | None],
         session_ckpt: str,
         first_step: int = 1,
+        inserted_message: dict[str, Any] | None = None,
     ) -> None:
-        """``take_snapshot`` makes a snapshot with the given name, and returns its id, or None if it failed.
+        """``take_snapshot`` makes a snapshot by name and returns its id, or None if it failed.
 
-        ``session_ckpt`` is the directory in the sandbox where the agent keeps its conversation.
-        ``first_step`` is the number of the first reply: k+1 after a resume from step k."""
+        ``first_step`` is k+1 after a resume from step k. ``inserted_message`` answers the first
+        request locally without calling the provider."""
         #: Its stop cancels the request that the gateway forwards. Only ``close`` requests it.
         self.control = RunControl()
         self._journal = journal
@@ -55,10 +56,12 @@ class StepCheckpointPolicy:
         self._step = first_step - 1
         #: The digest of the latest request, whose reply begins the next step. None before the first one.
         self._latest: str | None = None
+        #: Pending assistant message to return locally for the first model request, then cleared.
+        self._pending_message = inserted_message
         journal.subscribe(self._count_recorded_request)
 
-    def prepare_model_request(self, payload: dict[str, Any], /) -> dict[str, Any]:
-        """Capture the step before this request, and return ``payload`` unchanged.
+    def prepare_model_request(self, payload: dict[str, Any], /) -> dict[str, Any] | LocalReply:
+        """Capture the step before this request, and return ``payload`` or the pending local reply.
 
         Other messages than in the latest request prove that the model replied to it. The same messages
         are a retry, and capture nothing. Raises ``ValueError`` after ``close``."""
@@ -71,11 +74,19 @@ class StepCheckpointPolicy:
                 self._capture(final=False)
             self._latest = digest
             self._open_requests += 1
+            if self._pending_message is not None:
+                message, self._pending_message = self._pending_message, None
+                return LocalReply(message=message)
         return payload
 
     def capture_final(self) -> None:
         """Capture the last step. Call it once, after the agent exited without an error."""
         with self._lock:
+            if self._pending_message is not None:
+                raise ValueError(
+                    "the assistant message was not inserted: the agent sent no model request "
+                    "(resuming from the final step of a finished conversation is not supported)"
+                )
             if self._latest is not None:
                 self._capture(final=True)
 
@@ -89,7 +100,7 @@ class StepCheckpointPolicy:
             self._lock.wait_for(lambda: self._open_requests == 0, timeout=_CANCEL_TIMEOUT_S)
 
     def _count_recorded_request(self, record: dict[str, Any]) -> None:
-        """The gateway writes one record for each request that it forwarded, also for a failed one."""
+        """The gateway writes one record for each forwarded, failed, or locally answered request."""
         if record["type"] == GATEWAY_EVENT:
             with self._lock:
                 self._open_requests -= 1
