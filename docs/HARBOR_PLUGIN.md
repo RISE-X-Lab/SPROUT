@@ -121,10 +121,13 @@ Sprout reads and validates the file on the host before installing OpenHands, and
   ```
 
   Sprout extracts `"content"` unchanged (no strip, no second JSON parse) and uploads only its
-  UTF-8 bytes into the sandbox. OpenHands delivers that text once as one user message directly
-  after the history of step k, and can wake a conversation that was finished at its final step.
-  Extra keys besides `"role"` and `"content"` (such as `"name"`) are not refused; only `"content"`
-  is delivered to the agent.
+  UTF-8 bytes into the sandbox. OpenHands adds that turn once as one user message directly after
+  the history of step k, and can wake a conversation that was finished at its final step. When
+  `"content"` contains any visible character, the entire text (including leading/trailing
+  whitespace and `\r\n`) reaches the model unchanged; when `"content"` contains only whitespace,
+  Sprout still uploads the original bytes and OpenHands saves them in the user event, but
+  OpenHands SDK sends an empty string to the model. Extra keys besides `"role"` and `"content"`
+  (such as `"name"`) are not refused; only `"content"` is delivered to the agent.
 
 - **`"role": "assistant"`**: holds `"role": "assistant"`, `"content"`, and optional `"tool_calls"`.
   When `"tool_calls"` is present, it must be a list of objects, each with a non-empty `"id"`,
