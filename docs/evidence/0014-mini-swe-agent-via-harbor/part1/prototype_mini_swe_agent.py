@@ -166,14 +166,18 @@ def scripted_chat_server(replies: list[dict[str, Any]]) -> Iterator[ChatServer]:
         thread.join(timeout=5)
 
 
-def bash_reply(*commands: str, content: str = "Running command.") -> dict[str, Any]:
+def bash_reply(
+    *commands: str,
+    content: str = "Running command.",
+    ids: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     calls = [
         {
-            "id": None,
+            "id": ids[idx] if ids is not None else None,
             "type": "function",
             "function": {"name": "bash", "arguments": json.dumps({"command": cmd})},
         }
-        for cmd in commands
+        for idx, cmd in enumerate(commands)
     ]
     return {
         "id": "chatcmpl-proto",
@@ -508,6 +512,14 @@ class Harness:
     async def start_env(self, env: PodmanEnvironment) -> PodmanEnvironment:
         await env.start(force_build=False)
         self.active_envs.append(env)
+        workdir = env.task_env_config.workdir
+        if workdir and not env.snapshot:
+            qwd = shlex.quote(workdir)
+            await env.exec(
+                f"[ -d {qwd} ] || (mkdir -p {qwd} && chmod 777 {qwd})",
+                cwd="/",
+                user="root",
+            )
         return env
 
     async def stop_env(self, env: PodmanEnvironment) -> None:
@@ -545,9 +557,6 @@ class Harness:
         )
         await self.start_env(env)
         try:
-            if workdir and not snapshot:
-                qwd = shlex.quote(workdir)
-                await env.exec(f"[ -d {qwd} ] || (mkdir -p {qwd} && chmod 777 {qwd})", user="root")
             with scripted_chat_server(replies) as upstream:
                 agent = ProtoSproutMiniSweAgent(
                     logs_dir=trial_paths.agent_dir,
@@ -663,6 +672,24 @@ async def check_1_install_shim_nonroot(harness: Harness) -> dict[str, Any]:
         await agent_root_2.setup(env_root)
         print(f"installed_fresh (2nd setup, same version): {agent_root_2.installed_fresh}")
         assert agent_root_2.installed_fresh is False, "expected 2nd setup to skip uv tool install"
+
+        # Probe version-change behavior on an already-installed snapshot (Part 2 design check):
+        # Test Harbor's exact `uv tool install mini-swe-agent==2.4.5 ...` after removing our shim.
+        probe_rm = await env_root.exec(
+            'grep -q run_mini_swe_agent.py "$HOME/.local/bin/mini-swe-agent" 2>/dev/null '
+            '&& rm -f "$HOME/.local/bin/mini-swe-agent" && echo "shim_removed=yes" || echo "shim_removed=no"'
+        )
+        probe_chg = await env_root.exec(
+            f"{UV_ENV_PREFIX} uv tool install mini-swe-agent==2.4.5 --with litellm --with orjson --with fastapi"
+        )
+        print(
+            f"version-change probe (2.4.6 -> 2.4.5 without uv uninstall): "
+            f"{probe_rm.stdout.strip()}, rc={probe_chg.return_code}"
+        )
+        if probe_chg.stdout.strip():
+            print("  stdout: " + " | ".join(probe_chg.stdout.strip().splitlines()[-3:]))
+        if probe_chg.stderr.strip():
+            print("  stderr: " + " | ".join(probe_chg.stderr.strip().splitlines()[-3:]))
         results["1A_root"] = "PASS"
     finally:
         await harness.stop_env(env_root)
@@ -766,10 +793,10 @@ async def check_2_per_step_snapshots(harness: Harness) -> TrialRun:
     """Check 2: state.json is written into each step's btrfs snapshot before the next request."""
     print("\n=== CHECK 2: Per-step state.json persisted in btrfs snapshots before next gateway request ===")
     replies = [
-        bash_reply("echo line-1 >> log.txt", content="Step 1: write line-1."),
-        bash_reply("echo line-2 >> log.txt", content="Step 2: write line-2."),
-        bash_reply("echo line-3 >> log.txt", content="Step 3: write line-3."),
-        bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", content="Step 4: submit."),
+        bash_reply("echo line-1 >> log.txt", content="Step 1: write line-1.", ids=("call-1",)),
+        bash_reply("echo line-2 >> log.txt", content="Step 2: write line-2.", ids=("call-2",)),
+        bash_reply("echo line-3 >> log.txt", content="Step 3: write line-3.", ids=("call-3",)),
+        bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", content="Step 4: submit.", ids=("call-4",)),
     ]
     run = await harness.run_trial("c2_source", replies, image=BASE_IMAGE, workdir="/app")
 
@@ -815,11 +842,19 @@ async def check_2_per_step_snapshots(harness: Harness) -> TrialRun:
         assert stats["api_calls"] == step
         if step < 4:
             assert roles[-1] == "tool", f"step-{step} expected last role 'tool', got {roles}"
-            # Verify state.json messages match what was sent as request (step+1) once `extra` is stripped!
-            stripped = [{k: v for k, v in m.items() if k != "extra"} for m in msgs]
-            assert stripped == run.requests[step]["messages"], (
-                f"step-{step} state.json messages differ from request {step + 1}"
-            )
+            wire_msgs = run.requests[step]["messages"]
+            assert len(msgs) == len(wire_msgs), f"step-{step} msg count {len(msgs)} != wire {len(wire_msgs)}"
+            wire_stripped_keys: set[str] = set()
+            for idx, (saved_m, wire_m) in enumerate(zip(msgs, wire_msgs, strict=True)):
+                saved_clean = {k: v for k, v in saved_m.items() if k != "extra"}
+                wire_stripped_keys |= set(saved_clean) - set(wire_m)
+                for field_name in ("role", "content", "tool_call_id", "tool_calls"):
+                    assert saved_clean.get(field_name) == wire_m.get(field_name), (
+                        f"step-{step} msg[{idx}].{field_name} mismatch: "
+                        f"saved={saved_clean.get(field_name)!r} wire={wire_m.get(field_name)!r}"
+                    )
+            if wire_stripped_keys:
+                print(f"    (LiteLLM wire-stripped keys vs state.json: {sorted(wire_stripped_keys)})")
         else:
             assert roles[-3:] == ["assistant", "tool", "exit"], f"step-4 tail roles: {roles[-3:]}"
             assert msgs[-1]["extra"]["exit_status"] == "Submitted"
@@ -858,8 +893,8 @@ async def check_3_direct_resume_parity(harness: Harness, source: TrialRun) -> No
     before_digests = _snapshot_digest(step2_dir, tracked_files)
 
     replies = [
-        bash_reply("echo line-3 >> log.txt", content="Step 3: write line-3."),
-        bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", content="Step 4: submit."),
+        bash_reply("echo line-3 >> log.txt", content="Step 3: write line-3.", ids=("call-3",)),
+        bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", content="Step 4: submit.", ids=("call-4",)),
     ]
     resumed = await harness.run_trial(
         "c3_resume_step2",
@@ -1126,7 +1161,69 @@ async def check_5_ended_final_step(harness: Harness, source: TrialRun) -> None:
     print("CHECK 5 RESULT: PASS")
 
 
-async def run_selected(checks: list[int], store: Path) -> int:
+CHECK_FILES = {
+    1: "check-01-install-shim-nonroot.txt",
+    2: "check-02-per-step-snapshots.txt",
+    3: "check-03-resume-parity.txt",
+    4: "check-04-local-reply-bash-format-error.txt",
+    5: "check-05-ended-final-step.txt",
+}
+
+
+class _TeeStdout:
+    """Tee live stdout to both the terminal and a sanitized in-memory buffer."""
+
+    def __init__(self, wrapped: Any, *, tmp_root: Path | None = None) -> None:
+        self._wrapped = wrapped
+        self._tmp_root = tmp_root
+        self.chunks: list[str] = []
+
+    def write(self, data: str) -> int:
+        self.chunks.append(sanitize(data, tmp_root=self._tmp_root))
+        return int(self._wrapped.write(data))
+
+    def flush(self) -> None:
+        self._wrapped.flush()
+
+    def text(self) -> str:
+        return "".join(self.chunks)
+
+
+@contextmanager
+def _capture_check(
+    evidence_dir: Path | None,
+    check_num: int,
+    *,
+    header: str,
+    cmd_display: str,
+    tmp_root: Path,
+) -> Iterator[None]:
+    if evidence_dir is None:
+        yield
+        return
+    tee = _TeeStdout(sys.stdout, tmp_root=tmp_root)
+    old_stdout = sys.stdout
+    sys.stdout = tee  # type: ignore[assignment]
+    rc = 0
+    try:
+        yield
+    except BaseException:
+        rc = 1
+        raise
+    finally:
+        sys.stdout = old_stdout
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        out_path = evidence_dir / CHECK_FILES[check_num]
+        body = (
+            f"# Command: {cmd_display}\n"
+            f"# Exit code: {rc}\n\n"
+            f"{header}\n"
+            f"{tee.text().lstrip()}"
+        )
+        out_path.write_text(body, encoding="utf-8")
+
+
+async def run_selected(checks: list[int], store: Path, evidence_dir: Path | None = None) -> int:
     resolved_store = store.expanduser().resolve()
     before = _store_inventory(resolved_store)
     podman_ver = subprocess.run(
@@ -1135,41 +1232,67 @@ async def run_selected(checks: list[int], store: Path) -> int:
     btrfs_ver = subprocess.run(
         ["btrfs", "--version"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    print(f"Environment: {podman_ver} | {btrfs_ver} | store={sanitize(str(resolved_store))}")
-    print(f"Pre-existing snapshots (untouched): {sorted(before['snapshots'])}")
+    env_line = f"Environment: {podman_ver} | {btrfs_ver} | store={sanitize(str(resolved_store))}"
+    pre_line = f"Pre-existing snapshots (untouched): {sorted(before['snapshots'])}"
+    header = f"{env_line}\n{pre_line}"
+    print(env_line)
+    print(pre_line)
+
+    check_arg = "1" if checks == [1] else ("2-5" if checks == [2, 3, 4, 5] else ",".join(map(str, checks)))
+    cmd_display = (
+        f"python3 docs/evidence/0014-mini-swe-agent-via-harbor/part1/prototype_mini_swe_agent.py "
+        f"--check {check_arg}"
+    )
 
     with tempfile.TemporaryDirectory(prefix="sprout-proto-0014-") as tmp:
         tmp_root = Path(tmp)
         harness = Harness(resolved_store, tmp_root)
         try:
             if 1 in checks:
-                await check_1_install_shim_nonroot(harness)
+                with _capture_check(evidence_dir, 1, header=header, cmd_display=cmd_display, tmp_root=tmp_root):
+                    await check_1_install_shim_nonroot(harness)
 
             need_source = any(c in checks for c in (2, 3, 4, 5))
             source: TrialRun | None = None
             if need_source:
-                source = await check_2_per_step_snapshots(harness)
+                with _capture_check(evidence_dir, 2, header=header, cmd_display=cmd_display, tmp_root=tmp_root):
+                    source = await check_2_per_step_snapshots(harness)
             if 3 in checks:
                 assert source is not None
-                await check_3_direct_resume_parity(harness, source)
+                with _capture_check(evidence_dir, 3, header=header, cmd_display=cmd_display, tmp_root=tmp_root):
+                    await check_3_direct_resume_parity(harness, source)
             if 4 in checks:
                 assert source is not None
-                await check_4_local_reply_bash_and_format_error(harness, source)
+                with _capture_check(evidence_dir, 4, header=header, cmd_display=cmd_display, tmp_root=tmp_root):
+                    await check_4_local_reply_bash_and_format_error(harness, source)
             if 5 in checks:
                 assert source is not None
-                await check_5_ended_final_step(harness, source)
+                with _capture_check(evidence_dir, 5, header=header, cmd_display=cmd_display, tmp_root=tmp_root):
+                    await check_5_ended_final_step(harness, source)
         finally:
             await harness.cleanup()
 
     after = _store_inventory(resolved_store)
     deltas = {k: sorted(after[k] - before[k]) for k in before}
     missing = {k: sorted(before[k] - after[k]) for k in before}
-    print("\n=== STORE & PODMAN CLEANUP CHECK ===")
-    print(f"added leftovers: {deltas}")
-    print(f"removed pre-existing items: {missing}")
+    cleanup_lines = [
+        "",
+        "=== STORE & PODMAN CLEANUP CHECK ===",
+        f"added leftovers: {deltas}",
+        f"removed pre-existing items: {missing}",
+    ]
+    for line in cleanup_lines:
+        print(line)
     assert all(not v for v in deltas.values()), f"leftovers remain: {deltas}"
     assert all(not v for v in missing.values()), f"pre-existing items removed: {missing}"
-    print("CLEANUP RESULT: PASS (0 leftovers, all bases & pre-existing snapshots intact)")
+    ok_line = "CLEANUP RESULT: PASS (0 leftovers, all bases & pre-existing snapshots intact)"
+    print(ok_line)
+    if evidence_dir is not None:
+        footer = "\n".join([*cleanup_lines, ok_line, ""])
+        for check_num in checks:
+            out_path = evidence_dir / CHECK_FILES[check_num]
+            if out_path.is_file():
+                out_path.write_text(out_path.read_text(encoding="utf-8") + footer, encoding="utf-8")
     return 0
 
 
@@ -1202,9 +1325,15 @@ def main() -> int:
         default=str(Path.home() / "sprout-btrfs"),
         help="Path to btrfs store (default: ~/sprout-btrfs)",
     )
+    parser.add_argument(
+        "--evidence-dir",
+        default=None,
+        help="Optional directory to write verbatim per-check output logs",
+    )
     args = parser.parse_args()
     checks = parse_checks(args.check)
-    return asyncio.run(run_selected(checks, Path(args.store)))
+    evidence_dir = Path(args.evidence_dir) if args.evidence_dir else None
+    return asyncio.run(run_selected(checks, Path(args.store), evidence_dir=evidence_dir))
 
 
 if __name__ == "__main__":
