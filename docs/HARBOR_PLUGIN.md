@@ -111,6 +111,58 @@ Sprout does not strip, parse, write or select the text. The message comes from a
 Harbor strips the value of an option and parses it as JSON. A message also continues a
 conversation that was finished. Without a resume, the option raises `ValueError`.
 
+### Insert an assistant message
+
+To insert one assistant reply as step k+1 on a resume without calling the model for that turn,
+write one OpenAI Chat Completions assistant message JSON object to a UTF-8 file on this host and
+add this option to the command of step 2:
+
+```bash
+--agent-kwarg resume_assistant_message_file=<path of the file on this host>
+```
+
+The file must hold one JSON object with `"role": "assistant"`, `"content"`, and optional
+`"tool_calls"`. When `"tool_calls"` is present, it must be a list of objects, each with a
+non-empty `"id"`, `"type": "function"`, and `"function"` containing a non-empty `"name"` (plus
+`"arguments"` as a JSON string):
+
+```json
+{
+  "role": "assistant",
+  "content": "Check the log first.",
+  "tool_calls": [
+    {
+      "id": "call_inserted_1",
+      "type": "function",
+      "function": {
+        "name": "terminal",
+        "arguments": "{\"command\": \"echo inserted >> log.txt\"}"
+      }
+    }
+  ]
+}
+```
+
+Sprout reads and validates the file on the host before installing OpenHands and never copies it
+into the sandbox. The gateway answers request k+1 locally with `choices[0].message` equal to the
+file's JSON object unchanged (zero upstream calls, zero tokens, and one `gateway.request` record
+with `status: "inserted"`):
+
+- **With `tool_calls`**: the gateway returns `finish_reason: "tool_calls"`. OpenHands executes
+  each tool call as step k+1, Sprout captures step k+1's snapshot when request k+2 arrives, and
+  request k+2 goes to the model with step k's history, the inserted message, and its tool results.
+- **Without `tool_calls`** (text-only, or `"tool_calls": []`): the gateway returns
+  `finish_reason: "stop"` with zero upstream calls. OpenHands treats it as a normal final reply
+  and ends the run, Sprout captures step k+1 as the final snapshot, and Harbor runs the verifier.
+- **From the final step of a finished conversation**: OpenHands exits without sending a model
+  request, so the assistant message is never inserted. Sprout raises `ValueError` after the agent
+  exits and the trial fails without running the verifier (use `resume_message_file` to wake a
+  finished conversation).
+- **Mutually exclusive with `resume_message_file`**: pass at most one of `resume_message_file`
+  and `resume_assistant_message_file` per resume. Passing both, passing
+  `resume_assistant_message_file` without a resume, or passing an invalid JSON file raises
+  `ValueError` before OpenHands is installed.
+
 ### What a resume does not restore
 
 - **Processes.** A snapshot holds files and the conversation. It holds no background process and
@@ -242,11 +294,18 @@ Each other instruction, such as `ENV`, `WORKDIR` or `USER`, and a second `FROM`,
 - a task with `[[steps]]`, in a new trial and in a resume
 - an agent phase without a network
 - a `resume_message_file` without a resume
+- a `resume_assistant_message_file` without a resume, with invalid JSON or shape (not one JSON
+  object, `role` other than `"assistant"`, or a tool call missing `id`, `type: "function"`, or
+  `function.name`), or together with `resume_message_file`
+- a `resume_assistant_message_file` when resuming from the final step of a finished conversation
+  (the agent sends zero model requests, so the message is never inserted and the trial fails
+  without running the verifier)
 - no `LLM_BASE_URL`
 
 Harbor gives the agent its environment only after the start. So these errors come after the
-sandbox starts. Each one except the last comes before the installation of OpenHands. The limit on
-`[[steps]]` is only for this agent. Other agents can run such a task in `PodmanEnvironment`.
+sandbox starts. Each one except `LLM_BASE_URL` and the final-step assistant-message check comes
+before the installation of OpenHands. The limit on `[[steps]]` is only for this agent. Other
+agents can run such a task in `PodmanEnvironment`.
 
 ## Validate
 
@@ -294,4 +353,5 @@ The tests check these behaviors:
   Harbor's `oracle` and `nop` trials, which must score 1 and 0 and leave nothing behind. It checks
   an image whose `USER` is not root and the phase network policy too.
 - `tests/harbor/test_openhands.py` runs the OpenHands runner of the sandbox on the host, with the
-  real SDK. It checks the first model request after a resume, and each byte of an added message.
+  real SDK. It checks the first model request after a resume, each byte of an added user message,
+  and locally inserted assistant messages (with tool calls, text-only, and at the final step).

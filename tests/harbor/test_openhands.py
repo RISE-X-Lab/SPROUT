@@ -640,6 +640,7 @@ class Run:
     trajectory: dict[str, Any]
     snapshots: Path
     log: list[str]
+    journal: list[dict[str, Any]]
 
 
 class Runner:
@@ -652,7 +653,14 @@ class Runner:
         )
         shutil.copy(Path(openhands.__file__).with_name("openhands_runner.py"), root / "run_agent.py")
 
-    def run(self, replies: list[Any], *, snapshot: Path | None = None, message: str | None = None) -> Run:
+    def run(
+        self,
+        replies: list[Any],
+        *,
+        snapshot: Path | None = None,
+        message: str | None = None,
+        inserted_message: dict[str, Any] | None = None,
+    ) -> Run:
         """Run on an empty disk, or on ``snapshot`` at the path where it was taken, as a sandbox does."""
         output = Path(tempfile.mkdtemp(prefix="run-", dir=self._root))
         disk = self._root / "disk"
@@ -678,39 +686,44 @@ class Runner:
                 take_snapshot=take_snapshot,
                 session_ckpt="conversation",
                 first_step=int(snapshot.name.removeprefix("step-")) + 1 if snapshot else 1,
+                inserted_message=inserted_message,
             )
             with GatewayServer(table, journal=journal, request_policy=policy) as gateway:
-                environment = {
-                    "PATH": os.environ["PATH"],
-                    "HOME": str(disk / "home"),
-                    "TMUX_TMPDIR": str(output),
-                    "LLM_MODEL": "openai/scripted",
-                    "LLM_API_KEY": table.mint("agent", run_id=journal.run_id).token,
-                    "LLM_BASE_URL": gateway.base_url + "/v1",
-                    "SPROUT_PERSISTENCE_DIR": str(disk / "conversation"),
-                    **variables,
-                }
-                command = [
-                    str(self._python), str(self._root / "run_agent.py"),
-                    "--instruction", INSTRUCTION,
-                    "--logs-dir", str(output),
-                    "--trajectory-path", str(output / "trajectory.json"),
-                ]  # fmt: skip
-                done = subprocess.run(
-                    command,
-                    cwd=disk / "workspace",
-                    env=environment,
-                    capture_output=True,
-                    text=True,
-                    timeout=180,
-                )
-            assert done.returncode == 0, done.stdout + done.stderr
-            policy.capture_final()
+                try:
+                    environment = {
+                        "PATH": os.environ["PATH"],
+                        "HOME": str(disk / "home"),
+                        "TMUX_TMPDIR": str(output),
+                        "LLM_MODEL": "openai/scripted",
+                        "LLM_API_KEY": table.mint("agent", run_id=journal.run_id).token,
+                        "LLM_BASE_URL": gateway.base_url + "/v1",
+                        "SPROUT_PERSISTENCE_DIR": str(disk / "conversation"),
+                        **variables,
+                    }
+                    command = [
+                        str(self._python), str(self._root / "run_agent.py"),
+                        "--instruction", INSTRUCTION,
+                        "--logs-dir", str(output),
+                        "--trajectory-path", str(output / "trajectory.json"),
+                    ]  # fmt: skip
+                    done = subprocess.run(
+                        command,
+                        cwd=disk / "workspace",
+                        env=environment,
+                        capture_output=True,
+                        text=True,
+                        timeout=180,
+                    )
+                    assert done.returncode == 0, done.stdout + done.stderr
+                    policy.capture_final()
+                finally:
+                    policy.close()
         return Run(
             requests=model.requests,
             trajectory=json.loads((output / "trajectory.json").read_text()),
             snapshots=output / "snapshots",
             log=(disk / "workspace" / "log.txt").read_text().splitlines(),
+            journal=read_journal(output / "trajectory.jsonl"),
         )
 
 
@@ -783,6 +796,76 @@ def test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step(runn
         assert history[-1]["role"] == "assistant"
     assert (added["role"], text_of(added)) == ("user", message)
     assert resumed.log == [f"line-{n}" for n in range(1, min(step, 3) + 1)]
+    assert files_below(snapshot) == before
+
+
+@pytest.mark.slow
+def test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step(runner, first):
+    """UC-8 (C6): an inserted assistant tool call executes once as step 3 without calling the model."""
+    snapshot = first.snapshots / "step-2"
+    before = files_below(snapshot)
+
+    resumed = runner.run([last_reply()], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+
+    [request] = resumed.requests
+    *history, inserted_msg, tool_result = request["messages"]
+    assert history == first.requests[2]["messages"]
+    assert inserted_msg["role"] == "assistant"
+    assert text_of(inserted_msg) == ASSISTANT_TOOL_CALL["content"]
+    [call] = inserted_msg["tool_calls"]
+    assert (call["id"], call["type"], call["function"]["name"]) == ("call_inserted_1", "function", "terminal")
+    assert json.loads(call["function"]["arguments"]) == {"command": "echo inserted >> log.txt"}
+    assert (tool_result["role"], tool_result["tool_call_id"]) == ("tool", "call_inserted_1")
+    assert resumed.log == ["line-1", "line-2", "inserted"]
+    assert called_tools(resumed.trajectory) == [*called_tools(first.trajectory)[:2], "call_inserted_1"]
+    assert sorted(p.name for p in resumed.snapshots.iterdir()) == ["step-3", "step-4"]
+    step3_log = (resumed.snapshots / "step-3" / "workspace" / "log.txt").read_text().splitlines()
+    assert step3_log == ["line-1", "line-2", "inserted"]
+    checkpoints = [r for r in resumed.journal if r["type"] == "checkpoint.captured"]
+    assert [(c["step"], c["snapshot_id"], c["captured"], c["final"]) for c in checkpoints] == [
+        (3, "step-3", True, False),
+        (4, "step-4", True, True),
+    ]
+    gateway_records = [r for r in resumed.journal if r["type"] == "gateway.request"]
+    assert len(gateway_records) == 2
+    assert (gateway_records[0]["status"], gateway_records[0]["usage"]) == ("inserted", Usage().as_dict())
+    assert gateway_records[1]["status"] == "ok"
+    assert files_below(snapshot) == before
+
+
+@pytest.mark.slow
+def test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_model_call(runner, first):
+    """UC-8 (C7): a text-only assistant message ends the run at step 3 with zero upstream calls."""
+    snapshot = first.snapshots / "step-2"
+    before = files_below(snapshot)
+
+    resumed = runner.run([], snapshot=snapshot, inserted_message={"role": "assistant", "content": "Done."})
+
+    assert resumed.requests == []
+    assert resumed.log == ["line-1", "line-2"]
+    assert called_tools(resumed.trajectory) == called_tools(first.trajectory)[:2]
+    assert sorted(p.name for p in resumed.snapshots.iterdir()) == ["step-3"]
+    [checkpoint] = [r for r in resumed.journal if r["type"] == "checkpoint.captured"]
+    assert (checkpoint["step"], checkpoint["snapshot_id"], checkpoint["captured"], checkpoint["final"]) == (
+        3,
+        "step-3",
+        True,
+        True,
+    )
+    [gateway_record] = [r for r in resumed.journal if r["type"] == "gateway.request"]
+    assert (gateway_record["status"], gateway_record["usage"]) == ("inserted", Usage().as_dict())
+    assert files_below(snapshot) == before
+
+
+@pytest.mark.slow
+def test_a_resume_from_the_final_step_with_an_assistant_message_fails(runner, first):
+    """UC-8 (C8): resuming a finished final step with an assistant message raises ValueError."""
+    snapshot = first.snapshots / "step-4"
+    before = files_below(snapshot)
+
+    with pytest.raises(ValueError, match="not inserted"):
+        runner.run([], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+
     assert files_below(snapshot) == before
 
 
