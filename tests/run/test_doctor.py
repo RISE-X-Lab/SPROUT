@@ -1,4 +1,4 @@
-"""``sprout.run.doctor``: the checks of the host that runs Podman sandboxes.
+"""``sprout._run.doctor``: the checks of the host that runs Podman sandboxes.
 
 The podman is a shell script in the test's ``bin`` directory, and the store is a directory that the
 fake ``btrfs`` and ``findmnt`` of ``tests/support`` accept. Only the keyring check reads the host,
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from sprout.run.doctor import Check, HostReport, host_report
+from sprout._run.doctor import Check, HostReport, host_report
 
 PODMAN_VERSION = "#!/bin/sh\necho 'podman version 9.9.9'\n"
 

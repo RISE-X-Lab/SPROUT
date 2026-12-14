@@ -1,4 +1,4 @@
-"""``sprout.run.sweep`` and ``sprout.run.reap`` helpers: Podman snapshot sweeps and duration/pid checks."""
+"""``sprout._run.sweep`` and ``sprout._run.reap`` helpers: Podman snapshot sweeps and duration/pid checks."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from sprout.run.journal import JournalWriter, journal_events
-from sprout.run.reap import _pid_alive, parse_duration
-from sprout.run.sweep import journal_snapshots, snapshot_deleter, sweep
+from sprout._run.journal import JournalWriter, journal_events
+from sprout._run.reap import _pid_alive, parse_duration
+from sprout._run.sweep import journal_snapshots, snapshot_deleter, sweep, sweep_async
 from tests.support.tools import FakeBtrfs, FakeFindmnt
 
 SANDBOX = "sprout-000000000009"
@@ -180,3 +180,33 @@ def test_pid_alive_distinguishes_live_dead_and_unknown_pids():
     assert _pid_alive(os.getpid()) is True
     assert _pid_alive(DEAD_PID) is False
     assert _pid_alive(None) is True
+
+
+@pytest.mark.anyio
+async def test_sweep_async_deletes_snapshots_inside_a_running_event_loop(
+    tmp_path, fake_btrfs: FakeBtrfs, fake_btrfs_store
+):
+    """C8: ``sweep_async`` awaits btrfs deletion on the active loop and preserves torn journal tails."""
+    journal = podman_journal(tmp_path / "run.jsonl", store=fake_btrfs_store, snapshot_ids=SNAPSHOTS)
+    snapshot_subvolumes(fake_btrfs_store, *SNAPSHOTS[:2])
+    with journal.open("a") as stream:
+        stream.write('{"v": 2, "type": "tool.finished", "output": "cut')
+
+    found = journal_snapshots(journal)
+    counts = await sweep_async(found, fake_btrfs_store)
+
+    assert counts == (3, 0)
+    assert snapshots_left(fake_btrfs_store) == []
+    assert journal_snapshots(journal).swept is True
+    assert last_record(journal) == {
+        "v": 2,
+        "type": "snapshots.swept",
+        "seq": 5,
+        "run_id": "sweep",
+        "agent_id": "sweep",
+        "backend": "podman",
+        "deleted": 3,
+        "failed": 0,
+        "torn_tail": '{"v": 2, "type": "tool.finished", "output": "cut',
+    }
+    assert any(call[:2] == ["subvolume", "delete"] for call in fake_btrfs.calls())

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from sprout.gateway.auth import bearer_key
 
 if TYPE_CHECKING:
-    from sprout.run.events import Usage
+    from sprout._run.events import Usage
 
 DEFAULT_ROUTE = "default"
 

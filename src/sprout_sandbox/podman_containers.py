@@ -11,7 +11,7 @@ first command already runs offline. :meth:`PodmanPool.set_network` connects or d
 sandbox in about a tenth of a second.
 
 Each container and each network carries ``sprout.managed=1``, ``sprout.store=<store>`` and
-``sprout.pid=<pid>``. ``sprout.run.reap.PodmanClient`` finds a leaked one by these labels and removes
+``sprout.pid=<pid>``. ``sprout._run.reap.PodmanClient`` finds a leaked one by these labels and removes
 it in the order that :meth:`PodmanContainers.discard` uses. Measurements: ``docs/HARBOR_PLUGIN.md``.
 """
 

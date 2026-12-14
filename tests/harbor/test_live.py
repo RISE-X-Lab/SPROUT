@@ -28,10 +28,10 @@ pytest.importorskip("harbor", reason="install the harbor extra: pip install -e '
 from harbor.models.task.config import EnvironmentConfig, NetworkMode, NetworkPolicy  # noqa: E402
 from harbor.models.trial.paths import TrialPaths  # noqa: E402
 
+from sprout._run.journal import read_journal  # noqa: E402
+from sprout._run.sweep import journal_snapshots  # noqa: E402
 from sprout.harbor import PodmanEnvironment  # noqa: E402
 from sprout.harbor.environment import PERSISTENCE_DIR  # noqa: E402
-from sprout.run.journal import read_journal  # noqa: E402
-from sprout.run.sweep import journal_snapshots  # noqa: E402
 from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
 from tests.sprout_sandbox.harbor_trials import (  # noqa: E402
     harbor_reward,

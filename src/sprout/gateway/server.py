@@ -25,15 +25,15 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 
+from sprout._run.events import Usage
 from sprout.gateway.completions import choice_error_status
 from sprout.gateway.routing import ModelRoute, RoutingTable, SlotToken
-from sprout.run.events import Usage
 
 if TYPE_CHECKING:
     import httpx
 
-    from sprout.run.control import RunControl
-    from sprout.run.journal import JournalWriter
+    from sprout._run.control import RunControl
+    from sprout._run.journal import JournalWriter
 
 CHAT_PATH = "/v1/chat/completions"
 
@@ -343,7 +343,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
     def _forward(
         self, route: ModelRoute, body: bytes, token: SlotToken, requested_model: object, key: str | None
     ) -> None:
-        from sprout.run.control import post
+        from sprout._run.control import post
 
         url = route.base_url.rstrip("/") + CHAT_PATH
         policy = self._gateway.request_policy

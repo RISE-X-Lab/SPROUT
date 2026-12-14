@@ -1,6 +1,6 @@
 """The append-only JSONL journal of a run, and its readers.
 
-Each record is one line: the envelope of :mod:`sprout.run.events` and the event's
+Each record is one line: the envelope of :mod:`sprout._run.events` and the event's
 payload. ``seq`` increases by one for each record, ``ts`` is RFC 3339 UTC, and each line is
 flushed when it is written.
 
@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sprout.run.events import JOURNAL_SCHEMA_VERSION, TOOL_STARTED
+from sprout._run.events import JOURNAL_SCHEMA_VERSION, TOOL_STARTED
 
 
 def new_run_id() -> str:

@@ -47,10 +47,10 @@ def test_a_property_counts_as_a_method_of_the_class():
     [
         (__name__, "Settings", ["timeout_s", "retries"], "tests.ops.test_ci_check.Settings field retries"),
         (
-            "sprout.run.events",
+            "sprout._run.events",
             "Usage",
             ["input_tokens", "label"],
-            "sprout.run.events.Usage field label",
+            "sprout._run.events.Usage field label",
         ),
     ],
     ids=["pydantic-model", "dataclass"],

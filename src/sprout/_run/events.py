@@ -3,7 +3,7 @@
 One append-only stream holds the whole trajectory of a run: what the agent said, its tool
 calls, its turns and session, and the checkpoints that pair them.
 
-:class:`~sprout.run.journal.JournalWriter` adds this envelope to each event::
+:class:`~sprout._run.journal.JournalWriter` adds this envelope to each event::
 
     {"v": 2, "type": "<event type>", "ts": "...Z", "seq": N,
      "run_id": ..., "agent_id": ..., "sandbox_id": ..., **payload}
@@ -58,7 +58,7 @@ SNAPSHOT_MEMORY = "snapshot.memory"  # {step, turn_id, snapshot_id, captured, af
 
 # --- sandbox ---------------------------------------------------------------
 
-#: The sandbox this run owns and the backend that made it. ``sprout.run.sweep`` reads
+#: The sandbox this run owns and the backend that made it. ``sprout._run.sweep`` reads
 #: ``backend`` and ``store`` to delete the run's snapshots where they live.
 SANDBOX_CREATED = "sandbox.created"  # {sandbox_id, backend, image, store?}
 
