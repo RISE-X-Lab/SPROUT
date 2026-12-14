@@ -13,6 +13,6 @@ agent, the gateway gives a run these properties:
 """
 
 from sprout.gateway.routing import ModelRoute, RoutingTable, SlotToken
-from sprout.gateway.server import GatewayServer
+from sprout.gateway.server import GatewayServer, LocalReply
 
-__all__ = ["ModelRoute", "RoutingTable", "SlotToken", "GatewayServer"]
+__all__ = ["ModelRoute", "RoutingTable", "SlotToken", "GatewayServer", "LocalReply"]
