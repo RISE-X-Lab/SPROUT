@@ -1,0 +1,153 @@
+Code commit: 200b42e4ca78d79b6902900f6bbef4e59e8000a4 (branch: feat/0017-resume-message-one-json-file)
+Constraint: ADR-0017 C3 (UC-1, errors before start: all 26 invalid/non-resume cases raise ValueError before OpenHands installation with zero openhands execs, no trajectory.jsonl, and verifier_result=None)
+
+1. Real Harbor Trial.run() outputs across all 26 C3 cases:
+
+$ PYTHONPATH=src:. python3 - <<'PY'
+import asyncio
+import json
+import tempfile
+from pathlib import Path
+import pytest
+from sprout.harbor import openhands
+from tests.harbor.test_openhands import _seed_snapshot, trial_result
+from tests.support.paths import HARBOR_SHELL_TASK
+from tests.support.tools import FakePodman, _install
+
+CASES = [
+    ("without-resume", json.dumps({"role": "user", "content": "Go on."}).encode("utf-8"), False),
+    ("missing-file", None, True),
+    ("invalid-utf8", b"\xff\xfe", True),
+    ("invalid-json", b"{not json", True),
+    ("json-nan", b'{"role": "assistant", "content": "Done.", "confidence": NaN}', True),
+    ("json-infinity", b'{"role": "assistant", "content": "Done.", "confidence": Infinity}', True),
+    ("json-neg-infinity", b'{"role": "assistant", "content": "Done.", "confidence": -Infinity}', True),
+    ("json-array", b'[{"role": "user", "content": "a"}]', True),
+    ("json-string", b'"hi"', True),
+    ("plain-text", b"Go on.", True),
+    ("missing-role", b'{"hint": true, "step": 2}', True),
+    ("role-system", json.dumps({"role": "system", "content": "hi"}).encode("utf-8"), True),
+    ("role-tool", json.dumps({"role": "tool", "content": "hi"}).encode("utf-8"), True),
+    ("role-capital-assistant", json.dumps({"role": "Assistant", "content": "Done."}).encode("utf-8"), True),
+    ("user-missing-content", json.dumps({"role": "user"}).encode("utf-8"), True),
+    ("user-null-content", json.dumps({"role": "user", "content": None}).encode("utf-8"), True),
+    ("user-list-content", json.dumps({"role": "user", "content": [{"type": "text", "text": "hi"}]}).encode("utf-8"), True),
+    ("user-number-content", json.dumps({"role": "user", "content": 42}).encode("utf-8"), True),
+    ("user-lone-surrogate", b'{"role": "user", "content": "\\ud800"}', True),
+    ("non-list-tool-calls", json.dumps({"role": "assistant", "content": "x", "tool_calls": "bad"}).encode("utf-8"), True),
+    ("tool-call-not-object", json.dumps({"role": "assistant", "content": "x", "tool_calls": ["bad"]}).encode("utf-8"), True),
+    ("tool-call-missing-id", json.dumps({"role": "assistant", "content": "x", "tool_calls": [{"type": "function", "function": {"name": "terminal"}}]}).encode("utf-8"), True),
+    ("tool-call-empty-id", json.dumps({"role": "assistant", "content": "x", "tool_calls": [{"id": "", "type": "function", "function": {"name": "terminal"}}]}).encode("utf-8"), True),
+    ("tool-call-wrong-type", json.dumps({"role": "assistant", "content": "x", "tool_calls": [{"id": "c1", "type": "custom", "function": {"name": "terminal"}}]}).encode("utf-8"), True),
+    ("tool-call-missing-function-name", json.dumps({"role": "assistant", "content": "x", "tool_calls": [{"id": "c1", "type": "function", "function": {"arguments": "{}"}}]}).encode("utf-8"), True),
+    ("tool-call-empty-function-name", json.dumps({"role": "assistant", "content": "x", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": ""}}]}).encode("utf-8"), True),
+]
+
+async def main() -> None:
+    print(f"Running all {len(CASES)} C3 cases through Harbor Trial.run():")
+    for idx, (label, raw, is_resume) in enumerate(CASES, 1):
+        mp = pytest.MonkeyPatch()
+        try:
+            with tempfile.TemporaryDirectory(prefix="sprout-ev-c3-") as d:
+                root = Path(d)
+                fake_dir = root / "fakes"
+                fake_dir.mkdir()
+                for tool in ("podman", "btrfs", "findmnt"):
+                    _install(fake_dir, mp, tool)
+                fp = FakePodman(records=fake_dir, monkeypatch=mp)
+                store = root / "store"
+                for sub in ("bases", "sandboxes", "snapshots"):
+                    (store / sub).mkdir(parents=True)
+                msg_file = root / "message.json"
+                if raw is not None:
+                    msg_file.write_bytes(raw)
+                options = {"store": str(store)}
+                if is_resume:
+                    options |= _seed_snapshot(store, step=2)
+                result = await trial_result(
+                    root,
+                    HARBOR_SHELL_TASK,
+                    {"import_path": "sprout.harbor:PodmanEnvironment", "kwargs": options},
+                    agent_kwargs={"resume_message_file": str(msg_file)},
+                )
+                [receipt] = (root / "trials" / "trial").glob("*.podman.json")
+                sandbox_id = json.loads(receipt.read_text())["sandbox_id"]
+                execs = [c for c in fp.calls() if c[:1] == ["exec"] and sandbox_id in c]
+                openhands_execs = "openhands" in json.dumps(execs).replace(openhands.PERSISTENCE_DIR, "")
+                has_traj = bool(list((root / "trials").rglob("trajectory.jsonl")))
+                exc = result.exception_info
+                print(
+                    f"[{idx:02d}/{len(CASES)} {label}] type={exc.exception_type} "
+                    f"openhands_install={openhands_execs} trajectory={has_traj} "
+                    f"verifier={result.verifier_result} msg={exc.exception_message}"
+                )
+        finally:
+            mp.undo()
+
+asyncio.run(main())
+PY
+Running all 26 C3 cases through Harbor Trial.run():
+[01/26 without-resume] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file needs a resume; give the environment a snapshot
+[02/26 missing-file] type=ValueError openhands_install=False trajectory=False verifier=None msg=cannot read resume_message_file: [Errno 2] No such file or directory: '/tmp/sprout-ev-c3-5sbbfgsv/message.json'
+[03/26 invalid-utf8] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file is not valid UTF-8: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+[04/26 invalid-json] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file is not valid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[05/26 json-nan] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file is not valid JSON: unexpected non-standard JSON constant 'NaN'
+[06/26 json-infinity] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file is not valid JSON: unexpected non-standard JSON constant 'Infinity'
+[07/26 json-neg-infinity] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file is not valid JSON: unexpected non-standard JSON constant '-Infinity'
+[08/26 json-array] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file must hold one JSON object
+[09/26 json-string] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file must hold one JSON object
+[10/26 plain-text] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file is not valid JSON: Expecting value: line 1 column 1 (char 0)
+[11/26 missing-role] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file role must be 'user' or 'assistant'
+[12/26 role-system] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file role must be 'user' or 'assistant'
+[13/26 role-tool] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file role must be 'user' or 'assistant'
+[14/26 role-capital-assistant] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file role must be 'user' or 'assistant'
+[15/26 user-missing-content] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file user message must have a string content
+[16/26 user-null-content] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file user message must have a string content
+[17/26 user-list-content] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file user message must have a string content
+[18/26 user-number-content] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file user message must have a string content
+[19/26 user-lone-surrogate] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file is not valid UTF-8: 'utf-8' codec can't encode character '\ud800' in position 0: surrogates not allowed
+[20/26 non-list-tool-calls] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file tool_calls must be a list
+[21/26 tool-call-not-object] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file tool_calls[0] must be an object
+[22/26 tool-call-missing-id] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file tool_calls[0] must have a non-empty id
+[23/26 tool-call-empty-id] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file tool_calls[0] must have a non-empty id
+[24/26 tool-call-wrong-type] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file tool_calls[0] must have type 'function'
+[25/26 tool-call-missing-function-name] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file tool_calls[0] must have function.name
+[26/26 tool-call-empty-function-name] type=ValueError openhands_install=False trajectory=False verifier=None msg=resume_message_file tool_calls[0] must have function.name
+[exit code: 0]
+
+2. C3 automated tests (26 parametrized cases + kept test_a_message_without_a_resume_is_refused):
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -k "test_an_invalid_message_file_is_refused_before_install or test_a_message_without_a_resume_is_refused"
+============================= test session starts ==============================
+collecting ... collected 76 items / 49 deselected / 27 selected
+
+tests/harbor/test_openhands.py::test_a_message_without_a_resume_is_refused[asyncio] PASSED [  3%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-without-resume] PASSED [  7%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-missing-file] PASSED [ 11%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-invalid-utf8] PASSED [ 14%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-invalid-json] PASSED [ 18%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-json-nan] PASSED [ 22%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-json-infinity] PASSED [ 25%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-json-neg-infinity] PASSED [ 29%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-json-array] PASSED [ 33%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-json-string] PASSED [ 37%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-plain-text] PASSED [ 40%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-missing-role] PASSED [ 44%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-role-system] PASSED [ 48%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-role-tool] PASSED [ 51%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-role-capital-assistant] PASSED [ 55%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-user-missing-content] PASSED [ 59%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-user-null-content] PASSED [ 62%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-user-list-content] PASSED [ 66%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-user-number-content] PASSED [ 70%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-user-lone-surrogate] PASSED [ 74%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-non-list-tool-calls] PASSED [ 77%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-tool-call-not-object] PASSED [ 81%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-tool-call-missing-id] PASSED [ 85%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-tool-call-empty-id] PASSED [ 88%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-tool-call-wrong-type] PASSED [ 92%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-tool-call-missing-function-name] PASSED [ 96%]
+tests/harbor/test_openhands.py::test_an_invalid_message_file_is_refused_before_install[asyncio-tool-call-empty-function-name] PASSED [100%]
+
+====================== 27 passed, 49 deselected in 10.22s ======================
+[exit code: 0]

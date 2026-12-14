@@ -99,70 +99,78 @@ its own image. A shared verifier runs in the resumed sandbox.
 
 ### Add a message
 
-To add one user message before step k+1, write it to a UTF-8 file and add this option to the
-command of step 2:
+To add one `user` message or insert one `assistant` reply on a resume, write one OpenAI Chat
+Completions message JSON object to a UTF-8 file on this host and add this option to the command of
+step 2:
 
 ```bash
 --agent-kwarg resume_message_file=<path of the file on this host>
 ```
 
-OpenHands gets the exact text of the file one time, directly after the history of step k.
-Sprout does not strip, parse, write or select the text. The message comes from a file because
-Harbor strips the value of an option and parses it as JSON. A message also continues a
-conversation that was finished. Without a resume, the option raises `ValueError`.
+The message comes from a file because Harbor strips CLI option values and parses them as JSON.
+Sprout reads and validates the file on the host before installing OpenHands, and `"role"`
+(`"user"` or `"assistant"`) selects the insertion mode:
 
-### Insert an assistant message
+- **`"role": "user"`**: requires `"content"` to be a UTF-8 JSON string (no lone surrogates):
 
-To insert one assistant reply as step k+1 on a resume without calling the model for that turn,
-write one OpenAI Chat Completions assistant message JSON object to a UTF-8 file on this host and
-add this option to the command of step 2:
+  ```json
+  {
+    "role": "user",
+    "content": "Stop editing config; inspect the failing assertion and re-run pytest -q."
+  }
+  ```
 
-```bash
---agent-kwarg resume_assistant_message_file=<path of the file on this host>
-```
+  Sprout extracts `"content"` unchanged (no strip, no second JSON parse) and uploads only its
+  UTF-8 bytes into the sandbox. OpenHands adds that turn once as one user message directly after
+  the history of step k, and can wake a conversation that was finished at its final step. When
+  `"content"` contains any visible character, the entire text (including leading/trailing
+  whitespace and `\r\n`) reaches the model unchanged; when `"content"` contains only whitespace,
+  Sprout still uploads the original bytes and OpenHands saves them in the user event, but
+  OpenHands SDK sends an empty string to the model. Extra keys besides `"role"` and `"content"`
+  (such as `"name"`) are not refused; only `"content"` is delivered to the agent.
 
-The file must hold one JSON object with `"role": "assistant"`, `"content"`, and optional
-`"tool_calls"`. When `"tool_calls"` is present, it must be a list of objects, each with a
-non-empty `"id"`, `"type": "function"`, and `"function"` containing a non-empty `"name"` (plus
-`"arguments"` as a JSON string):
+- **`"role": "assistant"`**: holds `"role": "assistant"`, `"content"`, and optional `"tool_calls"`.
+  When `"tool_calls"` is present, it must be a list of objects, each with a non-empty `"id"`,
+  `"type": "function"`, and `"function"` containing a non-empty `"name"` (plus `"arguments"` as a
+  JSON string):
 
-```json
-{
-  "role": "assistant",
-  "content": "Check the log first.",
-  "tool_calls": [
-    {
-      "id": "call_inserted_1",
-      "type": "function",
-      "function": {
-        "name": "terminal",
-        "arguments": "{\"command\": \"echo inserted >> log.txt\"}"
+  ```json
+  {
+    "role": "assistant",
+    "content": "Check the log first.",
+    "tool_calls": [
+      {
+        "id": "call_inserted_1",
+        "type": "function",
+        "function": {
+          "name": "terminal",
+          "arguments": "{\"command\": \"echo inserted >> log.txt\"}"
+        }
       }
-    }
-  ]
-}
-```
+    ]
+  }
+  ```
 
-Sprout reads and validates the file on the host before installing OpenHands and never copies it
-into the sandbox. The gateway answers request k+1 locally with `choices[0].message` equal to the
-file's JSON object unchanged (zero upstream calls, zero tokens, and one `gateway.request` record
-with `status: "inserted"`):
+  The file stays on the host and is never copied into the sandbox. The gateway answers request k+1
+  locally with `choices[0].message` equal to the file's JSON object unchanged (zero upstream calls,
+  zero tokens, and one `gateway.request` record with `status: "inserted"`):
 
-- **With `tool_calls`**: the gateway returns `finish_reason: "tool_calls"`. OpenHands executes
-  each tool call as step k+1, Sprout captures step k+1's snapshot when request k+2 arrives, and
-  request k+2 goes to the model with step k's history, the inserted message, and its tool results.
-- **With non-blank text and no tool calls** (no `"tool_calls"` or `"tool_calls": []`): the
-  gateway returns `finish_reason: "stop"` with zero upstream calls. OpenHands treats it as a
-  normal final reply and ends the run at step k+1, Sprout captures step k+1 as the final
-  snapshot, and Harbor runs the verifier.
-- **From the final step of a finished conversation**: OpenHands exits without sending a model
-  request, so the assistant message is never inserted. Sprout raises `ValueError` after the agent
-  exits and the trial fails without running the verifier (use `resume_message_file` to wake a
-  finished conversation).
-- **Mutually exclusive with `resume_message_file`**: pass at most one of `resume_message_file`
-  and `resume_assistant_message_file` per resume. Passing both, passing
-  `resume_assistant_message_file` without a resume, or passing an invalid JSON file raises
-  `ValueError` before OpenHands is installed.
+  - **With `tool_calls`**: the gateway returns `finish_reason: "tool_calls"`. OpenHands executes
+    each tool call as step k+1, Sprout captures step k+1's snapshot when request k+2 arrives, and
+    request k+2 goes to the model with step k's history, the inserted message, and its tool results.
+  - **With non-blank text and no tool calls** (no `"tool_calls"` or `"tool_calls": []`): the
+    gateway returns `finish_reason: "stop"` with zero upstream calls. OpenHands treats it as a
+    normal final reply and ends the run at step k+1, Sprout captures step k+1 as the final
+    snapshot, and Harbor runs the verifier.
+  - **From the final step of a finished conversation**: OpenHands exits without sending a model
+    request, so the assistant message is never inserted. Sprout raises `ValueError` after the agent
+    exits and the trial fails without running the verifier (use a `"role": "user"` message file to
+    wake a finished conversation).
+
+Passing `resume_message_file` without a resume, or pointing to a missing, non-UTF-8, invalid JSON,
+non-object (such as an array, bare string, or plain text), unsupported `role`, invalid `user`
+`content`, or invalid `assistant` `tool_calls` file raises `ValueError` before OpenHands is
+installed.
 
 ### What a resume does not restore
 
@@ -294,13 +302,14 @@ Each other instruction, such as `ENV`, `WORKDIR` or `USER`, and a second `FROM`,
 - another environment than `PodmanEnvironment`, such as Harbor's default `--env docker`
 - a task with `[[steps]]`, in a new trial and in a resume
 - an agent phase without a network
-- a `resume_message_file` without a resume
-- a `resume_assistant_message_file` without a resume, with invalid JSON or shape (not one JSON
-  object, `role` other than `"assistant"`, or a tool call missing `id`, `type: "function"`, or
-  `function.name`), or together with `resume_message_file`
-- a `resume_assistant_message_file` when resuming from the final step of a finished conversation
-  (the agent sends zero model requests, so the message is never inserted and the trial fails
-  without running the verifier)
+- a `resume_message_file` without a resume, or a file that is missing, unreadable, invalid UTF-8,
+  invalid JSON (including `NaN`/`Infinity`), not one JSON object (such as an array, bare string, or
+  plain text), missing or unsupported `role` (must be `"user"` or `"assistant"`), a `"user"`
+  message with missing, non-string, or lone-surrogate `content`, or an `"assistant"` message with a
+  malformed `tool_calls` list or entry (missing `id`, `type: "function"`, or `function.name`)
+- a `resume_message_file` with `"role": "assistant"` when resuming from the final step of a
+  finished conversation (the agent sends zero model requests, so the message is never inserted and
+  the trial fails without running the verifier)
 - no `LLM_BASE_URL`
 
 Harbor gives the agent its environment only after the start. So these errors come after the

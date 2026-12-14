@@ -1,0 +1,115 @@
+Code commit: 200b42e4ca78d79b6902900f6bbef4e59e8000a4 (branch: feat/0017-resume-message-one-json-file)
+Constraint: ADR-0017 C1 (UC-1, user: resume_message_file holds one UTF-8 Chat Completions user JSON object; all 6 samples delivered verbatim at step 2 and ended final step 4; extra user key ignored per D7; source snapshot unchanged)
+
+1. Real load_resume_message and openhands-sdk==1.68.0 Runner outputs across all 6 user samples + extra user key (step 2 and step 4):
+
+$ PYTHONPATH=src:. python3 - <<'PY'
+import json
+import subprocess
+import tempfile
+import venv
+from pathlib import Path
+from sprout.harbor.openhands import load_resume_message
+from tests.harbor.model import OPENHANDS_VERSION, last_reply
+from tests.harbor.test_openhands import MESSAGE_IDS, MESSAGES, REPLIES, Runner, files_below, text_of
+
+with tempfile.TemporaryDirectory(prefix="sprout-ev-c1-") as tmp:
+    root = Path(tmp)
+    print("=== 1. load_resume_message on all 6 user samples + extra user key (D7) ===")
+    for label, sample in zip(MESSAGE_IDS, MESSAGES, strict=True):
+        p = root / f"user-{label}.json"
+        p.write_bytes(json.dumps({"role": "user", "content": sample}, ensure_ascii=False).encode("utf-8"))
+        loaded = load_resume_message(p)
+        print(f"sample={label} type={type(loaded).__name__} exact_bytes={loaded == sample.encode('utf-8')} bytes={loaded!r}")
+
+    extra_p = root / "user-extra-name.json"
+    extra_p.write_bytes(
+        json.dumps({"role": "user", "name": "researcher", "content": MESSAGES[4]}, ensure_ascii=False).encode("utf-8")
+    )
+    loaded_extra = load_resume_message(extra_p)
+    print(f"sample=extra-name exact_bytes={loaded_extra == MESSAGES[4].encode('utf-8')} bytes={loaded_extra!r}")
+
+    print("=== 2. Real openhands-sdk Runner delivery of all 6 JSON user files at step 2 and step 4 ===")
+    env_dir = root / "openhands-venv"
+    venv.create(env_dir, with_pip=True)
+    python = env_dir / "bin" / "python"
+    subprocess.run(
+        [python, "-m", "pip", "install", "-q", f"openhands-sdk=={OPENHANDS_VERSION}", f"openhands-tools=={OPENHANDS_VERSION}", "fastapi"],
+        check=True,
+    )
+    host = root / "host"
+    host.mkdir()
+    runner = Runner(host, python)
+    first = runner.run(REPLIES)
+    for step in (2, 4):
+        snap = first.snapshots / f"step-{step}"
+        before = files_below(snap)
+        for label, sample in zip(MESSAGE_IDS, MESSAGES, strict=True):
+            msg_file = root / f"step{step}-{label}.json"
+            msg_file.write_bytes(json.dumps({"role": "user", "content": sample}, ensure_ascii=False).encode("utf-8"))
+            resumed = runner.run([last_reply()], snapshot=snap, resume_message_file=msg_file)
+            [req] = resumed.requests
+            *history, added = req["messages"]
+            if step == 2:
+                hist_ok = history == first.requests[2]["messages"] and history[-1]["role"] == "tool"
+            else:
+                hist_ok = history[:-1] == first.requests[3]["messages"] and history[-1]["role"] == "assistant"
+            print(
+                f"step={step} sample={label} hist_ok={hist_ok} added_role={added['role']} "
+                f"exact_match={text_of(added) == sample} bytes={text_of(added).encode('utf-8')!r} "
+                f"log={resumed.log} source_unchanged={files_below(snap) == before}"
+            )
+PY
+[notice] A new release of pip is available: 26.0.1 -> 26.3.1
+[notice] To update, run: /tmp/sprout-ev-c1-yj2nk0jx/openhands-venv/bin/python -m pip install --upgrade pip
+=== 1. load_resume_message on all 6 user samples + extra user key (D7) ===
+sample=sentence type=bytes exact_bytes=True bytes=b'Stop editing config; inspect tests/test_app.py and fix the failing assertion.'
+sample=json type=bytes exact_bytes=True bytes=b'{"hint": true, "step": 2}'
+sample=spaces-and-newline type=bytes exact_bytes=True bytes=b'  Re-run pytest -q\nCheck exit code.'
+sample=crlf type=bytes exact_bytes=True bytes=b'One line.\r\nAnd one more.\r\n'
+sample=non-ascii type=bytes exact_bytes=True bytes=b'\xe6\xa3\x80\xe6\x9f\xa5 tests/test_app.py \xe5\xb9\xb6\xe4\xbf\xae\xe5\xa4\x8d\xe6\x96\xad\xe8\xa8\x80 \xe2\x80\x94 caf\xc3\xa9'
+sample=assistant-like-text type=bytes exact_bytes=True bytes=b'{"role": "assistant", "content": "x"}'
+sample=extra-name exact_bytes=True bytes=b'\xe6\xa3\x80\xe6\x9f\xa5 tests/test_app.py \xe5\xb9\xb6\xe4\xbf\xae\xe5\xa4\x8d\xe6\x96\xad\xe8\xa8\x80 \xe2\x80\x94 caf\xc3\xa9'
+=== 2. Real openhands-sdk Runner delivery of all 6 JSON user files at step 2 and step 4 ===
+step=2 sample=sentence hist_ok=True added_role=user exact_match=True bytes=b'Stop editing config; inspect tests/test_app.py and fix the failing assertion.' log=['line-1', 'line-2'] source_unchanged=True
+step=2 sample=json hist_ok=True added_role=user exact_match=True bytes=b'{"hint": true, "step": 2}' log=['line-1', 'line-2'] source_unchanged=True
+step=2 sample=spaces-and-newline hist_ok=True added_role=user exact_match=True bytes=b'  Re-run pytest -q\nCheck exit code.' log=['line-1', 'line-2'] source_unchanged=True
+step=2 sample=crlf hist_ok=True added_role=user exact_match=True bytes=b'One line.\r\nAnd one more.\r\n' log=['line-1', 'line-2'] source_unchanged=True
+step=2 sample=non-ascii hist_ok=True added_role=user exact_match=True bytes=b'\xe6\xa3\x80\xe6\x9f\xa5 tests/test_app.py \xe5\xb9\xb6\xe4\xbf\xae\xe5\xa4\x8d\xe6\x96\xad\xe8\xa8\x80 \xe2\x80\x94 caf\xc3\xa9' log=['line-1', 'line-2'] source_unchanged=True
+step=2 sample=assistant-like-text hist_ok=True added_role=user exact_match=True bytes=b'{"role": "assistant", "content": "x"}' log=['line-1', 'line-2'] source_unchanged=True
+step=4 sample=sentence hist_ok=True added_role=user exact_match=True bytes=b'Stop editing config; inspect tests/test_app.py and fix the failing assertion.' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+step=4 sample=json hist_ok=True added_role=user exact_match=True bytes=b'{"hint": true, "step": 2}' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+step=4 sample=spaces-and-newline hist_ok=True added_role=user exact_match=True bytes=b'  Re-run pytest -q\nCheck exit code.' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+step=4 sample=crlf hist_ok=True added_role=user exact_match=True bytes=b'One line.\r\nAnd one more.\r\n' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+step=4 sample=non-ascii hist_ok=True added_role=user exact_match=True bytes=b'\xe6\xa3\x80\xe6\x9f\xa5 tests/test_app.py \xe5\xb9\xb6\xe4\xbf\xae\xe5\xa4\x8d\xe6\x96\xad\xe8\xa8\x80 \xe2\x80\x94 caf\xc3\xa9' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+step=4 sample=assistant-like-text hist_ok=True added_role=user exact_match=True bytes=b'{"role": "assistant", "content": "x"}' log=['line-1', 'line-2', 'line-3'] source_unchanged=True
+[exit code: 0]
+
+2. C1 fast loader test:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py::test_load_resume_message_preserves_every_user_sample_and_assistant_shape
+============================= test session starts ==============================
+collecting ... collected 1 item
+
+tests/harbor/test_openhands.py::test_load_resume_message_preserves_every_user_sample_and_assistant_shape PASSED [100%]
+
+============================== 1 passed in 0.06s ===============================
+[exit code: 0]
+
+3. C1 slow SDK tests (12 cases: 6 samples x steps 2 and 4, from python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -m slow):
+
+============================= test session starts ==============================
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-sentence] PASSED [ 16%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-json] PASSED [ 22%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-spaces-and-newline] PASSED [ 27%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-crlf] PASSED [ 33%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-non-ascii] PASSED [ 38%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-assistant-like-text] PASSED [ 44%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-sentence] PASSED [ 50%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-json] PASSED [ 55%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-spaces-and-newline] PASSED [ 61%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-crlf] PASSED [ 66%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-non-ascii] PASSED [ 72%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-assistant-like-text] PASSED [ 77%]
+================= 18 passed, 58 deselected in 96.96s (0:01:36) =================
+[exit code: 0]

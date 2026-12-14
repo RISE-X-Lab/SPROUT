@@ -1,0 +1,115 @@
+Code commit: 200b42e4ca78d79b6902900f6bbef4e59e8000a4 (branch: feat/0017-resume-message-one-json-file)
+Constraint: ADR-0017 C8 (repo gates, full pytest suite, Harbor contract check, and slow OpenHands SDK tests run alone)
+
+1. Gates, full pytest suite, and Harbor upstream contracts:
+
+$ ./gate/run.sh && python3 -m pytest -q && python3 ops/contracts/ci_check.py --slot harbor
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 27 source files
+gate: pass  gate/checks/type_hints.py
+........................................................................ [ 12%]
+........................................................................ [ 25%]
+........................................................................ [ 38%]
+........................................................................ [ 50%]
+........................................................................ [ 63%]
+........................................................................ [ 76%]
+........................................................................ [ 89%]
+.............................................................            [100%]
+[...]
+565 passed, 33 warnings in 313.46s (0:05:13)
+
+== harbor ==
+  ok      harbor == 0.22.0
+  ok      harbor.cli.utils exports parse_kwargs
+  ok      harbor.trial.trial.Trial
+  ok      harbor.trial.trial.Trial.create
+  ok      harbor.trial.trial.Trial.run
+  ok      harbor.environments.base.BaseEnvironment
+  ok      harbor.environments.base.BaseEnvironment.start
+  ok      harbor.environments.base.BaseEnvironment.stop
+  ok      harbor.environments.base.BaseEnvironment.exec
+  ok      harbor.environments.base.BaseEnvironment.upload_file
+  ok      harbor.environments.base.BaseEnvironment.upload_dir
+  ok      harbor.environments.base.BaseEnvironment.download_file
+  ok      harbor.environments.base.BaseEnvironment.download_dir
+  ok      harbor.environments.base.BaseEnvironment._apply_network_policy
+  ok      harbor.environments.base.BaseEnvironment.type
+  ok      harbor.environments.base.BaseEnvironment.capabilities
+  ok      harbor.environments.base.BaseEnvironment.resource_capabilities
+  ok      harbor.environments.base.BaseEnvironment.scoped_exec_env
+  ok      harbor.environments.base.BaseEnvironment.with_default_user
+  ok      harbor.environments.base.BaseEnvironment.download_dir_with_exclusions
+  ok      harbor.environments.base.BaseEnvironment._merge_env
+  ok      harbor.environments.base.BaseEnvironment._resolve_user
+  ok      harbor.environments.base.BaseEnvironment._mount_targets
+  ok      harbor.environments.base.BaseEnvironment._ensure_dirs_command
+  ok      harbor.environments.base.BaseEnvironment._upload_environment_dir_after_start
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.name
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.setup
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.install
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.run
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.version
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.extra_env
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK._get_env
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.populate_context_post_run
+  ok      harbor.models.trial.config.TrialConfig
+  ok      harbor.models.trial.config.TrialConfig.model_validate
+  ok      harbor.models.task.task.Task
+  ok      harbor.models.task.paths.TaskPaths
+  ok      harbor.models.task.paths.TaskPaths.has_configured_steps
+  ok      harbor.environments.capabilities.EnvironmentCapabilities
+  ok      harbor.environments.capabilities.EnvironmentCapabilities field disable_internet
+  ok      harbor.environments.capabilities.EnvironmentCapabilities field dynamic_network_policy
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities field cpu_limit
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities field memory_limit
+  ok      harbor.models.task.config.VerifierConfig
+  ok      harbor.models.task.config.VerifierConfig field environment_mode
+  ok      harbor.models.task.config.VerifierConfig field environment
+  ok      harbor.models.task.config.VerifierConfig field collect
+
+49 checks, 0 failures, 0 skipped
+[exit code: 0]
+
+2. Real OpenHands SDK (openhands-sdk==1.68.0) slow tests run alone:
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -m slow
+============================= test session starts ==============================
+collecting ... collected 76 items / 58 deselected / 18 selected
+
+tests/harbor/test_openhands.py::test_a_resume_from_step_2_sends_the_request_that_followed_it_and_runs_no_tool_again PASSED [  5%]
+tests/harbor/test_openhands.py::test_a_resume_from_the_final_step_asks_the_model_nothing_and_keeps_the_whole_history PASSED [ 11%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-sentence] PASSED [ 16%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-json] PASSED [ 22%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-spaces-and-newline] PASSED [ 27%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-crlf] PASSED [ 33%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-non-ascii] PASSED [ 38%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-assistant-like-text] PASSED [ 44%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-sentence] PASSED [ 50%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-json] PASSED [ 55%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-spaces-and-newline] PASSED [ 61%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-crlf] PASSED [ 66%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-non-ascii] PASSED [ 72%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-assistant-like-text] PASSED [ 77%]
+tests/harbor/test_openhands.py::test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step PASSED [ 83%]
+tests/harbor/test_openhands.py::test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry PASSED [ 88%]
+tests/harbor/test_openhands.py::test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_model_call PASSED [ 94%]
+tests/harbor/test_openhands.py::test_a_resume_from_the_final_step_with_an_assistant_message_fails PASSED [100%]
+
+================= 18 passed, 58 deselected in 96.96s (0:01:36) =================
+[exit code: 0]
+
+3. Diff scope check against origin/refactor (code, tests, docs):
+
+$ git diff --stat origin/refactor...200b42e4ca78d79b6902900f6bbef4e59e8000a4
+ docs/HARBOR_PLUGIN.md          | 136 ++++++++++----------
+ src/sprout/harbor/openhands.py | 122 ++++++++++--------
+ tests/harbor/test_openhands.py | 281 ++++++++++++++++++++++++++++++-----------
+ 3 files changed, 346 insertions(+), 193 deletions(-)
+[exit code: 0]

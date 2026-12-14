@@ -1,0 +1,16 @@
+Code commit: 200b42e4ca78d79b6902900f6bbef4e59e8000a4 (branch: feat/0017-resume-message-one-json-file)
+Constraint: ADR-0017 C4 (one option is left; assistant-file option and "at most one of" error removed from code, tests, and user docs)
+
+1. Original ADR-0017 C4 command:
+
+$ git grep -n -E 'resume_assistant_message_file|assistant_message_file|assistant-message-file|at most one of' -- src tests docs/HARBOR_PLUGIN.md README.md
+tests/harbor/test_openhands.py:544:async def test_the_assistant_message_file_stays_on_the_host_and_is_not_copied(
+[exit code: 0]
+
+2. Word-boundary command:
+
+$ git grep -n -E 'resume_assistant_message_file|\bassistant_message_file\b|assistant-message-file|at most one of' -- src tests docs/HARBOR_PLUGIN.md README.md
+(no output)
+[exit code: 1]
+
+Difference: The only hit is the ordinary English phrase in the test name required to be kept by C2 and C5, not an option name (Source: EM, 2026-12-14).

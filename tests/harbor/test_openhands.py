@@ -267,7 +267,7 @@ async def test_an_agent_that_times_out_leaves_no_open_request_and_a_complete_jou
 
 
 async def test_a_message_without_a_resume_is_refused(tmp_path, environment):
-    agent = SproutOpenHandsSDK(logs_dir=tmp_path, resume_message_file=tmp_path / "message.txt")
+    agent = SproutOpenHandsSDK(logs_dir=tmp_path, resume_message_file=tmp_path / "message.json")
 
     for phase in (agent.setup(environment), agent.run("Solve the task.", environment, AgentContext())):
         with pytest.raises(ValueError, match="resume_message_file needs a resume"):
@@ -281,13 +281,21 @@ async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_jour
     source = {"snapshot": "sprout-0123456789ab-0002-step-2", "source_run_id": "run-1", "source_step": 2}
     (podman_store / "snapshots" / source["snapshot"]).mkdir(parents=True)
     (podman_store / "snapshots" / (source["snapshot"] + ".json")).write_text("{}")
-    message = tmp_path / "message.txt"
-    message.write_text("Go on.")
+    message = tmp_path / "message.json"
+    message.write_text(json.dumps({"role": "user", "content": "Go on."}), encoding="utf-8")
     seen = {}
+    uploaded: list[tuple[Path, str, bytes]] = []
+    real_upload = PodmanEnvironment.upload_file
+
+    async def capture_upload(self, source_path, target_path):
+        staged = Path(source_path)
+        uploaded.append((staged, str(target_path), staged.read_bytes()))
+        await real_upload(self, source_path, target_path)
 
     async def run(self, instruction, environment, context):
         seen.update(environment._merge_env(None))
 
+    monkeypatch.setattr(PodmanEnvironment, "upload_file", capture_upload)
     monkeypatch.setattr(OpenHandsSDK, "run", run)
     monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
     agent = SproutOpenHandsSDK(
@@ -303,7 +311,15 @@ async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_jour
     origin = read_journal(tmp_path / "trajectory.jsonl")[0]
     assert seen["SPROUT_RESUME_MODE"] == "1"
     assert seen.get("SPROUT_RESUME_MESSAGE_FILE") == (in_sandbox if with_message else None)
-    assert copies == [[str(message), f"{resumed.sandbox.sandbox_id}:{in_sandbox}"]] * with_message
+    if with_message:
+        assert len(copies) == 1
+        assert copies[0][0] != str(message)
+        assert copies[0][1] == f"{resumed.sandbox.sandbox_id}:{in_sandbox}"
+        assert [(target, data) for _, target, data in uploaded] == [(in_sandbox, b"Go on.")]
+        assert not uploaded[0][0].exists()
+    else:
+        assert copies == []
+        assert uploaded == []
     assert any("chmod a+r" in line for line in commands(fake_podman, resumed)) is with_message
     assert origin["type"] == "fork.origin"
     assert {key: origin[key] for key in ("snapshot_id", "source_run_id", "source_step", "branch_step")} == {
@@ -337,25 +353,55 @@ ASSISTANT_TOOL_CALL = {
 
 
 @pytest.mark.parametrize(
-    ("raw", "is_resume", "with_user_message", "match"),
+    ("raw", "is_resume", "match"),
     [
-        ("{not json", True, False, "not valid JSON"),
-        ('{"role": "assistant", "content": "Done.", "confidence": NaN}', True, False, "not valid JSON"),
-        ('{"role": "assistant", "content": "Done.", "confidence": Infinity}', True, False, "not valid JSON"),
-        ('{"role": "assistant", "content": "Done.", "confidence": -Infinity}', True, False, "not valid JSON"),
-        ("[]", True, False, "one JSON object"),
-        ('"hello"', True, False, "one JSON object"),
-        (json.dumps({"role": "user", "content": "hi"}), True, False, "role 'assistant'"),
         (
-            json.dumps({"role": "assistant", "content": "x", "tool_calls": "bad"}),
-            True,
+            json.dumps({"role": "user", "content": "Go on."}).encode("utf-8"),
             False,
+            "resume_message_file needs a resume",
+        ),
+        (None, True, "cannot read resume_message_file"),
+        (b"\xff\xfe", True, "not valid UTF-8"),
+        (b"{not json", True, "not valid JSON"),
+        (b'{"role": "assistant", "content": "Done.", "confidence": NaN}', True, "not valid JSON"),
+        (b'{"role": "assistant", "content": "Done.", "confidence": Infinity}', True, "not valid JSON"),
+        (b'{"role": "assistant", "content": "Done.", "confidence": -Infinity}', True, "not valid JSON"),
+        (b'[{"role": "user", "content": "a"}]', True, "one JSON object"),
+        (b'"hi"', True, "one JSON object"),
+        (b"Go on.", True, "not valid JSON"),
+        (b'{"hint": true, "step": 2}', True, "role must be 'user' or 'assistant'"),
+        (
+            json.dumps({"role": "system", "content": "hi"}).encode("utf-8"),
+            True,
+            "role must be 'user' or 'assistant'",
+        ),
+        (
+            json.dumps({"role": "tool", "content": "hi"}).encode("utf-8"),
+            True,
+            "role must be 'user' or 'assistant'",
+        ),
+        (
+            json.dumps({"role": "Assistant", "content": "Done."}).encode("utf-8"),
+            True,
+            "role must be 'user' or 'assistant'",
+        ),
+        (json.dumps({"role": "user"}).encode("utf-8"), True, "string content"),
+        (json.dumps({"role": "user", "content": None}).encode("utf-8"), True, "string content"),
+        (
+            json.dumps({"role": "user", "content": [{"type": "text", "text": "hi"}]}).encode("utf-8"),
+            True,
+            "string content",
+        ),
+        (json.dumps({"role": "user", "content": 42}).encode("utf-8"), True, "string content"),
+        (b'{"role": "user", "content": "\\ud800"}', True, "not valid UTF-8"),
+        (
+            json.dumps({"role": "assistant", "content": "x", "tool_calls": "bad"}).encode("utf-8"),
+            True,
             "tool_calls must be a list",
         ),
         (
-            json.dumps({"role": "assistant", "content": "x", "tool_calls": ["bad"]}),
+            json.dumps({"role": "assistant", "content": "x", "tool_calls": ["bad"]}).encode("utf-8"),
             True,
-            False,
             "must be an object",
         ),
         (
@@ -365,9 +411,8 @@ ASSISTANT_TOOL_CALL = {
                     "content": "x",
                     "tool_calls": [{"type": "function", "function": {"name": "terminal"}}],
                 }
-            ),
+            ).encode("utf-8"),
             True,
-            False,
             "non-empty id",
         ),
         (
@@ -377,9 +422,8 @@ ASSISTANT_TOOL_CALL = {
                     "content": "x",
                     "tool_calls": [{"id": "", "type": "function", "function": {"name": "terminal"}}],
                 }
-            ),
+            ).encode("utf-8"),
             True,
-            False,
             "non-empty id",
         ),
         (
@@ -389,9 +433,8 @@ ASSISTANT_TOOL_CALL = {
                     "content": "x",
                     "tool_calls": [{"id": "c1", "type": "custom", "function": {"name": "terminal"}}],
                 }
-            ),
+            ).encode("utf-8"),
             True,
-            False,
             "type 'function'",
         ),
         (
@@ -401,9 +444,8 @@ ASSISTANT_TOOL_CALL = {
                     "content": "x",
                     "tool_calls": [{"id": "c1", "type": "function", "function": {"arguments": "{}"}}],
                 }
-            ),
+            ).encode("utf-8"),
             True,
-            False,
             "function.name",
         ),
         (
@@ -413,32 +455,31 @@ ASSISTANT_TOOL_CALL = {
                     "content": "x",
                     "tool_calls": [{"id": "c1", "type": "function", "function": {"name": ""}}],
                 }
-            ),
+            ).encode("utf-8"),
             True,
-            False,
             "function.name",
-        ),
-        (
-            json.dumps({"role": "assistant", "content": "Done."}),
-            False,
-            False,
-            "resume_assistant_message_file needs a resume",
-        ),
-        (
-            json.dumps({"role": "assistant", "content": "Done."}),
-            True,
-            True,
-            "at most one of resume_message_file and resume_assistant_message_file",
         ),
     ],
     ids=[
+        "without-resume",
+        "missing-file",
+        "invalid-utf8",
         "invalid-json",
         "json-nan",
         "json-infinity",
         "json-neg-infinity",
-        "json-list",
+        "json-array",
         "json-string",
-        "wrong-role",
+        "plain-text",
+        "missing-role",
+        "role-system",
+        "role-tool",
+        "role-capital-assistant",
+        "user-missing-content",
+        "user-null-content",
+        "user-list-content",
+        "user-number-content",
+        "user-lone-surrogate",
         "non-list-tool-calls",
         "tool-call-not-object",
         "tool-call-missing-id",
@@ -446,20 +487,14 @@ ASSISTANT_TOOL_CALL = {
         "tool-call-wrong-type",
         "tool-call-missing-function-name",
         "tool-call-empty-function-name",
-        "without-resume",
-        "with-resume-message-file",
     ],
 )
-async def test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install(
-    tmp_path, fake_podman, podman_store, raw, is_resume, with_user_message, match
+async def test_an_invalid_message_file_is_refused_before_install(
+    tmp_path, fake_podman, podman_store, raw, is_resume, match
 ):
-    reply_file = tmp_path / "assistant.json"
-    reply_file.write_text(raw)
-    agent_kwargs: dict[str, Any] = {"resume_assistant_message_file": str(reply_file)}
-    if with_user_message:
-        user_file = tmp_path / "user.txt"
-        user_file.write_text("Go on.")
-        agent_kwargs["resume_message_file"] = str(user_file)
+    message_file = tmp_path / "message.json"
+    if raw is not None:
+        message_file.write_bytes(raw)
     options: dict[str, Any] = {"store": str(podman_store)}
     if is_resume:
         options |= _seed_snapshot(podman_store, step=2)
@@ -468,7 +503,7 @@ async def test_an_invalid_or_conflicting_assistant_message_file_is_refused_befor
         tmp_path,
         HARBOR_SHELL_TASK,
         {"import_path": "sprout.harbor:PodmanEnvironment", "kwargs": options},
-        agent_kwargs=agent_kwargs,
+        agent_kwargs={"resume_message_file": str(message_file)},
     )
 
     [receipt] = (tmp_path / "trials" / "trial").glob("*.podman.json")
@@ -476,10 +511,34 @@ async def test_an_invalid_or_conflicting_assistant_message_file_is_refused_befor
     execs = [call for call in fake_podman.calls() if call[:1] == ["exec"] and sandbox_id in call]
     assert result.exception_info is not None
     assert result.exception_info.exception_type == "ValueError"
+    assert "resume_message_file" in result.exception_info.exception_message
     assert match in result.exception_info.exception_message
     assert result.verifier_result is None
     assert "openhands" not in json.dumps(execs).replace(openhands.PERSISTENCE_DIR, "")
     assert not list((tmp_path / "trials").rglob("trajectory.jsonl"))
+
+
+def test_load_resume_message_preserves_every_user_sample_and_assistant_shape(tmp_path):
+    """UC-1 (C1, C2, D7): exact UTF-8 user bytes (extra keys ignored) and unchanged assistant dicts."""
+    for index, sample in enumerate(MESSAGES):
+        user_file = tmp_path / f"user-{index}.json"
+        user_file.write_bytes(json.dumps({"role": "user", "content": sample}, ensure_ascii=False).encode())
+        assert openhands.load_resume_message(user_file) == sample.encode("utf-8")
+
+    with_name = tmp_path / "user-with-name.json"
+    extra = {"role": "user", "name": "researcher", "content": MESSAGES[4]}
+    with_name.write_bytes(json.dumps(extra, ensure_ascii=False).encode("utf-8"))
+    assert openhands.load_resume_message(with_name) == MESSAGES[4].encode("utf-8")
+
+    assistant_shapes: list[dict[str, Any]] = [
+        ASSISTANT_TOOL_CALL,
+        {"role": "assistant", "content": "Done."},
+        {"role": "assistant", "content": None, "tool_calls": [], "extra": {"step": 3}},
+    ]
+    for index, shape in enumerate(assistant_shapes):
+        assistant_file = tmp_path / f"assistant-{index}.json"
+        assistant_file.write_text(json.dumps(shape), encoding="utf-8")
+        assert openhands.load_resume_message(assistant_file) == shape
 
 
 async def test_the_assistant_message_file_stays_on_the_host_and_is_not_copied(
@@ -508,7 +567,7 @@ async def test_the_assistant_message_file_stays_on_the_host_and_is_not_copied(
         agent = SproutOpenHandsSDK(
             logs_dir=tmp_path,
             extra_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
-            resume_assistant_message_file=reply_file,
+            resume_message_file=reply_file,
         )
         resumed = make_environment(**source)
         await resumed.start(force_build=False)
@@ -574,7 +633,7 @@ async def test_a_trial_with_a_text_only_assistant_message_finishes_and_runs_the_
                 "import_path": "sprout.harbor:PodmanEnvironment",
                 "kwargs": {"store": str(podman_store), **source},
             },
-            agent_kwargs={"resume_assistant_message_file": str(reply_file)},
+            agent_kwargs={"resume_message_file": str(reply_file)},
             agent_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
         )
 
@@ -615,7 +674,7 @@ async def test_a_trial_from_the_final_step_with_an_assistant_message_fails_witho
                 "import_path": "sprout.harbor:PodmanEnvironment",
                 "kwargs": {"store": str(podman_store), **source},
             },
-            agent_kwargs={"resume_assistant_message_file": str(reply_file)},
+            agent_kwargs={"resume_message_file": str(reply_file)},
             agent_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
         )
 
@@ -640,7 +699,63 @@ MESSAGES = [
     '{"hint": true, "step": 2}',
     "  Re-run pytest -q\nCheck exit code.",
     "One line.\r\nAnd one more.\r\n",
+    "检查 tests/test_app.py 并修复断言 — café",
+    '{"role": "assistant", "content": "x"}',
 ]
+MESSAGE_IDS = ["sentence", "json", "spaces-and-newline", "crlf", "non-ascii", "assistant-like-text"]
+
+
+@pytest.mark.parametrize("message", MESSAGES, ids=MESSAGE_IDS)
+async def test_a_user_message_file_uploads_only_its_utf8_content_bytes(
+    tmp_path, monkeypatch, make_environment, fake_podman, podman_store, message
+):
+    """C5: a user JSON file stages and uploads only UTF-8 content bytes and cleans up the temp file."""
+    source = _seed_snapshot(podman_store, step=2)
+    msg_file = tmp_path / "user.json"
+    msg_file.write_bytes(json.dumps({"role": "user", "content": message}, ensure_ascii=False).encode("utf-8"))
+    seen: dict[str, str] = {}
+    uploaded: list[tuple[Path, str, bytes]] = []
+    inserted_seen: list[dict[str, Any] | None] = []
+    real_upload = PodmanEnvironment.upload_file
+    real_policy = StepCheckpointPolicy
+
+    async def capture_upload(self, source_path, target_path):
+        staged = Path(source_path)
+        uploaded.append((staged, str(target_path), staged.read_bytes()))
+        await real_upload(self, source_path, target_path)
+
+    def capture_policy(*args, **kwargs):
+        inserted_seen.append(kwargs.get("inserted_message"))
+        return real_policy(*args, **kwargs)
+
+    async def run(self, instruction, environment, context):
+        seen.update(environment._merge_env(None))
+
+    monkeypatch.setattr(PodmanEnvironment, "upload_file", capture_upload)
+    monkeypatch.setattr(openhands, "StepCheckpointPolicy", capture_policy)
+    monkeypatch.setattr(OpenHandsSDK, "run", run)
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+
+    agent = SproutOpenHandsSDK(logs_dir=tmp_path, extra_env=CONNECTION, resume_message_file=msg_file)
+    resumed = make_environment(**source)
+    await resumed.start(force_build=False)
+    try:
+        sandbox_id = resumed.sandbox.sandbox_id
+        await agent.run("Solve the task.", resumed, AgentContext())
+        copies = [call[1:] for call in fake_podman.calls() if call[0] == "cp"]
+        ran = commands(fake_podman, resumed)
+    finally:
+        await resumed.stop(delete=True)
+
+    in_sandbox = "/installed-agent/resume_message.txt"
+    assert [(target, data) for _, target, data in uploaded] == [(in_sandbox, message.encode("utf-8"))]
+    assert uploaded[0][0] != msg_file
+    assert not uploaded[0][0].exists()
+    assert len(copies) == 1 and copies[0][1] == f"{sandbox_id}:{in_sandbox}"
+    assert any(f"chmod a+r {in_sandbox}" in line for line in ran)
+    assert seen["SPROUT_RESUME_MODE"] == "1"
+    assert seen["SPROUT_RESUME_MESSAGE_FILE"] == in_sandbox
+    assert inserted_seen == [None]
 
 
 @dataclass(frozen=True)
@@ -669,8 +784,7 @@ class Runner:
         replies: list[Any],
         *,
         snapshot: Path | None = None,
-        message: str | None = None,
-        inserted_message: dict[str, Any] | None = None,
+        resume_message_file: Path | None = None,
     ) -> Run:
         """Run on an empty disk, or on ``snapshot`` at the path where it was taken, as a sandbox does."""
         output = Path(tempfile.mkdtemp(prefix="run-", dir=self._root))
@@ -682,8 +796,9 @@ class Runner:
             variables["SPROUT_RESUME_MODE"] = "1"
         for name in ("workspace", "home"):
             (disk / name).mkdir(parents=True, exist_ok=True)
-        if message is not None:
-            (output / "message.txt").write_bytes(message.encode())
+        loaded = openhands.load_resume_message(resume_message_file) if resume_message_file else None
+        if isinstance(loaded, bytes):
+            (output / "message.txt").write_bytes(loaded)
             variables["SPROUT_RESUME_MESSAGE_FILE"] = str(output / "message.txt")
 
         def take_snapshot(name: str) -> str:
@@ -697,7 +812,7 @@ class Runner:
                 take_snapshot=take_snapshot,
                 session_ckpt="conversation",
                 first_step=int(snapshot.name.removeprefix("step-")) + 1 if snapshot else 1,
-                inserted_message=inserted_message,
+                inserted_message=loaded if isinstance(loaded, dict) else None,
             )
             with GatewayServer(table, journal=journal, request_policy=policy) as gateway:
                 try:
@@ -788,14 +903,18 @@ def test_a_resume_from_the_final_step_asks_the_model_nothing_and_keeps_the_whole
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("message", MESSAGES, ids=["sentence", "json", "spaces-and-newline", "crlf"])
+@pytest.mark.parametrize("message", MESSAGES, ids=MESSAGE_IDS)
 @pytest.mark.parametrize("step", [2, 4], ids=["after-a-tool-result", "after-the-final-step"])
-def test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step(runner, first, step, message):
+def test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step(
+    runner, first, tmp_path, step, message
+):
     """After step 4 the conversation was finished, and the message wakes it."""
     snapshot = first.snapshots / f"step-{step}"
     before = files_below(snapshot)
+    msg_file = tmp_path / "user.json"
+    msg_file.write_bytes(json.dumps({"role": "user", "content": message}, ensure_ascii=False).encode("utf-8"))
 
-    resumed = runner.run([last_reply()], snapshot=snapshot, message=message)
+    resumed = runner.run([last_reply()], snapshot=snapshot, resume_message_file=msg_file)
 
     [request] = resumed.requests
     *history, added = request["messages"]
@@ -811,12 +930,14 @@ def test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step(runn
 
 
 @pytest.mark.slow
-def test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step(runner, first):
+def test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step(runner, first, tmp_path):
     """UC-8 (C6): an inserted assistant tool call executes once as step 3 without calling the model."""
     snapshot = first.snapshots / "step-2"
     before = files_below(snapshot)
+    msg_file = tmp_path / "assistant.json"
+    msg_file.write_text(json.dumps(ASSISTANT_TOOL_CALL), encoding="utf-8")
 
-    resumed = runner.run([last_reply()], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+    resumed = runner.run([last_reply()], snapshot=snapshot, resume_message_file=msg_file)
 
     [request] = resumed.requests
     *history, inserted_msg, tool_result = request["messages"]
@@ -895,10 +1016,14 @@ def _drop_first_response(
 
 
 @pytest.mark.slow
-def test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry(runner, first, monkeypatch):
+def test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry(
+    runner, first, monkeypatch, tmp_path
+):
     """UC-8 (C6): if the first local reply is lost in transit, the SDK retry still gets it locally."""
     snapshot = first.snapshots / "step-2"
     before = files_below(snapshot)
+    msg_file = tmp_path / "assistant.json"
+    msg_file.write_text(json.dumps(ASSISTANT_TOOL_CALL), encoding="utf-8")
     seen: list[list[dict[str, Any]]] = []
     real_gateway = GatewayServer
     monkeypatch.setattr(
@@ -907,7 +1032,7 @@ def test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry(ru
         lambda *args, **kwargs: _drop_first_response(real_gateway, seen, *args, **kwargs),
     )
 
-    resumed = runner.run([last_reply()], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+    resumed = runner.run([last_reply()], snapshot=snapshot, resume_message_file=msg_file)
 
     assert len(seen) >= 2
     assert seen[0] == seen[1] == first.requests[2]["messages"]
@@ -937,12 +1062,16 @@ def test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry(ru
 
 
 @pytest.mark.slow
-def test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_model_call(runner, first):
+def test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_model_call(
+    runner, first, tmp_path
+):
     """UC-8 (C7): a text-only assistant message ends the run at step 3 with zero upstream calls."""
     snapshot = first.snapshots / "step-2"
     before = files_below(snapshot)
+    msg_file = tmp_path / "assistant.json"
+    msg_file.write_text(json.dumps({"role": "assistant", "content": "Done."}), encoding="utf-8")
 
-    resumed = runner.run([], snapshot=snapshot, inserted_message={"role": "assistant", "content": "Done."})
+    resumed = runner.run([], snapshot=snapshot, resume_message_file=msg_file)
 
     assert resumed.requests == []
     assert resumed.log == ["line-1", "line-2"]
@@ -961,13 +1090,15 @@ def test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_mo
 
 
 @pytest.mark.slow
-def test_a_resume_from_the_final_step_with_an_assistant_message_fails(runner, first):
+def test_a_resume_from_the_final_step_with_an_assistant_message_fails(runner, first, tmp_path):
     """UC-8 (C8): resuming a finished final step with an assistant message raises ValueError."""
     snapshot = first.snapshots / "step-4"
     before = files_below(snapshot)
+    msg_file = tmp_path / "assistant.json"
+    msg_file.write_text(json.dumps(ASSISTANT_TOOL_CALL), encoding="utf-8")
 
     with pytest.raises(ValueError, match="not inserted"):
-        runner.run([], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+        runner.run([], snapshot=snapshot, resume_message_file=msg_file)
 
     assert files_below(snapshot) == before
 
@@ -984,18 +1115,20 @@ def text_of(message: dict[str, Any]) -> str:
 def test_harbors_command_line_would_change_a_message_but_not_the_path_of_its_file():
     """So the message is in a file. These are the samples of UC-3."""
     inline = [parse_kwargs([f"message={message}"])["message"] for message in MESSAGES]
-    path = parse_kwargs(["resume_message_file=notes/message.txt"])
+    path = parse_kwargs(["resume_message_file=notes/message.json"])
 
     assert [sent == message for sent, message in zip(inline, MESSAGES, strict=True)] == [
         True,
         False,
         False,
         False,
+        True,
+        False,
     ]
-    assert path == {"resume_message_file": "notes/message.txt"}
+    assert path == {"resume_message_file": "notes/message.json"}
 
 
-@pytest.mark.parametrize("message", MESSAGES, ids=["sentence", "json", "spaces-and-newline", "crlf"])
+@pytest.mark.parametrize("message", MESSAGES, ids=MESSAGE_IDS)
 def test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file(
     tmp_path, monkeypatch, message
 ):

@@ -10,8 +10,9 @@ The gateway keeps the provider's key: the sandbox gets a token that only the gat
 as it is.
 
 In an environment that started from the snapshot of step k, the agent continues the saved conversation
-with step k+1. It sends no instruction again, only the message of ``resume_message_file`` if there is one,
-or inserts ``resume_assistant_message_file`` locally through the gateway as reply k+1.
+with step k+1. It sends no instruction again; when ``resume_message_file`` is given, it loads one UTF-8
+Chat Completions message JSON object and sends ``user`` ``content`` verbatim or inserts ``assistant``
+locally through the gateway as reply k+1.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
@@ -52,14 +54,11 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
         self,
         *args: Any,
         resume_message_file: str | Path | None = None,
-        resume_assistant_message_file: str | Path | None = None,
         **kwargs: Any,
     ) -> None:
-        """``resume_message_file`` adds one user message; ``resume_assistant_message_file`` inserts
-        one assistant reply on resume. Both are files on this host."""
+        """``resume_message_file`` holds one Chat Completions user or assistant JSON object on this host."""
         super().__init__(*args, **kwargs)
         self._resume_message_file = resume_message_file
-        self._resume_assistant_message_file = resume_assistant_message_file
 
     @property
     def extra_env(self) -> dict[str, str]:
@@ -86,12 +85,12 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         """Run OpenHands through a gateway of its own, and capture each step.
 
-        Raises ``ValueError`` without ``LLM_BASE_URL``, for an agent phase without a network, and for a
-        ``resume_message_file`` in an environment that did not start from a snapshot."""
+        Raises ``ValueError`` without ``LLM_BASE_URL``, for an agent phase without a network, or for an
+        invalid or non-resume ``resume_message_file``."""
         sandbox = self._checked(environment)
-        inserted_message = (
-            load_assistant_message(Path(self._resume_assistant_message_file))
-            if self._resume_assistant_message_file
+        message = (
+            load_resume_message(Path(self._resume_message_file))
+            if self._resume_message_file is not None
             else None
         )
         base_url = self._get_env(_BASE_URL)
@@ -103,8 +102,11 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
         variables = {"SPROUT_PERSISTENCE_DIR": PERSISTENCE_DIR}
         if sandbox.snapshot:
             variables["SPROUT_RESUME_MODE"] = "1"
-        if self._resume_message_file:
-            await sandbox.upload_file(self._resume_message_file, _MESSAGE)
+        if isinstance(message, bytes):
+            with tempfile.TemporaryDirectory() as staging:
+                staged = Path(staging) / "resume_message.txt"
+                staged.write_bytes(message)
+                await sandbox.upload_file(staged, _MESSAGE)
             # The copy has the mode of the file on this host, and the agent's user can be another one.
             await sandbox.exec(f"chmod a+r {_MESSAGE}", user="root")
             variables["SPROUT_RESUME_MESSAGE_FILE"] = _MESSAGE
@@ -140,7 +142,7 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
                 take_snapshot=_snapshots_of(sandbox),
                 session_ckpt=PERSISTENCE_DIR,
                 first_step=(sandbox.source_step or 0) + 1,
-                inserted_message=inserted_message,
+                inserted_message=message if isinstance(message, dict) else None,
             )
             gateway = GatewayServer(table, journal=journal, host=_host_address(), request_policy=policy)
             gateway.start()
@@ -169,14 +171,10 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
             raise ValueError(
                 "OpenHands in the sandbox needs a network to reach its model; the task allows none"
             )
-        if self._resume_message_file and self._resume_assistant_message_file:
-            raise ValueError("give at most one of resume_message_file and resume_assistant_message_file")
-        if self._resume_message_file and not environment.snapshot:
+        if self._resume_message_file is not None and not environment.snapshot:
             raise ValueError("resume_message_file needs a resume; give the environment a snapshot")
-        if self._resume_assistant_message_file and not environment.snapshot:
-            raise ValueError("resume_assistant_message_file needs a resume; give the environment a snapshot")
-        if self._resume_assistant_message_file:
-            load_assistant_message(Path(self._resume_assistant_message_file))
+        if self._resume_message_file is not None:
+            load_resume_message(Path(self._resume_message_file))
         return environment
 
 
@@ -184,40 +182,56 @@ def _reject_json_constant(token: str) -> NoReturn:
     raise ValueError(f"unexpected non-standard JSON constant {token!r}")
 
 
-def load_assistant_message(path: Path) -> dict[str, Any]:
-    """Load and validate one Chat Completions assistant message JSON object from ``path``."""
+def load_resume_message(path: Path) -> bytes | dict[str, Any]:
+    """Load and validate one Chat Completions user or assistant message JSON object from ``path``.
+
+    Returns the exact UTF-8 bytes of ``content`` for ``role == "user"``, or the message dict
+    unchanged for ``role == "assistant"``. Raises ``ValueError`` if unreadable or invalid.
+    """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
-    except ValueError as error:
-        raise ValueError(f"resume_assistant_message_file is not valid JSON: {error}") from error
-    if not isinstance(data, dict):
-        raise ValueError("resume_assistant_message_file must hold one JSON object")
-    if data.get("role") != "assistant":
-        raise ValueError("resume_assistant_message_file must have role 'assistant'")
-    tool_calls = data.get("tool_calls")
-    if tool_calls is not None:
-        if not isinstance(tool_calls, list):
-            raise ValueError("resume_assistant_message_file tool_calls must be a list")
-        for index, call in enumerate(tool_calls):
-            if not isinstance(call, dict):
-                raise ValueError(f"resume_assistant_message_file tool_calls[{index}] must be an object")
-            call_id = call.get("id")
-            if not isinstance(call_id, str) or not call_id:
-                raise ValueError(
-                    f"resume_assistant_message_file tool_calls[{index}] must have a non-empty id"
-                )
-            if call.get("type") != "function":
-                raise ValueError(
-                    f"resume_assistant_message_file tool_calls[{index}] must have type 'function'"
-                )
-            function = call.get("function")
-            if (
-                not isinstance(function, dict)
-                or not isinstance(function.get("name"), str)
-                or not function["name"]
-            ):
-                raise ValueError(f"resume_assistant_message_file tool_calls[{index}] must have function.name")
-    return data
+        raw = path.read_bytes().decode("utf-8")
+        try:
+            data = json.loads(raw, parse_constant=_reject_json_constant)
+        except ValueError as error:
+            raise ValueError(f"resume_message_file is not valid JSON: {error}") from error
+        if not isinstance(data, dict):
+            raise ValueError("resume_message_file must hold one JSON object")
+        role = data.get("role")
+        if role == "user":
+            content = data.get("content")
+            if not isinstance(content, str):
+                raise ValueError("resume_message_file user message must have a string content")
+            return content.encode("utf-8")
+        if role == "assistant":
+            _validate_assistant_tool_calls(data.get("tool_calls"))
+            return data
+        raise ValueError("resume_message_file role must be 'user' or 'assistant'")
+    except OSError as error:
+        raise ValueError(f"cannot read resume_message_file: {error}") from error
+    except UnicodeError as error:
+        raise ValueError(f"resume_message_file is not valid UTF-8: {error}") from error
+
+
+def _validate_assistant_tool_calls(tool_calls: object) -> None:
+    if tool_calls is None:
+        return
+    if not isinstance(tool_calls, list):
+        raise ValueError("resume_message_file tool_calls must be a list")
+    for index, call in enumerate(tool_calls):
+        if not isinstance(call, dict):
+            raise ValueError(f"resume_message_file tool_calls[{index}] must be an object")
+        call_id = call.get("id")
+        if not isinstance(call_id, str) or not call_id:
+            raise ValueError(f"resume_message_file tool_calls[{index}] must have a non-empty id")
+        if call.get("type") != "function":
+            raise ValueError(f"resume_message_file tool_calls[{index}] must have type 'function'")
+        function = call.get("function")
+        if (
+            not isinstance(function, dict)
+            or not isinstance(function.get("name"), str)
+            or not function["name"]
+        ):
+            raise ValueError(f"resume_message_file tool_calls[{index}] must have function.name")
 
 
 def _snapshots_of(sandbox: PodmanEnvironment) -> Callable[[str], str | None]:

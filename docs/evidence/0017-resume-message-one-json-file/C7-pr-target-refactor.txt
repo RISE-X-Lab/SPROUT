@@ -1,0 +1,21 @@
+Code commit: 200b42e4ca78d79b6902900f6bbef4e59e8000a4 (branch: feat/0017-resume-message-one-json-file)
+Constraint: ADR-0017 C7 (PR targets refactor, never main, title starts with ADR-0017)
+
+1. Confirm no ADR-0017 PR targets main:
+
+$ gh pr list --repo RISE-X-Lab/SPROUT --state all --base main --search "ADR-0017 in:title"
+no pull requests match your search in RISE-X-Lab/SPROUT
+[exit code: 0]
+
+2. Confirm PR #10 targets refactor with ADR-0017 title prefix:
+
+$ gh pr view 10 --repo RISE-X-Lab/SPROUT --json number,title,baseRefName,headRefName,isDraft,url
+{
+  "baseRefName": "refactor",
+  "headRefName": "feat/0017-resume-message-one-json-file",
+  "isDraft": true,
+  "number": 10,
+  "title": "ADR-0017: Unify resume_message_file to one JSON message object",
+  "url": "https://github.com/RISE-X-Lab/SPROUT/pull/10"
+}
+[exit code: 0]
