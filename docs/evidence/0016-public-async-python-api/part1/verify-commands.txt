@@ -1,0 +1,115 @@
+Code commit: 82552417f7f098b26cb28529adf20e1d85c75a8b (branch: feat/0016-public-async-python-api-part1, base: refactor)
+All `slow` test files were executed one at a time on an exclusive store (ADR-0012 C16).
+
+=== 1. ./gate/run.sh ===
+$ ./gate/run.sh
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 33 source files
+gate: pass  gate/checks/type_hints.py
+[exit code: 0]
+
+=== 2. python3 -m pytest -q ===
+$ python3 -m pytest -q
+[...]
+624 passed, 43 warnings in 459.38s (0:07:39)
+[exit code: 0]
+
+=== 3. python3 ops/contracts/ci_check.py --slot harbor ===
+$ python3 ops/contracts/ci_check.py --slot harbor
+
+== harbor ==
+  ok      harbor == 0.22.0
+  ok      harbor.cli.utils exports parse_kwargs
+  ok      harbor.trial.trial.Trial
+  ok      harbor.trial.trial.Trial.create
+  ok      harbor.trial.trial.Trial.run
+  ok      harbor.environments.base.BaseEnvironment
+  [...]
+  ok      harbor.models.trial.config.TrialConfig
+  ok      harbor.models.trial.config.TrialConfig.model_validate
+  ok      harbor.models.trial.config.TrialConfig field task
+  ok      harbor.models.trial.config.TrialConfig field trial_name
+  ok      harbor.models.trial.config.TrialConfig field trials_dir
+  ok      harbor.models.trial.config.TrialConfig field timeout_multiplier
+  ok      harbor.models.trial.config.TrialConfig field agent
+  ok      harbor.models.trial.config.TrialConfig field environment
+  ok      harbor.models.trial.config.TrialConfig field job_id
+  ok      harbor.models.trial.config.TaskConfig
+  ok      harbor.models.trial.config.TaskConfig field path
+  ok      harbor.models.trial.config.AgentConfig
+  ok      harbor.models.trial.config.AgentConfig field name
+  ok      harbor.models.trial.config.AgentConfig field import_path
+  ok      harbor.models.trial.config.AgentConfig field model_name
+  ok      harbor.models.trial.config.AgentConfig field kwargs
+  ok      harbor.models.trial.config.AgentConfig field env
+  ok      harbor.models.trial.config.EnvironmentConfig
+  ok      harbor.models.trial.config.EnvironmentConfig field type
+  ok      harbor.models.trial.config.EnvironmentConfig field import_path
+  ok      harbor.models.trial.config.EnvironmentConfig field delete
+  ok      harbor.models.trial.config.EnvironmentConfig field kwargs
+  ok      harbor.models.trial.result.TrialResult
+  ok      harbor.models.trial.result.TrialResult field trial_name
+  ok      harbor.models.trial.result.TrialResult field task_name
+  ok      harbor.models.trial.result.TrialResult field verifier_result
+  ok      harbor.models.trial.result.TrialResult field exception_info
+  ok      harbor.models.trial.result.TrialResult field started_at
+  ok      harbor.models.trial.result.TrialResult field finished_at
+  ok      harbor.models.trial.result.ExceptionInfo
+  ok      harbor.models.trial.result.ExceptionInfo field exception_type
+  ok      harbor.models.trial.result.ExceptionInfo field exception_message
+  ok      harbor.models.verifier.result.VerifierResult
+  ok      harbor.models.verifier.result.VerifierResult field rewards
+  [...]
+
+81 checks, 0 failures, 0 skipped
+[exit code: 0]
+
+=== 4. python3 -m pytest tests/api tests/repo/test_layering.py -q -m "not slow" ===
+$ python3 -m pytest tests/api tests/repo/test_layering.py -q -m "not slow"
+.......................................................                  [100%]
+55 passed, 3 deselected in 20.82s
+[exit code: 0]
+
+=== 5. python3 -m pytest tests/api/test_api_live.py -m slow ===
+$ python3 -m pytest tests/api/test_api_live.py -m slow
+tests/api/test_api_live.py::test_uc1_parallel_resume[asyncio] PASSED     [ 33%]
+tests/api/test_api_live.py::test_uc2_parallel_no_snapshots[asyncio] PASSED [ 66%]
+tests/api/test_api_live.py::test_c8_concurrent_cold_image_starts[asyncio] PASSED [100%]
+======================== 3 passed in 115.83s (0:01:55) =========================
+[exit code: 0]
+
+=== 6. python3 -m pytest tests/sprout_sandbox/test_podman_live.py -m slow ===
+$ python3 -m pytest tests/sprout_sandbox/test_podman_live.py -m slow
+[...]
+============================= 22 passed in 50.20s ==============================
+[exit code: 0]
+
+=== 7. python3 -m pytest tests/harbor/test_live.py -m slow ===
+$ python3 -m pytest tests/harbor/test_live.py -m slow
+[...]
+======================== 13 passed in 71.99s (0:01:11) =========================
+[exit code: 0]
+
+=== 8. python3 -m pytest tests/harbor/test_openhands.py -m slow ===
+$ python3 -m pytest tests/harbor/test_openhands.py -m slow
+[...]
+================= 18 passed, 64 deselected in 96.68s (0:01:36) =================
+[exit code: 0]
+
+=== 9. C6 guard: no ADR-0016 PR targeting main ===
+$ gh pr list --state all --base main --search "ADR-0016 in:title"
+no pull requests match your search in RISE-X-Lab/SPROUT
+[exit code: 0]
+
+=== 10. Diff summary (origin/refactor...82552417f7f098b26cb28529adf20e1d85c75a8b) ===
+40 files changed, 1999 insertions(+), 72 deletions(-)
+- docs/decisions/ untouched
+- pyproject.toml untouched
+- src/sprout/cli/ untouched
+- src/sprout/_run/reap.py and src/sprout/_run/doctor.py: pure git mv (0 content diff)
+- Shared store after all live runs: 4 original bases intact, 2 pre-existing snapshots intact, 0 leftover containers/sandboxes/snapshots

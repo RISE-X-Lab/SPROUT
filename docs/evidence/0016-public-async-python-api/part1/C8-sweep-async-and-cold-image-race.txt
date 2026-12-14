@@ -1,0 +1,37 @@
+Code commit: 82552417f7f098b26cb28529adf20e1d85c75a8b (branch: feat/0016-public-async-python-api-part1)
+Constraint: ADR-0016 C8 (`sweep_async` deletes snapshots and marks swept journals inside a running event loop without nested `asyncio.run`; concurrent first extractions of an uncached image both succeed cleanly with one read-only base and no leftover `.partial-*` directories)
+
+1. Real run of `sweep_async` inside a running event loop (with torn journal tail) and concurrent cold-cache `PodmanPool.prepare`:
+
+$ PYTHONPATH=src:. python3 /path/to/ev_uc7_c8_fast.py  # C8 sections
+=== 2. ADR-0016 C8: sweep_async inside a running event loop ===
+  sweep_async_in_loop: deleted=2 failed=0 remaining=[] swept=True torn_tail='{"v": 2, "type": "tool.finished", "output": "cut'
+
+=== 3. ADR-0016 C8: concurrent cold-cache ensure_base race ===
+  concurrent_prepare: same_base=True entries=['36d2dc9a2f771249eedd3a45eee6757c6f01de8dd0f67aec77662d5bc40eb123', '36d2dc9a2f771249eedd3a45eee6757c6f01de8dd0f67aec77662d5bc40eb123.json'] config_ok=True base_deletes=[]
+[exit code: 0]
+
+2. Live Podman + btrfs run launching two concurrent first runs on a freshly built uncached image:
+
+$ PYTHONPATH=src:. python3 /path/to/ev_uc1_uc2_c8_live.py  # C8 section
+=== C8: Concurrent first runs on a cold image ===
+  cold_base_existed_before=False
+  run_1: ok=True trial_name=cold-task__9z82oFW
+  run_2: ok=True trial_name=cold-task__nLupZkQ
+  base_after: exists=True config_exists=True ro=ro=true partials=[]
+[exit code: 0]
+
+3. C8 fast tests (`tests/run/test_cleanup_commands.py`, `tests/sprout_sandbox/test_podman_images.py`) and live slow test (`tests/api/test_api_live.py::test_c8_concurrent_cold_image_starts`):
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning \
+  tests/run/test_cleanup_commands.py::test_sweep_async_deletes_snapshots_inside_a_running_event_loop \
+  tests/sprout_sandbox/test_podman_images.py::test_concurrent_first_extractions_of_one_image_both_succeed
+tests/run/test_cleanup_commands.py::test_sweep_async_deletes_snapshots_inside_a_running_event_loop[asyncio] PASSED
+tests/sprout_sandbox/test_podman_images.py::test_concurrent_first_extractions_of_one_image_both_succeed[asyncio] PASSED
+[exit code: 0]
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/api/test_api_live.py -m slow
+[...]
+tests/api/test_api_live.py::test_c8_concurrent_cold_image_starts[asyncio] PASSED [100%]
+======================== 3 passed in 115.83s (0:01:55) =========================
+[exit code: 0]
