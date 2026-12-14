@@ -1,0 +1,375 @@
+"""ADR-0016 C5 & D5 + ADR-0017 C3/C6: pre-flight resume errors and post-start final-step error."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("harbor", reason="install the harbor extra: pip install -e '.[harbor]'")
+
+from harbor.agents.installed.openhands_sdk import OpenHandsSDK  # noqa: E402
+
+import sprout  # noqa: E402
+from sprout._run.journal import JournalWriter  # noqa: E402
+from sprout.harbor import openhands  # noqa: E402
+from tests.support.http import chat_server  # noqa: E402
+from tests.support.paths import HARBOR_SHELL_TASK  # noqa: E402
+
+pytestmark = pytest.mark.anyio
+
+ASSISTANT_TOOL_CALL = {
+    "role": "assistant",
+    "content": "Check the log first.",
+    "tool_calls": [
+        {
+            "id": "call_inserted_1",
+            "type": "function",
+            "function": {"name": "terminal", "arguments": '{"command": "echo inserted >> log.txt"}'},
+        }
+    ],
+}
+
+
+def _tree_hashes(root: Path) -> dict[str, str]:
+    if not root.exists():
+        return {}
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _seed_source_trial(
+    base_dir: Path,
+    store: Path,
+    *,
+    checkpoints: list[dict[str, Any]] | None = None,
+    swept: bool = False,
+    create_snapshot_dirs: bool = True,
+    write_config: bool = True,
+    corrupt_config: bool = False,
+    write_journal: bool = True,
+) -> Path:
+    """Create a realistic source trial directory on ``store`` for resume pre-flight checks."""
+    trial_dir = base_dir / "source-trial"
+    (trial_dir / "agent").mkdir(parents=True, exist_ok=True)
+    if write_config:
+        if corrupt_config:
+            (trial_dir / "config.json").write_text("{broken json", encoding="utf-8")
+        else:
+            config = {
+                "task": {"path": str(HARBOR_SHELL_TASK)},
+                "trial_name": "source-trial",
+                "trials_dir": str(base_dir),
+                "agent": {
+                    "import_path": "sprout.harbor:SproutOpenHandsSDK",
+                    "model_name": "openai/m",
+                    "env": {"LLM_API_KEY": "provider-key", "LLM_BASE_URL": "http://127.0.0.1:1/v1"},
+                },
+                "environment": {
+                    "import_path": "sprout.harbor:PodmanEnvironment",
+                    "delete": True,
+                    "kwargs": {"store": str(store)},
+                },
+            }
+            (trial_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    if write_journal:
+        records = (
+            [
+                {
+                    "step": 1,
+                    "snapshot_id": "sprout-0123456789ab-0001-step-1",
+                    "captured": True,
+                    "reason": "captured",
+                    "final": False,
+                },
+                {
+                    "step": 2,
+                    "snapshot_id": "sprout-0123456789ab-0002-step-2",
+                    "captured": True,
+                    "reason": "captured",
+                    "final": False,
+                },
+                {
+                    "step": 3,
+                    "snapshot_id": "",
+                    "captured": False,
+                    "reason": "failed",
+                    "final": False,
+                },
+                {
+                    "step": 4,
+                    "snapshot_id": "sprout-0123456789ab-0004-step-4",
+                    "captured": True,
+                    "reason": "captured",
+                    "final": True,
+                },
+            ]
+            if checkpoints is None
+            else checkpoints
+        )
+        with JournalWriter(trial_dir / "agent" / "trajectory.jsonl", run_id="run-src") as journal:
+            journal.emit(
+                "sandbox.created",
+                sandbox_id="sprout-0123456789ab",
+                backend="podman",
+                image="python:3.11-slim",
+                store=str(store),
+            )
+            journal.emit("run.started", slot="openhands-sdk", model="openai/m")
+            for ckpt in records:
+                journal.emit("checkpoint.captured", disk_only=True, source="gateway", **ckpt)
+                if create_snapshot_dirs and ckpt.get("captured") and ckpt.get("snapshot_id"):
+                    snap = store / "snapshots" / ckpt["snapshot_id"]
+                    snap.mkdir(parents=True, exist_ok=True)
+                    (store / "snapshots" / (ckpt["snapshot_id"] + ".json")).write_text("{}", encoding="utf-8")
+            journal.emit("run.finished", status="completed")
+            if swept:
+                journal.emit("snapshots.swept", backend="podman", deleted=len(records), failed=0)
+    return trial_dir
+
+
+@pytest.mark.parametrize(
+    ("setup_kwargs", "resume_kwargs", "expected_error"),
+    [
+        pytest.param({}, {"step": 0}, sprout.InvalidResumeError, id="step-zero"),
+        pytest.param({}, {"step": -1}, sprout.InvalidResumeError, id="step-negative"),
+        pytest.param({}, {"step": True}, sprout.InvalidResumeError, id="step-bool"),
+        pytest.param({}, {"step": 2, "snapshots": "no"}, sprout.InvalidResumeError, id="snapshots-non-bool"),
+        pytest.param({}, {"step": 99}, sprout.SnapshotNotFoundError, id="non-existent-step-99"),
+        pytest.param({}, {"step": 3}, sprout.SnapshotNotFoundError, id="uncaptured-empty-snapshot-id"),
+        pytest.param({"swept": True}, {"step": 2}, sprout.SnapshotNotFoundError, id="swept-trial"),
+        pytest.param(
+            {"create_snapshot_dirs": False},
+            {"step": 2},
+            sprout.SnapshotNotFoundError,
+            id="snapshot-missing-from-store",
+        ),
+        pytest.param(
+            {"checkpoints": []},
+            {"step": 1},
+            sprout.SnapshotNotFoundError,
+            id="source-trial-with-snapshots-off",
+        ),
+        pytest.param({"write_config": False}, {"step": 2}, sprout.TrialNotFoundError, id="missing-config"),
+        pytest.param({"corrupt_config": True}, {"step": 2}, sprout.TrialNotFoundError, id="corrupt-config"),
+        pytest.param({"write_journal": False}, {"step": 2}, sprout.TrialNotFoundError, id="missing-journal"),
+    ],
+)
+async def test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model(
+    tmp_path, fake_podman, fake_btrfs_store, setup_kwargs, resume_kwargs, expected_error
+):
+    """C5: invalid steps, swept/missing/no-snapshot trials, and missing source files fail pre-flight."""
+    source_dir = _seed_source_trial(tmp_path / "src", fake_btrfs_store, **setup_kwargs)
+    before = _tree_hashes(source_dir)
+    trials_dir = tmp_path / "out-trials"
+    trials_dir.mkdir()
+
+    with chat_server([]) as upstream:
+        with pytest.raises(expected_error) as raised:
+            await sprout.resume(source_dir, trials_dir=trials_dir, **resume_kwargs)
+
+    assert isinstance(raised.value, sprout.SproutError)
+    assert fake_podman.calls() == []
+    assert list(trials_dir.iterdir()) == []
+    assert upstream.requests == []
+    assert _tree_hashes(source_dir) == before
+
+
+async def test_missing_source_trial_directory_raises_before_podman_or_trial_dir(tmp_path, fake_podman):
+    """C5: a missing source trial directory raises ``TrialNotFoundError`` pre-flight."""
+    trials_dir = tmp_path / "out-trials"
+    trials_dir.mkdir()
+
+    with pytest.raises(sprout.TrialNotFoundError) as raised:
+        await sprout.resume(tmp_path / "does-not-exist", step=2, trials_dir=trials_dir)
+
+    assert isinstance(raised.value, sprout.SproutError)
+    assert fake_podman.calls() == []
+    assert list(trials_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "match"),
+    [
+        (None, "cannot read resume_message_file"),
+        (b"\xff\xfe", "not valid UTF-8"),
+        (b"{not json", "not valid JSON"),
+        (b'{"role": "assistant", "content": "Done.", "confidence": NaN}', "not valid JSON"),
+        (b'{"role": "assistant", "content": "Done.", "confidence": Infinity}', "not valid JSON"),
+        (b'{"role": "assistant", "content": "Done.", "confidence": -Infinity}', "not valid JSON"),
+        (b'[{"role": "user", "content": "a"}]', "one JSON object"),
+        (b'"hi"', "one JSON object"),
+        (b"Go on.", "not valid JSON"),
+        (b'{"hint": true, "step": 2}', "role must be 'user' or 'assistant'"),
+        (
+            json.dumps({"role": "system", "content": "hi"}).encode("utf-8"),
+            "role must be 'user' or 'assistant'",
+        ),
+        (json.dumps({"role": "tool", "content": "hi"}).encode("utf-8"), "role must be 'user' or 'assistant'"),
+        (
+            json.dumps({"role": "Assistant", "content": "Done."}).encode("utf-8"),
+            "role must be 'user' or 'assistant'",
+        ),
+        (json.dumps({"role": "user"}).encode("utf-8"), "string content"),
+        (json.dumps({"role": "user", "content": None}).encode("utf-8"), "string content"),
+        (
+            json.dumps({"role": "user", "content": [{"type": "text", "text": "hi"}]}).encode("utf-8"),
+            "string content",
+        ),
+        (json.dumps({"role": "user", "content": 42}).encode("utf-8"), "string content"),
+        (b'{"role": "user", "content": "\\ud800"}', "not valid UTF-8"),
+        (
+            json.dumps({"role": "assistant", "content": "x", "tool_calls": "bad"}).encode("utf-8"),
+            "tool_calls must be a list",
+        ),
+        (
+            json.dumps({"role": "assistant", "content": "x", "tool_calls": ["bad"]}).encode("utf-8"),
+            "must be an object",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"type": "function", "function": {"name": "terminal"}}],
+                }
+            ).encode("utf-8"),
+            "non-empty id",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "", "type": "function", "function": {"name": "terminal"}}],
+                }
+            ).encode("utf-8"),
+            "non-empty id",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "custom", "function": {"name": "terminal"}}],
+                }
+            ).encode("utf-8"),
+            "type 'function'",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "function", "function": {"arguments": "{}"}}],
+                }
+            ).encode("utf-8"),
+            "function.name",
+        ),
+        (
+            json.dumps(
+                {
+                    "role": "assistant",
+                    "content": "x",
+                    "tool_calls": [{"id": "c1", "type": "function", "function": {"name": ""}}],
+                }
+            ).encode("utf-8"),
+            "function.name",
+        ),
+    ],
+    ids=[
+        "missing-file",
+        "invalid-utf8",
+        "invalid-json",
+        "json-nan",
+        "json-infinity",
+        "json-neg-infinity",
+        "json-array",
+        "json-string",
+        "plain-text",
+        "missing-role",
+        "role-system",
+        "role-tool",
+        "role-capital-assistant",
+        "user-missing-content",
+        "user-null-content",
+        "user-list-content",
+        "user-number-content",
+        "user-lone-surrogate",
+        "non-list-tool-calls",
+        "tool-call-not-object",
+        "tool-call-missing-id",
+        "tool-call-empty-id",
+        "tool-call-wrong-type",
+        "tool-call-missing-function-name",
+        "tool-call-empty-function-name",
+    ],
+)
+async def test_invalid_message_file_raises_invalid_resume_error_before_start(
+    tmp_path, fake_podman, fake_btrfs_store, raw, match
+):
+    """C5 + ADR-0017 C3/C6: every invalid message file fails with ``InvalidResumeError`` pre-flight."""
+    source_dir = _seed_source_trial(tmp_path / "src", fake_btrfs_store)
+    before = _tree_hashes(source_dir)
+    trials_dir = tmp_path / "out-trials"
+    trials_dir.mkdir()
+    message_file = tmp_path / "message.json"
+    if raw is not None:
+        message_file.write_bytes(raw)
+
+    with chat_server([]) as upstream:
+        with pytest.raises(sprout.InvalidResumeError, match=match) as raised:
+            await sprout.resume(source_dir, step=2, message_file=message_file, trials_dir=trials_dir)
+
+    assert isinstance(raised.value, sprout.SproutError)
+    assert fake_podman.calls() == []
+    assert list(trials_dir.iterdir()) == []
+    assert upstream.requests == []
+    assert _tree_hashes(source_dir) == before
+
+
+async def test_final_step_resume_with_assistant_message_returns_failed_trial_run(
+    tmp_path, monkeypatch, fake_podman, fake_btrfs_store
+):
+    """D5 (ADR-0013 C8): assistant message at ended final step fails after start as ``TrialRun(ok=False)``."""
+    source_dir = _seed_source_trial(tmp_path / "src", fake_btrfs_store)
+    before = _tree_hashes(source_dir)
+    trials_dir = tmp_path / "out-trials"
+    trials_dir.mkdir()
+    message_file = tmp_path / "assistant.json"
+    message_file.write_text(json.dumps(ASSISTANT_TOOL_CALL), encoding="utf-8")
+
+    async def no_install(self, environment):
+        pass
+
+    async def exit_without_request(self, instruction, environment, context):
+        return None
+
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(OpenHandsSDK, "install", no_install)
+    monkeypatch.setattr(OpenHandsSDK, "run", exit_without_request)
+
+    with chat_server([]) as upstream:
+        result = await sprout.resume(
+            source_dir,
+            step=4,
+            message_file=message_file,
+            trials_dir=trials_dir,
+            store=fake_btrfs_store,
+            agent_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
+        )
+
+    assert isinstance(result, sprout.TrialRun)
+    assert result.ok is False
+    assert result.exception_type == "ValueError"
+    assert "not inserted" in (result.exception_message or "")
+    assert result.rewards is None and result.reward is None
+    assert result.trial_dir.is_dir()
+    assert upstream.requests == []
+    assert _tree_hashes(source_dir) == before
