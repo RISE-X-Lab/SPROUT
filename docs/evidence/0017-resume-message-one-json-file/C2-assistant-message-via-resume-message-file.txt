@@ -1,0 +1,200 @@
+Code commit: 200b42e4ca78d79b6902900f6bbef4e59e8000a4 (branch: feat/0017-resume-message-one-json-file)
+Constraint: ADR-0017 C2 (UC-1, assistant: assistant JSON object passed through resume_message_file preserves all ADR-0013 behavior; only the replaced C3 test name is removed from tests/)
+
+1. Real openhands-sdk==1.68.0 Runner + GatewayServer + StepCheckpointPolicy outputs across all 4 assistant scenarios via resume_message_file:
+
+$ PYTHONPATH=src:. python3 - <<'PY'
+import json
+import subprocess
+import tempfile
+import threading
+import venv
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import urlsplit
+import httpx
+from sprout.gateway import GatewayServer
+from sprout.run.events import Usage
+from tests.harbor import test_openhands as t
+from tests.harbor.model import OPENHANDS_VERSION, last_reply
+from tests.harbor.test_openhands import ASSISTANT_TOOL_CALL, REPLIES, Runner, called_tools, files_below, text_of
+
+def summarize_gateway(journal):
+    token_keys = (
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "cache_creation_tokens",
+        "reasoning_output_tokens",
+    )
+    return [
+        {"status": r["status"], "tokens": {k: r["usage"][k] for k in token_keys}}
+        for r in journal
+        if r["type"] == "gateway.request"
+    ]
+
+@contextmanager
+def lose_first_gateway(*args, **kwargs):
+    with GatewayServer(*args, **kwargs) as gateway:
+        seen = []
+        lock = threading.Lock()
+
+        class Relay(BaseHTTPRequestHandler):
+            def log_message(self, *log_args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                r = httpx.post(
+                    gateway.base_url + self.path,
+                    content=body,
+                    headers={h: self.headers[h] for h in ("Content-Type", "Authorization")},
+                    timeout=30,
+                )
+                msgs = json.loads(body)["messages"]
+                with lock:
+                    seen.append(msgs)
+                    n, same = len(seen), msgs == seen[0]
+                print(f"relay attempt={n} status={r.status_code} finish_reason={r.json()['choices'][0]['finish_reason']} identical_history={same}")
+                if n == 1:
+                    self.close_connection = True
+                    return
+                self.send_response(r.status_code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(r.content)))
+                self.end_headers()
+                self.wfile.write(r.content)
+
+        host = str(urlsplit(gateway.base_url).hostname)
+        with ThreadingHTTPServer((host, 0), Relay) as srv:
+            srv.daemon_threads = True
+            th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            th.start()
+            try:
+                yield SimpleNamespace(base_url=f"http://{host}:{srv.server_port}")
+            finally:
+                srv.shutdown()
+                th.join(timeout=5)
+
+with tempfile.TemporaryDirectory(prefix="sprout-ev-c2-") as tmp:
+    root = Path(tmp)
+    env_dir = root / "openhands-venv"
+    venv.create(env_dir, with_pip=True)
+    python = env_dir / "bin" / "python"
+    subprocess.run(
+        [python, "-m", "pip", "install", "-q", f"openhands-sdk=={OPENHANDS_VERSION}", f"openhands-tools=={OPENHANDS_VERSION}", "fastapi"],
+        check=True,
+    )
+    host = root / "host"
+    host.mkdir()
+    runner = Runner(host, python)
+    first = runner.run(REPLIES)
+    snap2 = first.snapshots / "step-2"
+    snap4 = first.snapshots / "step-4"
+    before2 = files_below(snap2)
+    before4 = files_below(snap4)
+
+    tool_file = root / "assistant-tool.json"
+    tool_file.write_text(json.dumps(ASSISTANT_TOOL_CALL), encoding="utf-8")
+    text_file = root / "assistant-text.json"
+    text_file.write_text(json.dumps({"role": "assistant", "content": "Done."}), encoding="utf-8")
+
+    print("=== Case A: assistant tool_calls via resume_message_file at step 2 ===")
+    res_a = runner.run([last_reply()], snapshot=snap2, resume_message_file=tool_file)
+    [req_a] = res_a.requests
+    *hist_a, ins_a, tr_a = req_a["messages"]
+    ckpts_a = [{k: r[k] for k in ("step", "snapshot_id", "captured", "final")} for r in res_a.journal if r["type"] == "checkpoint.captured"]
+    print("upstream_requests:", len(res_a.requests), "history_matches:", hist_a == first.requests[2]["messages"])
+    print("inserted_role:", ins_a["role"], "content:", repr(text_of(ins_a)), "tool_result_id:", tr_a["tool_call_id"])
+    print("log:", res_a.log, "step3_log:", (res_a.snapshots / "step-3" / "workspace" / "log.txt").read_text().splitlines())
+    print("called_tools:", called_tools(res_a.trajectory), "checkpoints:", json.dumps(ckpts_a))
+    print("gateway_requests:", json.dumps(summarize_gateway(res_a.journal)))
+    print("inserted_usage_zero:", [r for r in res_a.journal if r["type"] == "gateway.request"][0]["usage"] == Usage().as_dict())
+    print("source_unchanged:", files_below(snap2) == before2)
+
+    print("=== Case B: lost local response + SDK retry via resume_message_file ===")
+    with patch.object(t, "GatewayServer", lose_first_gateway):
+        res_b = runner.run([last_reply()], snapshot=snap2, resume_message_file=tool_file)
+    print("upstream_requests:", len(res_b.requests), "log:", res_b.log, "called_tools:", called_tools(res_b.trajectory))
+    print("gateway_requests:", json.dumps(summarize_gateway(res_b.journal)))
+    print("source_unchanged:", files_below(snap2) == before2)
+
+    print("=== Case C: text-only assistant via resume_message_file at step 2 ===")
+    res_c = runner.run([], snapshot=snap2, resume_message_file=text_file)
+    ckpts_c = [{k: r[k] for k in ("step", "snapshot_id", "captured", "final")} for r in res_c.journal if r["type"] == "checkpoint.captured"]
+    print("upstream_requests:", len(res_c.requests), "log:", res_c.log, "snapshots:", sorted(p.name for p in res_c.snapshots.iterdir()))
+    print("checkpoints:", json.dumps(ckpts_c), "gateway_requests:", json.dumps(summarize_gateway(res_c.journal)))
+    print("source_unchanged:", files_below(snap2) == before2)
+
+    print("=== Case D: assistant via resume_message_file at ended final step 4 ===")
+    try:
+        runner.run([], snapshot=snap4, resume_message_file=tool_file)
+        print("UNEXPECTED_SUCCESS")
+    except ValueError as err:
+        print(f"ValueError: {err}")
+    print("source_unchanged:", files_below(snap4) == before4)
+PY
+[notice] A new release of pip is available: 26.0.1 -> 26.3.1
+[notice] To update, run: /tmp/sprout-ev-c2-gbzoyuk0/openhands-venv/bin/python -m pip install --upgrade pip
+=== Case A: assistant tool_calls via resume_message_file at step 2 ===
+upstream_requests: 1 history_matches: True
+inserted_role: assistant content: 'Check the log first.' tool_result_id: call_inserted_1
+log: ['line-1', 'line-2', 'inserted'] step3_log: ['line-1', 'line-2', 'inserted']
+called_tools: ['call-1', 'call-2', 'call_inserted_1'] checkpoints: [{"step": 3, "snapshot_id": "step-3", "captured": true, "final": false}, {"step": 4, "snapshot_id": "step-4", "captured": true, "final": true}]
+gateway_requests: [{"status": "inserted", "tokens": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0}}, {"status": "ok", "tokens": {"input_tokens": 11, "output_tokens": 7, "cached_input_tokens": 3, "cache_creation_tokens": 0, "reasoning_output_tokens": 5}}]
+inserted_usage_zero: True
+source_unchanged: True
+=== Case B: lost local response + SDK retry via resume_message_file ===
+relay attempt=1 status=200 finish_reason=tool_calls identical_history=True
+relay attempt=2 status=200 finish_reason=tool_calls identical_history=True
+relay attempt=3 status=200 finish_reason=stop identical_history=False
+upstream_requests: 1 log: ['line-1', 'line-2', 'inserted'] called_tools: ['call-1', 'call-2', 'call_inserted_1']
+gateway_requests: [{"status": "inserted", "tokens": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0}}, {"status": "inserted", "tokens": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0}}, {"status": "ok", "tokens": {"input_tokens": 11, "output_tokens": 7, "cached_input_tokens": 3, "cache_creation_tokens": 0, "reasoning_output_tokens": 5}}]
+source_unchanged: True
+=== Case C: text-only assistant via resume_message_file at step 2 ===
+upstream_requests: 0 log: ['line-1', 'line-2'] snapshots: ['step-3']
+checkpoints: [{"step": 3, "snapshot_id": "step-3", "captured": true, "final": true}] gateway_requests: [{"status": "inserted", "tokens": {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0}}]
+source_unchanged: True
+=== Case D: assistant via resume_message_file at ended final step 4 ===
+ValueError: the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)
+source_unchanged: True
+[exit code: 0]
+
+2. C2 structural test-name diff check against base 135c0a2:
+
+$ comm -23 <(git grep -hoE 'def test_\w+' 135c0a2 -- tests/ | sort -u) <(git grep -hoE 'def test_\w+' HEAD -- tests/ | sort -u)
+def test_an_invalid_or_conflicting_assistant_message_file_is_refused_before_install
+[exit code: 0]
+
+3. C2 fast tests (kept assistant tests in tests/harbor/test_openhands.py + unchanged tests/harbor/test_checkpointing.py and tests/gateway/test_server.py):
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_checkpointing.py::test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest tests/harbor/test_checkpointing.py::test_an_identical_retry_of_the_first_request_still_gets_the_inserted_message_locally tests/harbor/test_checkpointing.py::test_an_inserted_answer_is_journaled_with_zero_usage_and_close_does_not_wait tests/gateway/test_server.py::test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage tests/harbor/test_openhands.py::test_the_assistant_message_file_stays_on_the_host_and_is_not_copied tests/harbor/test_openhands.py::test_a_trial_with_a_text_only_assistant_message_finishes_and_runs_the_verifier tests/harbor/test_openhands.py::test_a_trial_from_the_final_step_with_an_assistant_message_fails_without_verifying
+============================= test session starts ==============================
+collecting ... collected 10 items
+
+tests/harbor/test_checkpointing.py::test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest PASSED [ 10%]
+tests/harbor/test_checkpointing.py::test_an_identical_retry_of_the_first_request_still_gets_the_inserted_message_locally PASSED [ 20%]
+tests/harbor/test_checkpointing.py::test_an_inserted_answer_is_journaled_with_zero_usage_and_close_does_not_wait[with-tool-call] PASSED [ 30%]
+tests/harbor/test_checkpointing.py::test_an_inserted_answer_is_journaled_with_zero_usage_and_close_does_not_wait[text-only] PASSED [ 40%]
+tests/gateway/test_server.py::test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage[with-tool-calls-and-extra-field] PASSED [ 50%]
+tests/gateway/test_server.py::test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage[without-tool-calls] PASSED [ 60%]
+tests/gateway/test_server.py::test_a_policy_local_reply_wraps_the_message_unchanged_with_zero_usage[with-empty-tool-calls] PASSED [ 70%]
+tests/harbor/test_openhands.py::test_the_assistant_message_file_stays_on_the_host_and_is_not_copied[asyncio] PASSED [ 80%]
+tests/harbor/test_openhands.py::test_a_trial_with_a_text_only_assistant_message_finishes_and_runs_the_verifier[asyncio] PASSED [ 90%]
+tests/harbor/test_openhands.py::test_a_trial_from_the_final_step_with_an_assistant_message_fails_without_verifying[asyncio] PASSED [100%]
+
+============================== 10 passed in 8.20s ==============================
+[exit code: 0]
+
+4. C2 slow SDK assistant tests (4 kept tests, from python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -m slow):
+
+============================= test session starts ==============================
+tests/harbor/test_openhands.py::test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step PASSED [ 83%]
+tests/harbor/test_openhands.py::test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry PASSED [ 88%]
+tests/harbor/test_openhands.py::test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_model_call PASSED [ 94%]
+tests/harbor/test_openhands.py::test_a_resume_from_the_final_step_with_an_assistant_message_fails PASSED [100%]
+================= 18 passed, 58 deselected in 96.96s (0:01:36) =================
+[exit code: 0]

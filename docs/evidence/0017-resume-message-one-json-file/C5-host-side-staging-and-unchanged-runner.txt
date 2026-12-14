@@ -1,0 +1,213 @@
+Code commit: 200b42e4ca78d79b6902900f6bbef4e59e8000a4 (branch: feat/0017-resume-message-one-json-file)
+Constraint: ADR-0017 C5 (user JSON files stage and upload only UTF-8 content bytes with temp cleanup; assistant JSON files stay on host with 0 podman cp; src/sprout/harbor/openhands_runner.py has zero diff)
+
+1. Real SproutOpenHandsSDK.run() outputs for all 6 user JSON samples and an assistant JSON file:
+
+$ PYTHONPATH=src:. python3 - <<'PY'
+import asyncio
+import json
+import tempfile
+from pathlib import Path
+import httpx
+import pytest
+from harbor.agents.installed.openhands_sdk import OpenHandsSDK
+from harbor.models.agent.context import AgentContext
+from harbor.models.task.config import EnvironmentConfig
+from harbor.models.trial.paths import TrialPaths
+from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK, openhands
+from sprout.harbor.checkpoint import StepCheckpointPolicy
+from sprout.run.journal import read_journal
+from tests.harbor.conftest import AGENT_MOUNTS, commands
+from tests.harbor.test_openhands import ASSISTANT_TOOL_CALL, MESSAGE_IDS, MESSAGES, _seed_snapshot
+from tests.support.http import chat_server
+from tests.support.tools import FakePodman, _install
+
+async def main() -> None:
+    print("=== 1. User JSON files: only UTF-8 content bytes staged & uploaded, temp file removed ===")
+    for label, sample in zip(MESSAGE_IDS, MESSAGES, strict=True):
+        mp = pytest.MonkeyPatch()
+        try:
+            with tempfile.TemporaryDirectory(prefix="sprout-ev-c5u-") as d:
+                root = Path(d)
+                store = root / "store"
+                for sub in ("bases", "sandboxes", "snapshots"):
+                    (store / sub).mkdir(parents=True)
+                source = _seed_snapshot(store, step=2)
+                fake_dir = root / "fakes"
+                fake_dir.mkdir()
+                for tool in ("podman", "btrfs", "findmnt"):
+                    _install(fake_dir, mp, tool)
+                fp = FakePodman(records=fake_dir, monkeypatch=mp)
+                msg_file = root / "user.json"
+                msg_file.write_bytes(json.dumps({"role": "user", "content": sample}, ensure_ascii=False).encode("utf-8"))
+                uploaded = []
+                inserted_seen = []
+                seen = {}
+                real_upload = PodmanEnvironment.upload_file
+                real_policy = StepCheckpointPolicy
+
+                async def cap_upload(self, src, dst):
+                    p = Path(src)
+                    uploaded.append((p, str(dst), p.read_bytes()))
+                    await real_upload(self, src, dst)
+
+                def cap_policy(*args, **kwargs):
+                    inserted_seen.append(kwargs.get("inserted_message"))
+                    return real_policy(*args, **kwargs)
+
+                async def fake_run(self, instruction, environment, context):
+                    seen.update(environment._merge_env(None))
+
+                mp.setattr(PodmanEnvironment, "upload_file", cap_upload)
+                mp.setattr(openhands, "StepCheckpointPolicy", cap_policy)
+                mp.setattr(OpenHandsSDK, "run", fake_run)
+                mp.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+                env_dir = root / "env"
+                env_dir.mkdir()
+                tpaths = TrialPaths(root / "trial")
+                tpaths.mkdir()
+                (root / "logs").mkdir()
+                agent = SproutOpenHandsSDK(
+                    logs_dir=root / "logs",
+                    extra_env={"LLM_API_KEY": "fake-key", "LLM_BASE_URL": "http://provider.example/v1"},
+                    resume_message_file=msg_file,
+                )
+                env = PodmanEnvironment(
+                    env_dir,
+                    "task",
+                    "trial__env",
+                    tpaths,
+                    EnvironmentConfig.model_validate({"docker_image": "docker.io/library/python:3.11-slim"}),
+                    store=store,
+                    mounts=AGENT_MOUNTS,
+                    **source,
+                )
+                await env.start(force_build=False)
+                await agent.run("Solve the task.", env, AgentContext())
+                ran = commands(fp, env)
+                cp_count = sum(1 for c in fp.calls() if c[0] == "cp")
+                await env.stop(delete=True)
+                staged_path, dst, payload = uploaded[0]
+                print(
+                    f"sample={label} cp_count={cp_count} dst={dst} exact_content_bytes={payload == sample.encode('utf-8')} "
+                    f"not_raw_json={staged_path != msg_file} temp_cleaned={not staged_path.exists()} "
+                    f"chmod_a_r={any('chmod a+r /installed-agent/resume_message.txt' in line for line in ran)} "
+                    f"env_msg_file={seen.get('SPROUT_RESUME_MESSAGE_FILE')} inserted_message={inserted_seen[0]}"
+                )
+        finally:
+            mp.undo()
+
+    print("=== 2. Assistant JSON file via resume_message_file: stays on host, 0 podman cp ===")
+    mp = pytest.MonkeyPatch()
+    try:
+        with tempfile.TemporaryDirectory(prefix="sprout-ev-c5a-") as d:
+            root = Path(d)
+            store = root / "store"
+            for sub in ("bases", "sandboxes", "snapshots"):
+                (store / sub).mkdir(parents=True)
+            source = _seed_snapshot(store, step=2)
+            fake_dir = root / "fakes"
+            fake_dir.mkdir()
+            for tool in ("podman", "btrfs", "findmnt"):
+                _install(fake_dir, mp, tool)
+            fp = FakePodman(records=fake_dir, monkeypatch=mp)
+            reply_file = root / "assistant.json"
+            reply_file.write_text(json.dumps(ASSISTANT_TOOL_CALL), encoding="utf-8")
+            seen = {}
+            got = {}
+
+            async def fake_run(self, instruction, environment, context):
+                v = environment._merge_env(None)
+                seen.update(v)
+                async with httpx.AsyncClient(
+                    base_url=v["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+                    headers={"Authorization": "Bearer " + v["LLM_API_KEY"]},
+                ) as c:
+                    r = await c.post("/chat/completions", json={"model": "m", "messages": []})
+                got["status"] = r.status_code
+                got["body"] = r.json()
+
+            mp.setattr(OpenHandsSDK, "run", fake_run)
+            mp.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+            env_dir = root / "env"
+            env_dir.mkdir()
+            tpaths = TrialPaths(root / "trial")
+            tpaths.mkdir()
+            (root / "logs").mkdir()
+            with chat_server([]) as upstream:
+                agent = SproutOpenHandsSDK(
+                    logs_dir=root / "logs",
+                    extra_env={"LLM_API_KEY": "fake-key", "LLM_BASE_URL": upstream.url + "/v1"},
+                    resume_message_file=reply_file,
+                )
+                env = PodmanEnvironment(
+                    env_dir,
+                    "task",
+                    "trial__env",
+                    tpaths,
+                    EnvironmentConfig.model_validate({"docker_image": "docker.io/library/python:3.11-slim"}),
+                    store=store,
+                    mounts=AGENT_MOUNTS,
+                    **source,
+                )
+                await env.start(force_build=False)
+                await agent.run("Solve the task.", env, AgentContext())
+                cp_calls = [c for c in fp.calls() if c[0] == "cp"]
+                ran = commands(fp, env)
+                await env.stop(delete=True)
+            recs = read_journal(root / "logs" / "trajectory.jsonl")
+            print("podman_cp_calls:", cp_calls)
+            print("chmod_a_r:", any("chmod a+r" in line for line in ran))
+            print("SPROUT_RESUME_MODE:", seen.get("SPROUT_RESUME_MODE"), "SPROUT_RESUME_MESSAGE_FILE:", seen.get("SPROUT_RESUME_MESSAGE_FILE"))
+            print("gateway_http_status:", got["status"], "upstream_calls:", len(upstream.requests))
+            print("reply_matches_host_file:", got["body"]["choices"][0]["message"] == ASSISTANT_TOOL_CALL)
+            print("gateway_statuses:", [r["status"] for r in recs if r["type"] == "gateway.request"])
+    finally:
+        mp.undo()
+
+asyncio.run(main())
+PY
+=== 1. User JSON files: only UTF-8 content bytes staged & uploaded, temp file removed ===
+sample=sentence cp_count=1 dst=/installed-agent/resume_message.txt exact_content_bytes=True not_raw_json=True temp_cleaned=True chmod_a_r=True env_msg_file=/installed-agent/resume_message.txt inserted_message=None
+sample=json cp_count=1 dst=/installed-agent/resume_message.txt exact_content_bytes=True not_raw_json=True temp_cleaned=True chmod_a_r=True env_msg_file=/installed-agent/resume_message.txt inserted_message=None
+sample=spaces-and-newline cp_count=1 dst=/installed-agent/resume_message.txt exact_content_bytes=True not_raw_json=True temp_cleaned=True chmod_a_r=True env_msg_file=/installed-agent/resume_message.txt inserted_message=None
+sample=crlf cp_count=1 dst=/installed-agent/resume_message.txt exact_content_bytes=True not_raw_json=True temp_cleaned=True chmod_a_r=True env_msg_file=/installed-agent/resume_message.txt inserted_message=None
+sample=non-ascii cp_count=1 dst=/installed-agent/resume_message.txt exact_content_bytes=True not_raw_json=True temp_cleaned=True chmod_a_r=True env_msg_file=/installed-agent/resume_message.txt inserted_message=None
+sample=assistant-like-text cp_count=1 dst=/installed-agent/resume_message.txt exact_content_bytes=True not_raw_json=True temp_cleaned=True chmod_a_r=True env_msg_file=/installed-agent/resume_message.txt inserted_message=None
+=== 2. Assistant JSON file via resume_message_file: stays on host, 0 podman cp ===
+podman_cp_calls: []
+chmod_a_r: False
+SPROUT_RESUME_MODE: 1 SPROUT_RESUME_MESSAGE_FILE: None
+gateway_http_status: 200 upstream_calls: 0
+reply_matches_host_file: True
+gateway_statuses: ['inserted']
+[exit code: 0]
+
+2. C5 structural diff check on src/sprout/harbor/openhands_runner.py:
+
+$ git diff 135c0a2...HEAD -- src/sprout/harbor/openhands_runner.py
+(no output)
+[exit code: 0]
+
+3. C5 automated tests (assistant stays on host + 6 user upload-bytes cases + 6 unchanged runner cases):
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_openhands.py -k "test_the_assistant_message_file_stays_on_the_host_and_is_not_copied or test_a_user_message_file_uploads_only_its_utf8_content_bytes or test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file"
+============================= test session starts ==============================
+collecting ... collected 76 items / 63 deselected / 13 selected
+
+tests/harbor/test_openhands.py::test_the_assistant_message_file_stays_on_the_host_and_is_not_copied[asyncio] PASSED [  7%]
+tests/harbor/test_openhands.py::test_a_user_message_file_uploads_only_its_utf8_content_bytes[asyncio-sentence] PASSED [ 15%]
+tests/harbor/test_openhands.py::test_a_user_message_file_uploads_only_its_utf8_content_bytes[asyncio-json] PASSED [ 23%]
+tests/harbor/test_openhands.py::test_a_user_message_file_uploads_only_its_utf8_content_bytes[asyncio-spaces-and-newline] PASSED [ 30%]
+tests/harbor/test_openhands.py::test_a_user_message_file_uploads_only_its_utf8_content_bytes[asyncio-crlf] PASSED [ 38%]
+tests/harbor/test_openhands.py::test_a_user_message_file_uploads_only_its_utf8_content_bytes[asyncio-non-ascii] PASSED [ 46%]
+tests/harbor/test_openhands.py::test_a_user_message_file_uploads_only_its_utf8_content_bytes[asyncio-assistant-like-text] PASSED [ 53%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[sentence] PASSED [ 61%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[json] PASSED [ 69%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[spaces-and-newline] PASSED [ 76%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[crlf] PASSED [ 84%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[non-ascii] PASSED [ 92%]
+tests/harbor/test_openhands.py::test_the_runner_replaces_the_instruction_of_a_resume_by_the_exact_text_of_the_file[assistant-like-text] PASSED [100%]
+
+====================== 13 passed, 63 deselected in 6.75s =======================
+[exit code: 0]
