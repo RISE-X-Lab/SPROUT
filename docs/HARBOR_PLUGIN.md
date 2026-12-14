@@ -116,7 +116,7 @@ Sprout reads and validates the file on the host before installing OpenHands, and
   ```json
   {
     "role": "user",
-    "content": "Stop editing config; inspect tests/test_app.py and fix the failing assertion."
+    "content": "Stop editing config; inspect the failing assertion and re-run pytest -q."
   }
   ```
 
