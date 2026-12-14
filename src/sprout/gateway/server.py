@@ -17,10 +17,12 @@ before it relays it, so it does not stream.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 
+from sprout.gateway.completions import choice_error_status
 from sprout.gateway.routing import ModelRoute, RoutingTable, SlotToken
 from sprout.run.events import Usage
 
@@ -256,31 +258,35 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         self, *, route: ModelRoute, body: bytes, token: SlotToken, requested_model: object
     ) -> None:
         """Forward ``body`` on ``route``. An upstream failure gets a tap event and a 502."""
+        key: str | None = None
         try:
-            self._forward(route, body, token, requested_model)
+            key = route.resolve_key()
+            self._forward(route, body, token, requested_model, key)
         except Exception as exc:  # noqa: BLE001 - report, never crash the server
+            reason = _redacted(str(exc), key)
             self._gateway.record(
                 agent_id=token.agent_id,
                 status="upstream_error",
                 model=requested_model,
-                error="%s: %s" % (type(exc).__name__, exc),
+                error="%s: %s" % (type(exc).__name__, reason),
             )
             try:
-                self._error(502, "upstream failure: %s" % exc, "api_error")
+                self._error(502, "upstream failure: %s" % reason, "api_error")
             except Exception:  # pragma: no cover - client already gone
                 pass
 
-    def _upstream_headers(self, route: ModelRoute) -> dict[str, str]:
+    def _upstream_headers(self, key: str | None) -> dict[str, str]:
         headers = {
-            key: value for key, value in self.headers.items() if key.lower() not in _STRIP_REQUEST_HEADERS
+            name: value for name, value in self.headers.items() if name.lower() not in _STRIP_REQUEST_HEADERS
         }
-        key = route.resolve_key()
         if key:
             headers["Authorization"] = "Bearer %s" % key
         headers["Content-Type"] = "application/json"
         return headers
 
-    def _forward(self, route: ModelRoute, body: bytes, token: SlotToken, requested_model: object) -> None:
+    def _forward(
+        self, route: ModelRoute, body: bytes, token: SlotToken, requested_model: object, key: str | None
+    ) -> None:
         from sprout.run.control import post
 
         url = route.base_url.rstrip("/") + CHAT_PATH
@@ -290,16 +296,18 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         upstream = post(
             url,
             content=body,
-            headers=self._upstream_headers(route),
+            headers=self._upstream_headers(key),
             timeout_s=self._gateway.timeout_s,
             control=policy.control if policy is not None else None,
         )
         content = upstream.content
+        if key and _is_error_response(upstream):
+            content = _redacted(content.decode("latin-1"), key).encode("latin-1")
         self.send_response(upstream.status_code)
-        for key, value in upstream.headers.items():
-            if key.lower() in _STRIP_RESPONSE_HEADERS:
+        for header, value in upstream.headers.items():
+            if header.lower() in _STRIP_RESPONSE_HEADERS:
                 continue
-            self.send_header(key, value)
+            self.send_header(header, value)
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
@@ -311,7 +319,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             route,
             upstream.status_code,
             usage,
-            _upstream_error(upstream) if upstream.status_code >= 400 else None,
+            _upstream_error(upstream, key) if upstream.status_code >= 400 else None,
         )
 
     def _tap(
@@ -354,8 +362,30 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         )
 
 
-def _upstream_error(response: httpx.Response) -> dict[str, str]:
-    """Enough provider detail to diagnose a failed request, with the request's bearer key redacted."""
+def _redacted(text: str, key: str | None) -> str:
+    """``text`` with ``[redacted]`` in place of ``key``, also after ``Bearer ``."""
+    # A key ending in a line break never leaves this host; httpx quotes the break as ``\n``.
+    secret = (key or "").rstrip("\r\n")
+    if not secret:
+        return text
+    return re.sub("(Bearer )?" + re.escape(secret), "[redacted]", text)
+
+
+def _is_error_response(response: httpx.Response) -> bool:
+    """Whether ``response`` is an upstream error: status >= 400, or a JSON body with ``error``."""
+    if response.status_code >= 400:
+        return True
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    return isinstance(payload, dict) and (
+        payload.get("error") is not None or choice_error_status(payload) is not None
+    )
+
+
+def _upstream_error(response: httpx.Response, key: str | None) -> dict[str, str]:
+    """Enough provider detail to diagnose a failed request, with ``key`` redacted."""
     try:
         payload = response.json()
     except ValueError:
@@ -365,19 +395,12 @@ def _upstream_error(response: httpx.Response) -> dict[str, str]:
     value = payload.get("error", payload)
     if not isinstance(value, dict):
         value = {"message": str(value)}
-    authorization = response.request.headers.get("authorization", "")
-    secrets = [authorization]
-    if authorization.lower().startswith("bearer "):
-        secrets.append(authorization[7:])
     result = {}
-    for key in ("code", "type", "param", "message"):
-        if value.get(key) is None:
+    for field in ("code", "type", "param", "message"):
+        if value.get(field) is None:
             continue
-        text = str(value[key])
-        for secret in secrets:
-            if secret:
-                text = text.replace(secret, "[redacted]")
-        result[key] = text[: 2000 if key == "message" else 200]
+        text = _redacted(str(value[field]), key)
+        result[field] = text[: 2000 if field == "message" else 200]
     return result
 
 

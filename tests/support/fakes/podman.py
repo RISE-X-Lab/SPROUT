@@ -128,7 +128,8 @@ def _unshare(argv: list[str], records: Path) -> int:
         etc.mkdir(parents=True, exist_ok=True)
         (etc / "extracted").write_text(str(len(data)))
     elif argv[1:2] == ["find"]:
-        for path in _nested_subvolumes(Path(argv[2]), records):
+        inode = argv[argv.index("-inum") + 1] if "-inum" in argv else "256"
+        for path in _nested_subvolumes(Path(argv[2]), records, inode):
             print(path)
     elif argv[1:3] == ["btrfs", "property"]:
         pass
@@ -139,10 +140,11 @@ def _unshare(argv: list[str], records: Path) -> int:
     return 0
 
 
-def _nested_subvolumes(root: Path, records: Path) -> list[Path]:
-    """The directories under ``root`` that are subvolumes: the knob's, then the fake btrfs's."""
+def _nested_subvolumes(root: Path, records: Path, inode: str) -> list[Path]:
+    """The directories under ``root`` with ``inode``: subvolumes (256) or omitted ones (2)."""
+    record_file = "btrfs.omitted" if inode == "2" else "btrfs.subvolumes"
     named = [root / relative for relative in _knob_list("FAKE_PODMAN_NESTED")]
-    made = [Path(line) for line in sorted(_lines(records / "btrfs.subvolumes"))]
+    made = [Path(line) for line in sorted(_lines(records / record_file))]
     found = named + [path for path in made if root in path.parents and path not in named]
     return [path for path in found if path.is_dir()]
 

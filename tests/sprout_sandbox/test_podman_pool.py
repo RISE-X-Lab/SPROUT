@@ -389,6 +389,21 @@ async def test_a_snapshot_is_a_read_only_btrfs_snapshot_of_the_rootfs_with_the_i
     assert config_path(target).read_text() == config_path(rootfs).read_text()
 
 
+async def test_a_snapshot_is_taken_first_and_only_the_snapshot_is_searched(pool, podman_store, tmp_path):
+    """Checking the frozen snapshot avoids racing with a process deleting files in the live rootfs."""
+    sandbox = await pool.spawn(IMAGE)
+    rootfs = podman_store / "sandboxes" / sandbox.sandbox_id
+    before = len(recorded_sequence(tmp_path))
+
+    snapshot = await pool.snapshot(sandbox)
+
+    target = podman_store / "snapshots" / snapshot.id
+    assert recorded_sequence(tmp_path)[before:] == [
+        ["btrfs", "subvolume", "snapshot", "-r", str(rootfs), str(target)],
+        ["podman", "unshare", "find", str(target), "-mindepth", "1", "-inum", "2"],
+    ]
+
+
 async def test_a_snapshot_with_memory_is_refused_and_makes_nothing(pool, podman_store):
     """A btrfs snapshot holds files, not processes. The session records the step as not captured."""
     sandbox = await pool.spawn(IMAGE)
@@ -410,7 +425,7 @@ async def test_a_rootfs_that_holds_subvolumes_is_not_snapshotted(pool, podman_st
         await pool.snapshot(sandbox)
 
     assert str(raised.value) == (
-        "rootfs of %s holds nested subvolumes (/adv/deeper, /adv); a snapshot would omit their contents"
+        "rootfs of %s holds nested subvolumes (/adv); a snapshot would omit their contents"
         % sandbox.sandbox_id
     )
     assert (names_in(podman_store / "snapshots"), pool.list()) == ([], [sandbox])

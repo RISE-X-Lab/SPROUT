@@ -1,0 +1,103 @@
+Code commit: 7d834c2 (branch: feat/0011-key-redaction-and-snapshot-race)
+Use case: UC-1 (ADR-0011 C5, C6, C7, C8, C11)
+
+1. Baseline failure of C5 on base commit 9a4a009 (before the snapshot-first fix):
+Parameters: mode=live, backend=podman, 150 snapshots while a background process copies and deletes a directory tree without a pause.
+
+$ python3 -m pytest tests/sprout_sandbox/test_podman_live.py -k test_each_snapshot_succeeds_while_a_process_deletes_files -m slow -v
+============================= test session starts ==============================
+[...]
+collecting ... collected 22 items / 21 deselected / 1 selected
+
+tests/sprout_sandbox/test_podman_live.py::test_each_snapshot_succeeds_while_a_process_deletes_files[asyncio] FAILED [100%]
+
+=================================== FAILURES ===================================
+[...]
+E           sprout_sandbox.podman_cli.PodmanError: podman unshare find failed (exit 1): find: '[...]/sprout-btrfs/sandboxes/sprout-3618fae56ad9/tmp/churn': No such file or directory
+[...]
+FAILED tests/sprout_sandbox/test_podman_live.py::test_each_snapshot_succeeds_while_a_process_deletes_files[asyncio]
+======================= 1 failed, 21 deselected in 1.84s =======================
+[exit code: 1]
+
+2. After fix (commit 7d834c2): live podman and real-btrfs tests (C5, C7, C8):
+
+$ python3 -m pytest tests/sprout_sandbox/test_podman_live.py tests/support/test_fakes.py -m slow -v --no-header
+============================= test session starts ==============================
+collecting ... collected 54 items / 16 deselected / 38 selected
+
+tests/sprout_sandbox/test_podman_live.py::test_a_sandbox_runs_the_runtime_as_root_with_the_images_environment[asyncio] PASSED [  2%]
+tests/sprout_sandbox/test_podman_live.py::test_the_shape_of_a_sandbox_reaches_its_container[asyncio] PASSED [  5%]
+tests/sprout_sandbox/test_podman_live.py::test_the_base_of_an_image_is_a_read_only_subvolume_named_after_the_image_id[asyncio] PASSED [  7%]
+tests/sprout_sandbox/test_podman_live.py::test_a_snapshot_is_read_only_and_leaves_its_container_running[asyncio] PASSED [ 10%]
+tests/sprout_sandbox/test_podman_live.py::test_another_pool_snapshots_a_sandbox_while_its_command_runs[asyncio] PASSED [ 13%]
+tests/sprout_sandbox/test_podman_live.py::test_a_branch_has_the_files_of_its_parent_as_of_the_snapshot[asyncio] PASSED [ 15%]
+tests/sprout_sandbox/test_podman_live.py::test_the_writes_of_a_branch_stay_its_own[asyncio] PASSED [ 18%]
+tests/sprout_sandbox/test_podman_live.py::test_host_files_go_into_and_out_of_a_sandbox[asyncio] PASSED [ 21%]
+tests/sprout_sandbox/test_podman_live.py::test_a_teardown_leaves_no_container_network_sandbox_snapshot_or_socket_directory[asyncio] PASSED [ 23%]
+tests/sprout_sandbox/test_podman_live.py::test_setting_the_network_of_a_sandbox_cuts_and_restores_its_egress_and_its_runtime_keeps_answering[asyncio] PASSED [ 26%]
+tests/sprout_sandbox/test_podman_live.py::test_the_first_command_of_an_offline_sandbox_already_runs_offline[asyncio] PASSED [ 28%]
+tests/sprout_sandbox/test_podman_live.py::test_each_sandbox_is_alone_on_a_labeled_network_without_podman_dns[asyncio] PASSED [ 31%]
+tests/sprout_sandbox/test_podman_live.py::test_a_sandbox_resolves_names_through_the_resolvers_of_the_host[asyncio] PASSED [ 34%]
+tests/sprout_sandbox/test_podman_live.py::test_a_sandbox_cannot_reach_another_sandbox[asyncio] PASSED [ 36%]
+tests/sprout_sandbox/test_podman_live.py::test_destroying_a_sandbox_removes_its_network_and_keeps_the_others[asyncio] PASSED [ 39%]
+tests/sprout_sandbox/test_podman_live.py::test_the_runtime_is_root_in_the_workdir_of_an_image_whose_user_is_not_root[asyncio] PASSED [ 42%]
+tests/sprout_sandbox/test_podman_live.py::test_the_runtime_socket_belongs_to_the_user_of_the_pool_on_an_image_whose_user_is_not_root[asyncio] PASSED [ 44%]
+tests/sprout_sandbox/test_podman_live.py::test_an_extracted_base_has_each_attribute_of_each_entry_of_its_image[asyncio] PASSED [ 47%]
+tests/sprout_sandbox/test_podman_live.py::test_a_branch_has_each_attribute_of_each_entry_of_its_snapshot[asyncio] PASSED [ 50%]
+tests/sprout_sandbox/test_podman_live.py::test_a_subvolume_made_inside_a_sandbox_refuses_its_snapshot[asyncio] PASSED [ 52%]
+tests/sprout_sandbox/test_podman_live.py::test_a_destroy_deletes_a_subvolume_made_inside_the_sandbox[asyncio] PASSED [ 55%]
+tests/sprout_sandbox/test_podman_live.py::test_each_snapshot_succeeds_while_a_process_deletes_files[asyncio] PASSED [ 57%]
+tests/support/test_fakes.py::test_the_mount_check_accepts_the_store[real] PASSED [ 60%]
+tests/support/test_fakes.py::test_a_snapshot_has_the_files_of_its_source_and_keeps_its_own_writes[real] PASSED [ 63%]
+tests/support/test_fakes.py::test_a_read_only_snapshot_can_be_deleted[real] PASSED [ 65%]
+tests/support/test_fakes.py::test_a_subvolume_made_inside_a_rootfs_is_found_as_nested[real] PASSED [ 68%]
+tests/support/test_fakes.py::test_a_snapshot_shows_a_nested_subvolume_as_omitted[real] PASSED [ 71%]
+tests/support/test_fakes.py::test_discarding_a_rootfs_deletes_the_subvolumes_inside_it[real] PASSED [ 73%]
+tests/support/test_fakes.py::test_an_image_record_has_an_id_a_pinned_digest_and_the_image_config[real] PASSED [ 76%]
+tests/support/test_fakes.py::test_inspecting_an_image_that_is_not_local_fails_with_image_not_known[real] PASSED [ 78%]
+tests/support/test_fakes.py::test_a_new_sandbox_network_is_listed_by_its_labels_with_its_creation_time[real] PASSED [ 81%]
+tests/support/test_fakes.py::test_network_exists_answers_0_for_a_network_and_1_after_its_removal[real] PASSED [ 84%]
+tests/support/test_fakes.py::test_removing_a_network_that_does_not_exist_fails_with_network_not_found[real] PASSED [ 86%]
+tests/support/test_fakes.py::test_ps_lists_a_sandbox_container_by_its_labels_with_its_name_and_creation_time[real] PASSED [ 89%]
+tests/support/test_fakes.py::test_ps_quiet_prints_the_short_id_of_each_sandbox_container[real] PASSED [ 92%]
+tests/support/test_fakes.py::test_inspect_gives_the_store_label_and_the_socket_mount_of_a_sandbox_container[real] PASSED [ 94%]
+tests/support/test_fakes.py::test_a_removed_container_no_longer_exists[real] PASSED [ 97%]
+tests/support/test_fakes.py::test_an_image_is_extracted_into_a_base_named_after_its_id_with_its_config[real] PASSED [100%]
+
+====================== 38 passed, 16 deselected in 51.29s ======================
+[exit code: 0]
+
+3. Unit tests for snapshot-first call order and nested-subvolume handling (C6, C7, C8):
+
+$ python3 -m pytest --no-header -v tests/sprout_sandbox/test_podman_pool.py tests/support/test_fakes.py -m "not slow" -k "test_a_snapshot_is_taken_first_and_only_the_snapshot_is_searched or test_a_rootfs_that_holds_subvolumes_is_not_snapshotted or test_a_snapshot_shows_a_nested_subvolume_as_omitted or test_discarding_a_rootfs_deletes_the_subvolumes_inside_it"
+============================= test session starts ==============================
+collecting ... collected 90 items / 86 deselected / 4 selected
+
+tests/sprout_sandbox/test_podman_pool.py::test_a_snapshot_is_taken_first_and_only_the_snapshot_is_searched[asyncio] PASSED [ 25%]
+tests/sprout_sandbox/test_podman_pool.py::test_a_rootfs_that_holds_subvolumes_is_not_snapshotted[asyncio] PASSED [ 50%]
+tests/support/test_fakes.py::test_a_snapshot_shows_a_nested_subvolume_as_omitted[fakes] PASSED [ 75%]
+tests/support/test_fakes.py::test_discarding_a_rootfs_deletes_the_subvolumes_inside_it[fakes] PASSED [100%]
+
+======================= 4 passed, 86 deselected in 1.23s =======================
+[exit code: 0]
+
+4. Snapshot timing before and after on a 116,343-inode OCI image (C11):
+Image: localhost/sprout-bench-100k:latest (python:3.11-slim + 110,000 files in 100 directories; 116,343 entries in extracted base).
+
+Before (base commit 9a4a009):
+$ python3 ops/bench_snapshots.py --backend podman --store ~/sprout-btrfs --runtime-bin runtime/sprout-runtime --image localhost/sprout-bench-100k:latest
+| podman | step | n | median | min | max |
+|---|---|---|---|---|---|
+| | nothing written | 10 | 73 ms | 70 ms | 76 ms |
+| | 4 KiB written | 10 | 75 ms | 73 ms | 77 ms |
+| | 100 MiB written | 10 | 118 ms | 111 ms | 125 ms |
+[exit code: 0]
+
+After (snapshot-first change):
+$ python3 ops/bench_snapshots.py --backend podman --store ~/sprout-btrfs --runtime-bin runtime/sprout-runtime --image localhost/sprout-bench-100k:latest
+| podman | step | n | median | min | max |
+|---|---|---|---|---|---|
+| | nothing written | 10 | 77 ms | 75 ms | 80 ms |
+| | 4 KiB written | 10 | 79 ms | 77 ms | 82 ms |
+| | 100 MiB written | 10 | 124 ms | 116 ms | 128 ms |
+[exit code: 0]

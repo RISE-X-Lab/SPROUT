@@ -296,30 +296,33 @@ class PodmanPool:
     ) -> Snapshot:
         """A read-only snapshot of the sandbox's rootfs. The container keeps running.
 
-        It takes milliseconds and reports no layer count. ``spawn(image=<id>)`` starts a new container
-        from it. Raises ``NotImplementedError`` unless ``disk_only``, and ``PodmanError`` if the rootfs
-        holds subvolumes of its own, because a snapshot would leave out their contents."""
+        ``spawn(image=<id>)`` starts a new container from it. Raises ``NotImplementedError`` unless
+        ``disk_only``, and ``PodmanError`` if the rootfs holds subvolumes of its own, after discarding
+        the incomplete snapshot."""
         if not disk_only:
             raise NotImplementedError(
                 "podman snapshots are disk-only: a btrfs snapshot holds files, not processes"
             )
         sandbox_id = sandbox.require_id()
         rootfs = self.store.sandboxes / sandbox_id
-        # A snapshot shows a nested subvolume as an empty directory. The refusal records the step as not
-        # captured, so it never becomes a branch point with files missing.
-        nested = await self.store.nested_subvolumes(rootfs, podman_bin=self.podman_bin)
-        if nested:
-            raise PodmanError(
-                "rootfs of %s holds nested subvolumes (%s); a snapshot would omit their contents"
-                % (sandbox_id, ", ".join("/" + str(path.relative_to(rootfs)) for path in nested))
-            )
         count = self._snapshots_taken.get(sandbox_id, 0) + 1
         snapshot_id = "%s-%04d" % (sandbox_id, count)
         if name:
             snapshot_id += "-" + _safe(name)
         target = self.store.snapshots / snapshot_id
+        # Snapshot first, then check that frozen copy: searching the live rootfs races with deletions.
         await self.store.snapshot(rootfs, target, read_only=True)
-        shutil.copyfile(config_path(rootfs), config_path(target))
+        try:
+            nested = await self.store.nested_subvolumes(target, in_snapshot=True, podman_bin=self.podman_bin)
+            if nested:
+                raise PodmanError(
+                    "rootfs of %s holds nested subvolumes (%s); a snapshot would omit their contents"
+                    % (sandbox_id, ", ".join("/" + str(path.relative_to(target)) for path in nested))
+                )
+            shutil.copyfile(config_path(rootfs), config_path(target))
+        except BaseException:
+            await self.store.discard(target)
+            raise
         self._snapshots_taken[sandbox_id] = count
         return Snapshot(id=snapshot_id, disk_only=True)
 

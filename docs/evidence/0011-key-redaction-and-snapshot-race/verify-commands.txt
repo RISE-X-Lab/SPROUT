@@ -1,0 +1,99 @@
+Code commit: 66047df (branch: feat/0011-key-redaction-and-snapshot-race)
+
+$ ./gate/run.sh
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+go: honnef.co/go/tools@v0.6.1 requires go >= 1.23; switching to go1.26.12
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/runtime_tools.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 30 source files
+gate: pass  gate/checks/type_hints.py
+[exit code: 0]
+
+$ python3 -m pytest -q
+........................................................................ [ 12%]
+...............................................................sssssssss [ 24%]
+ssss.................................................................... [ 36%]
+........................................................................ [ 49%]
+........................................................................ [ 61%]
+........................................................................ [ 73%]
+...............ssssssssssssssssssssss................................... [ 86%]
+........................................................................ [ 98%]
+..........                                                               [100%]
+=============================== warnings summary ===============================
+[...]
+551 passed, 35 skipped, 3 warnings in 135.01s (0:02:15)
+[exit code: 0]
+
+$ python3 ops/contracts/ci_check.py --slot harbor
+
+== harbor ==
+  ok      harbor == 0.22.0
+  ok      harbor.cli.utils exports parse_kwargs
+  ok      harbor.trial.trial.Trial
+  ok      harbor.trial.trial.Trial.create
+  ok      harbor.trial.trial.Trial.run
+  ok      harbor.environments.base.BaseEnvironment
+  ok      harbor.environments.base.BaseEnvironment.start
+  ok      harbor.environments.base.BaseEnvironment.stop
+  ok      harbor.environments.base.BaseEnvironment.exec
+  ok      harbor.environments.base.BaseEnvironment.upload_file
+  ok      harbor.environments.base.BaseEnvironment.upload_dir
+  ok      harbor.environments.base.BaseEnvironment.download_file
+  ok      harbor.environments.base.BaseEnvironment.download_dir
+  ok      harbor.environments.base.BaseEnvironment._apply_network_policy
+  ok      harbor.environments.base.BaseEnvironment.type
+  ok      harbor.environments.base.BaseEnvironment.capabilities
+  ok      harbor.environments.base.BaseEnvironment.resource_capabilities
+  ok      harbor.environments.base.BaseEnvironment.scoped_exec_env
+  ok      harbor.environments.base.BaseEnvironment.with_default_user
+  ok      harbor.environments.base.BaseEnvironment.download_dir_with_exclusions
+  ok      harbor.environments.base.BaseEnvironment._merge_env
+  ok      harbor.environments.base.BaseEnvironment._resolve_user
+  ok      harbor.environments.base.BaseEnvironment._mount_targets
+  ok      harbor.environments.base.BaseEnvironment._ensure_dirs_command
+  ok      harbor.environments.base.BaseEnvironment._upload_environment_dir_after_start
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.name
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.setup
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.install
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.run
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.version
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.extra_env
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK._get_env
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.populate_context_post_run
+  ok      harbor.models.trial.config.TrialConfig
+  ok      harbor.models.trial.config.TrialConfig.model_validate
+  ok      harbor.models.task.task.Task
+  ok      harbor.models.task.paths.TaskPaths
+  ok      harbor.models.task.paths.TaskPaths.has_configured_steps
+  ok      harbor.environments.capabilities.EnvironmentCapabilities
+  ok      harbor.environments.capabilities.EnvironmentCapabilities field disable_internet
+  ok      harbor.environments.capabilities.EnvironmentCapabilities field dynamic_network_policy
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities field cpu_limit
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities field memory_limit
+  ok      harbor.models.task.config.VerifierConfig
+  ok      harbor.models.task.config.VerifierConfig field environment_mode
+  ok      harbor.models.task.config.VerifierConfig field environment
+  ok      harbor.models.task.config.VerifierConfig field collect
+
+49 checks, 0 failures, 0 skipped
+[exit code: 0]
+
+$ git grep -n "There is one exception" docs/HARBOR_PLUGIN.md
+(no output)
+[exit code: 1]
+
+$ git diff --stat origin/feat/0012-refactor-minimal-core-part2...HEAD -- src/sprout/runstore src/sprout/worker
+(no output)
+[exit code: 0]
+
+Live podman/btrfs tests (unchanged in 66047df; recorded at 7d834c2):
+$ python3 -m pytest tests/sprout_sandbox/test_podman_live.py tests/support/test_fakes.py -m slow -v --no-header
+[...]
+====================== 38 passed, 16 deselected in 51.29s ======================
+[exit code: 0]

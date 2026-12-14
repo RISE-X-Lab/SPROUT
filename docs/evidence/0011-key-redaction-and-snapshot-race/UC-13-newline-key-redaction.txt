@@ -1,0 +1,90 @@
+Code commit: 66047df (branch: feat/0011-key-redaction-and-snapshot-race)
+Use case: UC-13 (ADR-0011 C12) and C4 (Bearer prefix redaction)
+
+1. Gateway HTTP relay with key ending in a line break:
+
+$ PYTHONPATH=src python3 -c '
+import tempfile, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import httpx
+from sprout.gateway import GatewayServer, ModelRoute, RoutingTable
+from sprout.run.journal import JournalWriter, read_journal
+
+fake_key = "sk-" + "FAKE-provider-key-0123456789"
+received = []
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self): received.append(self.path); self.send_response(200); self.end_headers()
+httpd = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=httpd.serve_forever, daemon=True).start()
+try:
+    with tempfile.TemporaryDirectory() as d:
+        jp = Path(d) / "journal.jsonl"
+        table = RoutingTable({"default": ModelRoute(base_url=f"http://127.0.0.1:{httpd.server_port}", api_key=fake_key + "\n")})
+        tok = table.mint("agent-1")
+        with JournalWriter(jp, run_id="uc13") as j, GatewayServer(table, journal=j) as gw:
+            r = httpx.post(gw.base_url + "/v1/chat/completions", json={"model": "openai/scripted", "messages": []}, headers={"Authorization": "Bearer " + tok.token})
+        rec = [e for e in read_journal(jp) if e["type"] == "gateway.request"][0]
+        print("provider_requests=%d status=%d body=%s" % (len(received), r.status_code, r.text))
+        print("journal_status=%s journal_error=%s key_in_body=%s key_in_journal=%s" % (rec["status"], rec["error"], fake_key in r.text, fake_key in jp.read_text()))
+finally:
+    httpd.shutdown(); httpd.server_close()
+'
+provider_requests=0 status=502 body={"error": {"type": "api_error", "message": "upstream failure: Illegal header value b'[redacted]\\n'"}}
+journal_status=upstream_error journal_error=LocalProtocolError: Illegal header value b'[redacted]\n' key_in_body=False key_in_journal=False
+[exit code: 0]
+
+2. Gateway unit tests (C12, C4):
+
+$ python3 -m pytest --no-header -v tests/gateway/test_server.py -k "test_a_key_with_a_line_break_fails_the_request_and_is_in_no_error or test_a_provider_error_is_journaled_with_its_detail_and_without_the_route_key"
+============================= test session starts ==============================
+collecting ... collected 34 items / 32 deselected / 2 selected
+
+tests/gateway/test_server.py::test_a_key_with_a_line_break_fails_the_request_and_is_in_no_error PASSED [ 50%]
+tests/gateway/test_server.py::test_a_provider_error_is_journaled_with_its_detail_and_without_the_route_key PASSED [100%]
+
+======================= 2 passed, 32 deselected in 1.06s =======================
+[exit code: 0]
+
+3. Real Harbor trial with newline-terminated key (C12, recorded at 7d834c2):
+Parameters: upstream_url="http://127.0.0.1:28461/v1", model="openai/scripted",
+LLM_API_KEY="${FAKE_KEY}\n" where FAKE_KEY="sk-""FAKE-provider-key-0123456789".
+
+$ (export LLM_API_KEY="${FAKE_KEY}"$'\n' LLM_BASE_URL="http://127.0.0.1:28461/v1"; harbor trial start \
+    --path tests/fixtures/harbor/shell-task --trials-dir /tmp/adr0011-trials --trial-name key-newline \
+    --env sprout.harbor:PodmanEnvironment --environment-kwarg store=~/sprout-btrfs \
+    --environment-kwarg runtime_bin=runtime/sprout-runtime \
+    --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 \
+    --model openai/scripted)
+Starting trial: key-newline
+Task: shell-task
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: /tmp/adr0011-trials
+
+Trial completed!
+Trial name: key-newline
+Task: shell-task
+Started: 2026-12-13 21:52:18.693235+00:00
+Finished: 2026-12-13 21:53:44.082505+00:00
+Error: AgentTimeoutError
+Message: Agent execution timed out after 60.0 seconds
+[exit code: 0]
+
+$ wc -l /tmp/adr0011-trials/key-newline-requests.log
+0 /tmp/adr0011-trials/key-newline-requests.log
+[exit code: 0]
+
+$ grep -rlF "$FAKE_KEY" /tmp/adr0011-trials/key-newline
+(no output)
+[exit code: 1]
+
+$ grep -rhoF "Illegal header value" /tmp/adr0011-trials/key-newline | head -1
+Illegal header value
+[exit code: 0]
+
+$ grep "gateway.request" /tmp/adr0011-trials/key-newline/agent/trajectory.jsonl
+{"v": 2, "type": "gateway.request", "ts": "2026-12-13T21:52:42.666Z", "seq": 3, "run_id": "9270ee9605e14ac9bca4202556ceb795", "agent_id": "openhands-sdk", "sandbox_id": "sprout-113d7a5e300e", "status": "upstream_error", "model": "scripted", "error": "LocalProtocolError: Illegal header value b'[redacted]\\n'"}
+{"v": 2, "type": "gateway.request", "ts": "2026-12-13T21:52:51.010Z", "seq": 4, "run_id": "9270ee9605e14ac9bca4202556ceb795", "agent_id": "openhands-sdk", "sandbox_id": "sprout-113d7a5e300e", "status": "upstream_error", "model": "scripted", "error": "LocalProtocolError: Illegal header value b'[redacted]\\n'"}
+{"v": 2, "type": "gateway.request", "ts": "2026-12-13T21:53:07.023Z", "seq": 5, "run_id": "9270ee9605e14ac9bca4202556ceb795", "agent_id": "openhands-sdk", "sandbox_id": "sprout-113d7a5e300e", "status": "upstream_error", "model": "scripted", "error": "LocalProtocolError: Illegal header value b'[redacted]\\n'"}
+[exit code: 0]

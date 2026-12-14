@@ -9,10 +9,10 @@ the subvolume comes from::
     <store>/sockets/<sandbox id>/runtime.sock   (socket_dir; the container sees /run/sprout)
 
 A subvolume made inside a sandbox is not in a snapshot of the sandbox: ``btrfs subvolume snapshot``
-is not recursive, and shows the nested subvolume as an empty directory. :meth:`BtrfsStore.nested_subvolumes`
-finds such subvolumes, so that the pool can refuse the snapshot, and :meth:`BtrfsStore.discard_rootfs`
-deletes them first. The store's directories are the catalog of its subvolumes, because
-``btrfs subvolume list`` needs root.
+is not recursive, and shows each outermost nested subvolume as an empty directory with inode 2.
+:meth:`BtrfsStore.nested_subvolumes` finds those omitted directories in a snapshot so the pool can
+discard and refuse it, and finds subvolumes (inode 256) in a rootfs so :meth:`BtrfsStore.discard_rootfs`
+deletes them first. The store's directories catalog its subvolumes, as ``btrfs subvolume list`` needs root.
 """
 
 from __future__ import annotations
@@ -89,15 +89,18 @@ class BtrfsStore:
         await self.delete(path)
         config_path(path).unlink(missing_ok=True)
 
-    async def nested_subvolumes(self, rootfs: Path, *, podman_bin: str | None = None) -> list[Path]:
+    async def nested_subvolumes(
+        self, rootfs: Path, *, in_snapshot: bool = False, podman_bin: str | None = None
+    ) -> list[Path]:
         """The subvolumes made inside ``rootfs``, at any depth, deepest first.
 
-        The search runs in the user namespace, so it also sees inside a directory that the container's
-        user made 0700. It takes about a tenth of a second on a rootfs of 100k inodes."""
+        With ``in_snapshot``, ``rootfs`` is a snapshot, where each outermost nested subvolume is an
+        empty directory with inode 2. Runs in the user namespace to read 0700 directories."""
         podman_bin = podman_bin or default_podman_bin()
-        # The root directory of a subvolume is inode 256, and files start at 257.
+        # A subvolume root is inode 256; in a snapshot, an omitted nested subvolume is inode 2.
+        inode = "2" if in_snapshot else "256"
         raw = await run_command(
-            [podman_bin, "unshare", "find", str(rootfs), "-mindepth", "1", "-inum", "256"],
+            [podman_bin, "unshare", "find", str(rootfs), "-mindepth", "1", "-inum", inode],
             timeout=self.timeout,
         )
         found = [Path(line) for line in raw.splitlines() if line.strip()]
