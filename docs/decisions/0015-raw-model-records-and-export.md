@@ -17,7 +17,7 @@ Status: Proposed · Stage: draft · Date: 2026-12-13
   Options: accept / revise / defer · Recommended: accept · Revert cost: low · Gives up: export of trials that ran before it.
 - D2 [DECIDE] A resumed trial names its parent only by a run id. How does export find the parent? (Source: PM, EM)
   Options: `sprout resume` records the parent's path / export searches a directory that the user gives · Recommended: record the path · Revert cost: low · Gives up: export after the parent moves, or after a resume without `sprout resume` (a clear error).
-- D3 [DECIDE] UC-1 also names mini-swe-agent, which has no Sprout agent on `refactor` yet (ADR-0014, draft). When? (Source: EM)
+- D3 [DECIDE] UC-1 also names mini-swe-agent, which has no Sprout agent on `refactor` yet (ADR-0014, draft). When? (Source: EM; PM agrees)
   Options: OpenHands now, mini-swe-agent in ADR-0014's tests / wait for ADR-0014 · Recommended: the first · Revert cost: low · Gives up: a mini-swe-agent check in this PR.
 - D4 [CONFIRM] You said: 「我觉得上面的1 和3可以先做一下」「1A 2B 但是要说明parent source step 3B」. Here: the PM's UC-1 to UC-3. Export joins the parent's steps 1 to k by default, and each step shows `parent` and `source_step`.
 - D5 [FYI] Assumption 1 holds without a prototype (Source: EM). The gateway forwards fields such as `logprobs` and relays replies unchanged. With a test provider, OpenHands requested and accepted `logprobs` and `token_ids`, also after a resume. A model that returns none gives records without them.
@@ -46,6 +46,12 @@ The EM read each path below.
 - E10 → D8: ADR-0012 C4 checks that `sprout --help` lists exactly 5 commands (`tests/cli/test_help.py`, added by its step 4). The PR of this ADR changes that test to 6.
 - E11 → D1: Order and requests. `pyproject.toml` declares no console script. ADR-0012 step 4 adds `sprout` and `sprout resume` after PR #9 merges, and PR #9 and step 4 change the gateway and policy files of this ADR. So the code starts after step 4. Requests: (1) raw records with step numbers, and the parent's path in `sprout resume`, the receipt and `fork.origin`: 0.75–1.25 day. (2) `sprout export`: the join of the parent chain, the errors, the docs, and fast and `slow` tests with a scripted model: 0.75–1.25 day. (3) Live acceptance of C5 to C7 with a hosted model through an OpenAI-compatible endpoint: 0.5–1 day. Total 2–3.5 days. ADR-0014's code also starts after step 4 and moves code out of `src/sprout/harbor/openhands.py`. The EM orders the two at dispatch.
 - E12 → D9: `src/sprout/gateway/server.py:209-216` refuses `stream=true` with a 400. On 3 real trials, `ops.report export` and `sprout.worker atif` exited 0 with empty steps (ADR-0012 E11). So an export without raw records exits non-zero (C8).
+- E13 → D4: PM-SPROUT's questions and options, 2026-12-13, quoted unchanged, behind the user's answer 「1A 2B 但是要说明parent source step 3B」:
+  问题 1（原始记录存什么？）：`1A（推荐）`：每步同时存 raw request + raw response（原样保留全部字段，仅保留已有错误体 key 脱敏），附带 `step`、`snapshot_id`、`fork_origin` 与插入消息。`1B`：只存 raw response，不存 request。
+  问题 2（对 `resume` 出来的分支跑 `sprout export` 时，默认拼不拼父 trial？）：`2A（推荐）`：默认只导当前分支（带 `fork_origin` 指向父 trial 和 `source_step`），传 `--with-parent` 时才向上拼接第 1..k 步完整链。`2B`：默认就自动向上拼接出完整 1..N 步。（用户选 2B 并补充「但是要说明parent source step」。）
+  问题 3（公开 Python 接口形态是同步还是异步？）：`3A（推荐）`：同步函数（一次调用对应一个 trial，并发调度由外部搜索/RL 插件自己管，Core 不再引入队列）。`3B`：提供 `async` 异步接口（方便外部 `asyncio` / RL 框架直接 `await` 并发多个 trial）。
+  So the user chose 1A, 2B (not the PM's recommended 2A) and 3B. C5 and C6 follow 1A and 2B: export joins the parent chain by default and names `parent` and `source_step`. 3B is ADR-0016 (EM).
+- E14 → D3: PM-SPROUT's check of 2026-12-13 at `eddf8f5`: D1–D9 and C5–C7 (UC-1 to UC-3) are recorded correctly. The PM agrees with D3's recommendation: this PR checks OpenHands, and ADR-0014's tests check mini-swe-agent.
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
