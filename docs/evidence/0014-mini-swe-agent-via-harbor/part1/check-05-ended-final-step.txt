@@ -1,0 +1,34 @@
+# Command: python3 docs/evidence/0014-mini-swe-agent-via-harbor/part1/prototype_mini_swe_agent.py --check 2-5
+# Exit code: 0
+
+Environment: podman version 6.1.3 | btrfs-progs v6.6.3 | store=~/sprout-btrfs
+Pre-existing snapshots (untouched): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
+=== CHECK 5: Ended final step — user message wake (CRLF + non-ASCII) & assistant ValueError ===
+
+--- 5A-1: User message (CRLF + non-ASCII) at step 2 ---
+step-2 user resume upstream requests: 1
+added message exact match: True
+added message repr: {'role': 'user', 'content': '  Line one.\r\n继续排查：{"step": 4, "note": "日本語 & 中文 & é"}\r\n  '}
+
+--- 5A-2: User message (CRLF + non-ASCII) at ended final step 4 ---
+source step-4 tail roles before wake: ['assistant', 'tool', 'exit']
+step-4 wake upstream requests: 1
+step-4 wake request roles: ['system', 'user', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'tool', 'assistant', 'tool', 'user']
+step-4 wake tail 3 messages: [{"content": "Step 4: submit.", "role": "assistant", "tool_calls": [{"function": {"arguments": "{\"command\": \"echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\"}", "name": "bash"}, "id": "call-4", "type": "function"}]}, {"content": "{\n  \"returncode\": -1,\n  \"output\": \"\", \"exception_info\": \"action was not executed\"\n}", "tool_call_id": "call-4", "role": "tool"}, {"role": "user", "content": "  Line one.\r\n继续排查：{\"step\": 4, \"note\": \"日本語 & 中文 & é\"}\r\n  "}]
+exact UTF-8 bytes preserved (CRLF + non-ASCII): True
+step-5 snapshot log.txt: ['line-1', 'line-2', 'line-3', 'woken-final']
+checkpoints: [(5, 'sprout-fc5fcc71c190-0001-step-5', True)]
+
+--- 5B: Assistant message at ended final step 4 -> 0 requests, ValueError ---
+upstream requests count: 0
+gateway events: []
+checkpoints: []
+raised error: ValueError: the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)
+journal last event: {'v': 2, 'type': 'run.finished', 'ts': '2026-12-14T04:41:14.707Z', 'seq': 4, 'run_id': 'c253029229a24e07b7b31db2c1ae7010', 'agent_id': 'mini-swe-agent', 'sandbox_id': 'sprout-be211d6f8896', 'status': 'failed'}
+source step-4 snapshot ro=true and unchanged: True
+CHECK 5 RESULT: PASS
+
+=== STORE & PODMAN CLEANUP CHECK ===
+added leftovers: {'bases': [], 'sandboxes': [], 'snapshots': [], 'containers': [], 'networks': []}
+removed pre-existing items: {'bases': [], 'sandboxes': [], 'snapshots': [], 'containers': [], 'networks': []}
+CLEANUP RESULT: PASS (0 leftovers, all bases & pre-existing snapshots intact)

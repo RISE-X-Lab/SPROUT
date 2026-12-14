@@ -1,0 +1,69 @@
+# Command: python3 docs/evidence/0014-mini-swe-agent-via-harbor/part1/prototype_mini_swe_agent.py --check 1
+# Exit code: 0
+
+Environment: podman version 6.1.3 | btrfs-progs v6.6.3 | store=~/sprout-btrfs
+Pre-existing snapshots (untouched): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
+=== CHECK 1: uv tool install mini-swe-agent==2.4.6, uv tool dir shim, non-root $HOME ===
+
+--- 1A: Root container (docker.io/library/python:3.11-slim) ---
+identity: user=root uid=0 home=/root
+installed_fresh (1st setup): True
+pre-shim entry:
+lrwxrwxrwx 1 root root 61 Dec 14 04:38 /root/.local/bin/mini-swe-agent -> /root/.local/share/uv/tools/mini-swe-agent/bin/mini-swe-agent
+#!/root/.local/share/uv/tools/mini-swe-agent/bin/python
+# -*- coding: utf-8 -*-
+import sys
+from minisweagent.run.mini import app
+if __name__ == "__main__":
+uv tool dir: /root/.local/share/uv/tools
+written shim:
+#!/bin/sh
+exec /root/.local/share/uv/tools/mini-swe-agent/bin/python /installed-agent/run_mini_swe_agent.py "$@"
+post-shim uv tool list:
+mini-swe-agent v2.4.6
+- mini
+- mini-e
+- mini-extra
+- mini-swe-agent
+mini-swe-agent --help rc=0:
+This is mini-swe-agent version 2.4.6.
+Check the v2 migration guide at https://klieret.short.gy/mini-v2-migration
+Loading global config from '/root/.config/mini-swe-agent/.env'
+                                                                                
+ Usage: run_mini_swe_agent.py [OPTIONS]                                         
+                                                                                
+ Run mini-SWE-agent in your local environment.                                  
+                                                                                
+get_version_command rc=0 raw='mini-swe-agent v2.4.6\n- mini-swe-agent' parsed='2.4.6'
+installed_fresh (2nd setup, same version): False
+version-change probe (2.4.6 -> 2.4.5 without uv uninstall): shim_removed=yes, rc=0
+  stderr:  - mini-swe-agent==2.4.6 |  + mini-swe-agent==2.4.5 | Installed 4 executables: mini, mini-e, mini-extra, mini-swe-agent
+
+--- 1B: Non-root user (agent, $HOME=/srv/agent) + full 1-step run & resume skip ---
+non-root installed_fresh: True
+non-root uv tool dir: /srv/agent/.local/share/uv/tools
+non-root shim:
+#!/bin/sh
+exec /srv/agent/.local/share/uv/tools/mini-swe-agent/bin/python /installed-agent/run_mini_swe_agent.py "$@"
+non-root post-shim uv tool list:
+mini-swe-agent v2.4.6
+- mini
+- mini-e
+- mini-extra
+- mini-swe-agent
+non-root snapshot /srv/agent/who.txt: ['agent', '/srv/agent']
+non-root snapshot state.json: api_calls=1 exit_status='Submitted'
+non-root resume installed_fresh=False mini-swe-agent --help rc=0
+
+--- 1C: OCI Config.User='haproxy' image (cached base, no default_user override) ---
+haproxy probe (sandbox.run_user='haproxy'):
+run_user=haproxy uid=99 home=/var/lib/haproxy
+home_owner=haproxy:haproxy mode=755
+home_writable=yes
+haproxy uv tool dir=/var/lib/haproxy/.local/share/uv/tools --help rc=0
+CHECK 1 RESULT: PASS
+
+=== STORE & PODMAN CLEANUP CHECK ===
+added leftovers: {'bases': [], 'sandboxes': [], 'snapshots': [], 'containers': [], 'networks': []}
+removed pre-existing items: {'bases': [], 'sandboxes': [], 'snapshots': [], 'containers': [], 'networks': []}
+CLEANUP RESULT: PASS (0 leftovers, all bases & pre-existing snapshots intact)

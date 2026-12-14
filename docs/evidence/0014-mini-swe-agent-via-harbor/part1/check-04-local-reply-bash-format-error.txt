@@ -1,0 +1,26 @@
+# Command: python3 docs/evidence/0014-mini-swe-agent-via-harbor/part1/prototype_mini_swe_agent.py --check 2-5
+# Exit code: 0
+
+Environment: podman version 6.1.3 | btrfs-progs v6.6.3 | store=~/sprout-btrfs
+Pre-existing snapshots (untouched): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
+=== CHECK 4: LocalReply inserted bash tool call & text-only FormatError ===
+
+--- 4A: Inserted bash tool call via real LocalReply ---
+upstream requests count: 1
+gateway events: [["inserted", {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}], ["ok", {"input_tokens": 11, "output_tokens": 7, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}]]
+checkpoints: [(3, 'sprout-f802a6134eee-0001-step-3', False), (4, 'sprout-f802a6134eee-0002-step-4', True)]
+step-3 snapshot log.txt: ['line-1', 'line-2', 'inserted']
+request 4 tail (last 2 msgs): [{"content": "Check the log first.", "role": "assistant", "tool_calls": [{"function": {"arguments": "{\"command\": \"echo inserted >> log.txt\"}", "name": "bash"}, "id": "call_inserted_1", "type": "function"}]}, {"content": "{\n  \"returncode\": 0,\n  \"output\": \"\"\n}", "tool_call_id": "call_inserted_1", "role": "tool"}]
+
+--- 4B: Text-only assistant reply via real LocalReply -> FormatError -> step 4 ---
+upstream requests count: 1
+gateway events: [["inserted", {"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}], ["ok", {"input_tokens": 11, "output_tokens": 7, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0, "cost_usd": 0.0}]]
+checkpoints: [(3, 'sprout-da42bef01712-0001-step-3', False), (4, 'sprout-da42bef01712-0002-step-4', True)]
+step-3 state: n_consecutive_format_errors=1, last_msg_role='user', interrupt_type='FormatError', content='Tool call error:\n\n<error>\nNo tool calls found in the response. Every response MUST include at least one tool call.\n</error>\n\nHere is general guidance on how to submit correct toolcalls:\n\nEvery response needs to use the \'bash\' tool at least once to execute commands.\n\nCall the bash tool with your command as the argument:\n- Tool: bash\n- Arguments: {"command": "your_command_here"}\n\nIf you want to end the task, please issue the following command: `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT`\nwithout any other command.'
+step-4 snapshot log.txt: ['line-1', 'line-2', 'after-format-error']
+CHECK 4 RESULT: PASS
+
+=== STORE & PODMAN CLEANUP CHECK ===
+added leftovers: {'bases': [], 'sandboxes': [], 'snapshots': [], 'containers': [], 'networks': []}
+removed pre-existing items: {'bases': [], 'sandboxes': [], 'snapshots': [], 'containers': [], 'networks': []}
+CLEANUP RESULT: PASS (0 leftovers, all bases & pre-existing snapshots intact)
