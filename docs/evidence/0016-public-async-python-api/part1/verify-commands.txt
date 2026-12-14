@@ -1,4 +1,4 @@
-Code commit: 82552417f7f098b26cb28529adf20e1d85c75a8b (branch: feat/0016-public-async-python-api-part1, base: refactor)
+Code commit: e43e6e9755fa23e9ca2b530ebdab0ccbff0f94a6 (branch: feat/0016-public-async-python-api-part1, base: refactor)
 All `slow` test files were executed one at a time on an exclusive store (ADR-0012 C16).
 
 === 1. ./gate/run.sh ===
@@ -16,7 +16,7 @@ gate: pass  gate/checks/type_hints.py
 === 2. python3 -m pytest -q ===
 $ python3 -m pytest -q
 [...]
-624 passed, 43 warnings in 459.38s (0:07:39)
+636 passed, 43 warnings in 458.15s (0:07:38)
 [exit code: 0]
 
 === 3. python3 ops/contracts/ci_check.py --slot harbor ===
@@ -71,8 +71,8 @@ $ python3 ops/contracts/ci_check.py --slot harbor
 
 === 4. python3 -m pytest tests/api tests/repo/test_layering.py -q -m "not slow" ===
 $ python3 -m pytest tests/api tests/repo/test_layering.py -q -m "not slow"
-.......................................................                  [100%]
-55 passed, 3 deselected in 20.82s
+..................................................................       [100%]
+66 passed, 3 deselected, 1 warning in 24.93s
 [exit code: 0]
 
 === 5. python3 -m pytest tests/api/test_api_live.py -m slow ===
@@ -80,25 +80,25 @@ $ python3 -m pytest tests/api/test_api_live.py -m slow
 tests/api/test_api_live.py::test_uc1_parallel_resume[asyncio] PASSED     [ 33%]
 tests/api/test_api_live.py::test_uc2_parallel_no_snapshots[asyncio] PASSED [ 66%]
 tests/api/test_api_live.py::test_c8_concurrent_cold_image_starts[asyncio] PASSED [100%]
-======================== 3 passed in 115.83s (0:01:55) =========================
+================== 3 passed, 9 warnings in 118.75s (0:01:58) ===================
 [exit code: 0]
 
 === 6. python3 -m pytest tests/sprout_sandbox/test_podman_live.py -m slow ===
 $ python3 -m pytest tests/sprout_sandbox/test_podman_live.py -m slow
 [...]
-============================= 22 passed in 50.20s ==============================
+============================= 22 passed in 49.68s ==============================
 [exit code: 0]
 
 === 7. python3 -m pytest tests/harbor/test_live.py -m slow ===
 $ python3 -m pytest tests/harbor/test_live.py -m slow
 [...]
-======================== 13 passed in 71.99s (0:01:11) =========================
+================== 13 passed, 2 warnings in 72.28s (0:01:12) ===================
 [exit code: 0]
 
 === 8. python3 -m pytest tests/harbor/test_openhands.py -m slow ===
 $ python3 -m pytest tests/harbor/test_openhands.py -m slow
 [...]
-================= 18 passed, 64 deselected in 96.68s (0:01:36) =================
+================= 18 passed, 64 deselected in 95.38s (0:01:35) =================
 [exit code: 0]
 
 === 9. C6 guard: no ADR-0016 PR targeting main ===
@@ -106,8 +106,8 @@ $ gh pr list --state all --base main --search "ADR-0016 in:title"
 no pull requests match your search in RISE-X-Lab/SPROUT
 [exit code: 0]
 
-=== 10. Diff summary (origin/refactor...82552417f7f098b26cb28529adf20e1d85c75a8b) ===
-40 files changed, 1999 insertions(+), 72 deletions(-)
+=== 10. Diff summary (origin/refactor...e43e6e9755fa23e9ca2b530ebdab0ccbff0f94a6) ===
+40 code/test files changed (+7 evidence files in docs/evidence/0016-public-async-python-api/part1/)
 - docs/decisions/ untouched
 - pyproject.toml untouched
 - src/sprout/cli/ untouched

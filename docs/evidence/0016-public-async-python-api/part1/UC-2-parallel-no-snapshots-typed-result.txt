@@ -1,9 +1,9 @@
-Code commit: 82552417f7f098b26cb28529adf20e1d85c75a8b (branch: feat/0016-public-async-python-api-part1)
-Constraint: ADR-0016 UC-2 (C4) (external async RL sampler package imports only top-level `sprout`, concurrently awaits `sprout.run(..., snapshots=False)` x2 and `sprout.resume(..., step=2, snapshots=False)`, creates zero new entries under `<store>/snapshots/`, keeps the source step-2 snapshot read-only, and receives typed `TrialRun` objects with `trial_dir`, `rewards`, and `reward`)
+Code commit: e43e6e9755fa23e9ca2b530ebdab0ccbff0f94a6 (branch: feat/0016-public-async-python-api-part1)
+Constraint: ADR-0016 UC-2 (C4) (external async RL sampler package imports only top-level `sprout`, concurrently awaits `sprout.run(..., snapshots=False)` x2 and `sprout.resume(..., step=2, snapshots=False)`, creates zero new entries under `<store>/snapshots/`, keeps the source step-2 snapshot read-only, enforces top-level `snapshots` precedence over `agent_kwargs`, isolates resolved output directories from the source trial, and receives typed `TrialRun` objects with `trial_dir`, `rewards`, and `reward`)
 
 1. Real run on live Podman + btrfs store with a scripted local OpenAI-compatible endpoint:
 
-$ PYTHONPATH=src:. python3 /path/to/ev_uc1_uc2_c8_live.py  # UC-2 section
+$ PYTHONPATH=src:. python3 /path/to/ev_uc1_uc2_live.py  # UC-2 section
 === UC-2 (C4) & ADR-0012 UC-7: External RL package parallel snapshots=False + typed TrialRun ===
   external_rl_imports=['asyncio', 'sprout'] internal_sprout_imports=[]
   store_snapshots_count: before=12 after=12 delta=0 identical=True
@@ -11,20 +11,33 @@ $ PYTHONPATH=src:. python3 /path/to/ev_uc1_uc2_c8_live.py  # UC-2 section
   run_1: type=TrialRun ok=True rewards={'reward': 1.0} reward=1.0 recorded_snapshots=0
   run_2: type=TrialRun ok=True rewards={'reward': 1.0} reward=1.0 recorded_snapshots=0
   resume_step2: type=TrialRun ok=True rewards={'reward': 1.0} reward=1.0 recorded_snapshots=0
-  resume_from_no_snapshot_trial: exc=SnapshotNotFoundError msg='step 1 has no checkpoint in /path/to/run/uc2-trials/shell-task__jW7j6r5'
+  resume_from_no_snapshot_trial: exc=SnapshotNotFoundError msg='step 1 has no checkpoint in <tmp>/uc2-trials/shell-task__tUuhFwy'
   cleanup sweep(source): deleted=4 failed=0
 [exit code: 0]
 
-2. UC-2 fast external-package test (`tests/api/test_external_package.py`) and live slow test (`tests/api/test_api_live.py::test_uc2_parallel_no_snapshots`):
+2. Real run of top-level `snapshots` precedence over nested `agent_kwargs["snapshots"]`:
 
-$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning \
-  tests/api/test_external_package.py::test_uc2_no_snapshots_typed_result
-tests/api/test_external_package.py::test_uc2_no_snapshots_typed_result[asyncio] PASSED
+$ PYTHONPATH=src:. python3 /path/to/ev_uc7_and_fixes.py  # snapshots precedence section
+=== 2. UC-2 & UC-7: top-level snapshots precedence over agent_kwargs ===
+  top=True nested=None recorded_steps=4
+  top=True nested=False recorded_steps=4
+  top=False nested=True recorded_steps=0
+[exit code: 0]
+
+3. UC-2 fast external-package, precedence, and source-isolation tests (`tests/api/test_external_package.py`) and live slow test (`tests/api/test_api_live.py::test_uc2_parallel_no_snapshots`):
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/api/test_external_package.py
+[...]
+tests/api/test_external_package.py::test_uc2_no_snapshots_typed_result[asyncio] PASSED [ 28%]
+[...]
+tests/api/test_external_package.py::test_resume_resolved_output_dir_isolates_source_even_when_reusing_name[asyncio] PASSED [ 57%]
+tests/api/test_external_package.py::test_run_top_level_snapshots_takes_precedence_over_agent_kwargs[asyncio] PASSED [ 71%]
+[...]
 [exit code: 0]
 
 $ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/api/test_api_live.py -m slow
 [...]
 tests/api/test_api_live.py::test_uc2_parallel_no_snapshots[asyncio] PASSED [ 66%]
 [...]
-======================== 3 passed in 115.83s (0:01:55) =========================
+================== 3 passed, 9 warnings in 118.75s (0:01:58) ===================
 [exit code: 0]
