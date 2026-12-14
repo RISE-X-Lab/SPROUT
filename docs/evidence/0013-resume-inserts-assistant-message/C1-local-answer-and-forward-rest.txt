@@ -1,9 +1,9 @@
-Code commit: 5dc49e6911c57cfef3ff3be891e4ac9e70a096f5 (branch: feat/0013-resume-inserts-assistant-message)
-Constraint: ADR-0013 C1 (request k+1 answered locally; requests k+2.. forwarded unchanged; checkpoints captured)
+Code commit: 34316e39c1d0aab278b2a309b42c12d887d34cf6 (branch: feat/0013-resume-inserts-assistant-message)
+Constraint: ADR-0013 C1 (request k+1 answered locally, including across identical retries before history advances; requests k+2.. forwarded unchanged; checkpoints captured)
 
-1. Real GatewayServer + StepCheckpointPolicy run (first_step=3, inserted_message with tool call):
+1. Real GatewayServer + StepCheckpointPolicy runs (first_step=3, inserted_message with tool call; normal flow and identical retry after a lost local response):
 
-$ python3 -c '
+$ PYTHONPATH=src:. python3 -c '
 import json, tempfile
 from pathlib import Path
 import httpx
@@ -24,39 +24,61 @@ inserted = {
         }
     ],
 }
-snaps = []
-with tempfile.TemporaryDirectory() as d:
-    jp = Path(d) / "trajectory.jsonl"
-    with chat_server([terminal_reply("d"), last_reply()]) as upstream, JournalWriter(jp, run_id="c1") as j:
-        table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key="fake-key")})
-        tok = table.mint("agent", run_id="c1").token
-        policy = StepCheckpointPolicy(
-            journal=j,
-            take_snapshot=lambda name: (snaps.append(name), f"sbx-{name}")[1],
-            session_ckpt="/conversation",
-            first_step=3,
-            inserted_message=inserted,
-        )
-        with GatewayServer(table, journal=j, request_policy=policy) as gw:
-            msgs = [{"role": "user", "content": "Solve the task."}]
-            for turn in (1, 2, 3):
-                r = httpx.post(
-                    gw.base_url + "/v1/chat/completions",
-                    json={"model": "scripted", "messages": msgs},
-                    headers={"Authorization": f"Bearer {tok}"},
-                )
-                msg = r.json()["choices"][0]["message"]
-                print(f"turn={turn} status={r.status_code} upstream_calls={len(upstream.requests)} finish={r.json()["choices"][0]["finish_reason"]} content={msg.get("content")!r}")
-                msgs = [*msgs, msg]
-                for call in msg.get("tool_calls", []):
-                    msgs = [*msgs, {"role": "tool", "tool_call_id": call["id"], "content": "ok"}]
-            policy.capture_final()
-        print("upstream_request_count:", len(upstream.requests))
-        print("first_upstream_roles:", [m["role"] for m in upstream.requests[0]["messages"]])
-        print("second_upstream_roles:", [m["role"] for m in upstream.requests[1]["messages"]])
-        print("checkpoints:", [(r["step"], r["snapshot_id"], r["final"]) for r in read_journal(jp) if r["type"] == "checkpoint.captured"])
-        print("gateway_statuses:", [(r["status"], r["usage"]["input_tokens"], r["usage"]["output_tokens"]) for r in read_journal(jp) if r["type"] == "gateway.request"])
+
+def run_case(label: str, *, retry_first: bool) -> None:
+    print(f"=== {label} ===")
+    snaps: list[str] = []
+    with tempfile.TemporaryDirectory() as d:
+        jp = Path(d) / "trajectory.jsonl"
+        with chat_server([terminal_reply("d"), last_reply()]) as upstream, JournalWriter(jp, run_id=label) as j:
+            table = RoutingTable({"default": ModelRoute(base_url=upstream.url, api_key="fake-key")})
+            tok = table.mint("agent", run_id=label).token
+            policy = StepCheckpointPolicy(
+                journal=j,
+                take_snapshot=lambda name: (snaps.append(name), f"sbx-{name}")[1],
+                session_ckpt="/conversation",
+                first_step=3,
+                inserted_message=inserted,
+            )
+            with GatewayServer(table, journal=j, request_policy=policy) as gw:
+                msgs = [{"role": "user", "content": "Solve the task."}]
+                if retry_first:
+                    dropped = httpx.post(
+                        gw.base_url + "/v1/chat/completions",
+                        json={"model": "scripted", "messages": msgs},
+                        headers={"Authorization": f"Bearer {tok}"},
+                    )
+                    print(
+                        f"attempt=1(dropped) status={dropped.status_code} upstream_calls={len(upstream.requests)} "
+                        f"finish={dropped.json()[\"choices\"][0][\"finish_reason\"]} snapshots={snaps}"
+                    )
+                for turn in (1, 2, 3):
+                    r = httpx.post(
+                        gw.base_url + "/v1/chat/completions",
+                        json={"model": "scripted", "messages": msgs},
+                        headers={"Authorization": f"Bearer {tok}"},
+                    )
+                    msg = r.json()["choices"][0]["message"]
+                    finish = r.json()["choices"][0]["finish_reason"]
+                    print(
+                        f"turn={turn} status={r.status_code} upstream_calls={len(upstream.requests)} "
+                        f"finish={finish} content={msg.get(\"content\")!r}"
+                    )
+                    msgs = [*msgs, msg]
+                    for call in msg.get("tool_calls", []):
+                        msgs = [*msgs, {"role": "tool", "tool_call_id": call["id"], "content": "ok"}]
+                policy.capture_final()
+                policy.close()
+            print("upstream_request_count:", len(upstream.requests))
+            print("first_upstream_roles:", [m["role"] for m in upstream.requests[0]["messages"]])
+            print("second_upstream_roles:", [m["role"] for m in upstream.requests[1]["messages"]])
+            print("checkpoints:", [(r["step"], r["snapshot_id"], r["final"]) for r in read_journal(jp) if r["type"] == "checkpoint.captured"])
+            print("gateway_statuses:", [(r["status"], r["usage"]["input_tokens"], r["usage"]["output_tokens"]) for r in read_journal(jp) if r["type"] == "gateway.request"])
+
+run_case("normal-resume", retry_first=False)
+run_case("retry-after-lost-local-response", retry_first=True)
 '
+=== normal-resume ===
 turn=1 status=200 upstream_calls=0 finish=tool_calls content='Check the log first.'
 turn=2 status=200 upstream_calls=1 finish=tool_calls content='Working.'
 turn=3 status=200 upstream_calls=2 finish=stop content='Done.'
@@ -65,15 +87,26 @@ first_upstream_roles: ['user', 'assistant', 'tool']
 second_upstream_roles: ['user', 'assistant', 'tool', 'assistant', 'tool']
 checkpoints: [(3, 'sbx-step-3', False), (4, 'sbx-step-4', False), (5, 'sbx-step-5', True)]
 gateway_statuses: [('inserted', 0, 0), ('ok', 11, 7), ('ok', 11, 7)]
+=== retry-after-lost-local-response ===
+attempt=1(dropped) status=200 upstream_calls=0 finish=tool_calls snapshots=[]
+turn=1 status=200 upstream_calls=0 finish=tool_calls content='Check the log first.'
+turn=2 status=200 upstream_calls=1 finish=tool_calls content='Working.'
+turn=3 status=200 upstream_calls=2 finish=stop content='Done.'
+upstream_request_count: 2
+first_upstream_roles: ['user', 'assistant', 'tool']
+second_upstream_roles: ['user', 'assistant', 'tool', 'assistant', 'tool']
+checkpoints: [(3, 'sbx-step-3', False), (4, 'sbx-step-4', False), (5, 'sbx-step-5', True)]
+gateway_statuses: [('inserted', 0, 0), ('inserted', 0, 0), ('ok', 11, 7), ('ok', 11, 7)]
 [exit code: 0]
 
-2. C1 automated test:
+2. C1 automated tests (normal flow + identical retry of first request):
 
-$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_checkpointing.py::test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_checkpointing.py::test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest tests/harbor/test_checkpointing.py::test_an_identical_retry_of_the_first_request_still_gets_the_inserted_message_locally
 ============================= test session starts ==============================
-collecting ... collected 1 item
+collecting ... collected 2 items
 
-tests/harbor/test_checkpointing.py::test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest PASSED [100%]
+tests/harbor/test_checkpointing.py::test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_rest PASSED [ 50%]
+tests/harbor/test_checkpointing.py::test_an_identical_retry_of_the_first_request_still_gets_the_inserted_message_locally PASSED [100%]
 
-============================== 1 passed in 0.55s ===============================
+============================== 2 passed in 1.83s ===============================
 [exit code: 0]

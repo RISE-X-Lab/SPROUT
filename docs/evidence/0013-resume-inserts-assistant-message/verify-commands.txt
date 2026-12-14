@@ -1,6 +1,6 @@
-# ADR-0013 Part 2 Verification Command Log
+# ADR-0013 Verification Command Log
 
-Code commit: `d9aa4fe73d4e29fac9ac6d460f220c227ec13e4c` (branch: `feat/0013-resume-inserts-assistant-message`)
+Code commit: `34316e39c1d0aab278b2a309b42c12d887d34cf6` (branch: `feat/0013-resume-inserts-assistant-message`)
 
 ## 1. Gates, full pytest suite, and Harbor upstream contracts
 
@@ -22,14 +22,14 @@ Success: no issues found in 27 source files
 gate: pass  gate/checks/type_hints.py
 ........................................................................ [ 13%]
 ........................................................................ [ 26%]
-........................................................................ [ 40%]
+........................................................................ [ 39%]
 ........................................................................ [ 53%]
-........................................................................ [ 67%]
-........................................................................ [ 80%]
-........................................................................ [ 93%]
-.................................                                        [100%]
+........................................................................ [ 66%]
+........................................................................ [ 79%]
+........................................................................ [ 92%]
+......................................                                   [100%]
 [...]
-537 passed, 20 warnings in 280.73s (0:04:40)
+542 passed, 23 warnings in 291.30s (0:04:51)
 
 == harbor ==
   ok      harbor == 0.22.0
@@ -50,30 +50,31 @@ Exit code: `0`
 Output:
 ```text
 ============================= test session starts ==============================
-collecting ... collected 49 items / 36 deselected / 13 selected
+collecting ... collected 53 items / 39 deselected / 14 selected
 
 tests/harbor/test_openhands.py::test_a_resume_from_step_2_sends_the_request_that_followed_it_and_runs_no_tool_again PASSED [  7%]
-tests/harbor/test_openhands.py::test_a_resume_from_the_final_step_asks_the_model_nothing_and_keeps_the_whole_history PASSED [ 15%]
-tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-sentence] PASSED [ 23%]
-tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-json] PASSED [ 30%]
-tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-spaces-and-newline] PASSED [ 38%]
-tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-crlf] PASSED [ 46%]
-tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-sentence] PASSED [ 53%]
-tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-json] PASSED [ 61%]
-tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-spaces-and-newline] PASSED [ 69%]
-tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-crlf] PASSED [ 76%]
-tests/harbor/test_openhands.py::test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step PASSED [ 84%]
+tests/harbor/test_openhands.py::test_a_resume_from_the_final_step_asks_the_model_nothing_and_keeps_the_whole_history PASSED [ 14%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-sentence] PASSED [ 21%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-json] PASSED [ 28%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-spaces-and-newline] PASSED [ 35%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-a-tool-result-crlf] PASSED [ 42%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-sentence] PASSED [ 50%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-json] PASSED [ 57%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-spaces-and-newline] PASSED [ 64%]
+tests/harbor/test_openhands.py::test_a_message_arrives_once_and_unchanged_after_the_history_of_its_step[after-the-final-step-crlf] PASSED [ 71%]
+tests/harbor/test_openhands.py::test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step PASSED [ 78%]
+tests/harbor/test_openhands.py::test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry PASSED [ 85%]
 tests/harbor/test_openhands.py::test_a_resume_with_a_text_only_assistant_message_ends_at_step_3_without_a_model_call PASSED [ 92%]
 tests/harbor/test_openhands.py::test_a_resume_from_the_final_step_with_an_assistant_message_fails PASSED [100%]
 
-================= 13 passed, 36 deselected in 71.66s (0:01:11) =================
+================= 14 passed, 39 deselected in 83.73s (0:01:23) =================
 ```
 
 ## 3. C9 diff check (no deleted test functions in `tests/harbor/test_openhands.py`)
 
 Command:
 ```bash
-git diff origin/refactor...HEAD -- tests/harbor/test_openhands.py | grep '^-[[:space:]]*def test_'
+git diff origin/refactor...HEAD -- tests/harbor/test_openhands.py | grep -E '^-[[:space:]]*(async[[:space:]]+)?def test_'
 ```
 Exit code: `1` (no matches)
 
@@ -86,19 +87,19 @@ Output:
 
 Command:
 ```bash
-git diff --stat origin/refactor...d9aa4fe73d4e29fac9ac6d460f220c227ec13e4c -- src tests docs/HARBOR_PLUGIN.md
+git diff --stat origin/refactor...34316e39c1d0aab278b2a309b42c12d887d34cf6 -- src tests docs/HARBOR_PLUGIN.md
 ```
 Exit code: `0`
 
 Output:
 ```text
- docs/HARBOR_PLUGIN.md              |  66 +++++-
+ docs/HARBOR_PLUGIN.md              |  67 ++++-
  src/sprout/gateway/__init__.py     |   4 +-
- src/sprout/gateway/server.py       |  76 +++++-
- src/sprout/harbor/checkpoint.py    |  27 ++-
- src/sprout/harbor/openhands.py     |  66 +++++-
- tests/gateway/test_server.py       |  77 +++++-
- tests/harbor/test_checkpointing.py | 110 ++++++++-
- tests/harbor/test_openhands.py     | 470 ++++++++++++++++++++++++++++++++++---
- 8 files changed, 828 insertions(+), 68 deletions(-)
+ src/sprout/gateway/server.py       |  76 ++++-
+ src/sprout/harbor/checkpoint.py    |  32 ++-
+ src/sprout/harbor/openhands.py     |  72 ++++-
+ tests/gateway/test_server.py       |  77 ++++-
+ tests/harbor/test_checkpointing.py | 158 +++++++++-
+ tests/harbor/test_openhands.py     | 573 ++++++++++++++++++++++++++++++++++---
+ 8 files changed, 988 insertions(+), 71 deletions(-)
 ```
