@@ -151,9 +151,10 @@ with `status: "inserted"`):
 - **With `tool_calls`**: the gateway returns `finish_reason: "tool_calls"`. OpenHands executes
   each tool call as step k+1, Sprout captures step k+1's snapshot when request k+2 arrives, and
   request k+2 goes to the model with step k's history, the inserted message, and its tool results.
-- **Without `tool_calls`** (text-only, or `"tool_calls": []`): the gateway returns
-  `finish_reason: "stop"` with zero upstream calls. OpenHands treats it as a normal final reply
-  and ends the run, Sprout captures step k+1 as the final snapshot, and Harbor runs the verifier.
+- **With non-blank text and no tool calls** (no `"tool_calls"` or `"tool_calls": []`): the
+  gateway returns `finish_reason: "stop"` with zero upstream calls. OpenHands treats it as a
+  normal final reply and ends the run at step k+1, Sprout captures step k+1 as the final
+  snapshot, and Harbor runs the verifier.
 - **From the final step of a finished conversation**: OpenHands exits without sending a model
   request, so the assistant message is never inserted. Sprout raises `ValueError` after the agent
   exits and the trial fails without running the verifier (use `resume_message_file` to wake a

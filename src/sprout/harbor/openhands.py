@@ -21,7 +21,7 @@ import json
 import socket
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urlsplit
 
 from harbor.agents.installed import openhands_sdk
@@ -180,10 +180,14 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
         return environment
 
 
+def _reject_json_constant(token: str) -> NoReturn:
+    raise ValueError(f"unexpected non-standard JSON constant {token!r}")
+
+
 def load_assistant_message(path: Path) -> dict[str, Any]:
     """Load and validate one Chat Completions assistant message JSON object from ``path``."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
     except ValueError as error:
         raise ValueError(f"resume_assistant_message_file is not valid JSON: {error}") from error
     if not isinstance(data, dict):

@@ -332,6 +332,54 @@ def test_an_inserted_message_answers_the_first_request_locally_and_forwards_the_
         assert run.checkpoints("step", "final") == [(3, False), (4, False), (5, True)]
 
 
+def test_an_identical_retry_of_the_first_request_still_gets_the_inserted_message_locally(tmp_path):
+    inserted = {
+        "role": "assistant",
+        "content": "Check the log first.",
+        "tool_calls": [
+            {
+                "id": "call_inserted_1",
+                "type": "function",
+                "function": {"name": "terminal", "arguments": '{"command": "echo inserted >> log.txt"}'},
+            }
+        ],
+    }
+    sandbox = Sandbox()
+    with running(
+        tmp_path,
+        sandbox,
+        terminal_reply("d"),
+        last_reply(),
+        first_step=3,
+        inserted_message=inserted,
+    ) as run:
+        dropped = run.agent.request()
+        assert dropped.status_code == 200
+        assert dropped.json()["choices"][0]["message"] == inserted
+        assert (run.requests, sandbox.events) == ([], [])
+
+        run.agent.turn()
+        assert run.requests == []
+        assert sandbox.events == ["tool call"]
+        before_req_4 = list(run.agent.messages)
+
+        run.agent.turn()
+        run.agent.turn()
+        run.policy.capture_final()
+        run.policy.close()
+
+        assert len(run.requests) == 2
+        assert run.requests[0] == {"model": "m", "messages": before_req_4}
+        assert sandbox.events == ["tool call", "step-3", "tool call", "step-4", "step-5"]
+        assert run.checkpoints("step", "final") == [(3, False), (4, False), (5, True)]
+
+    gateway_records = [
+        r for r in read_journal(tmp_path / "trajectory.jsonl") if r["type"] == "gateway.request"
+    ]
+    assert [r["status"] for r in gateway_records] == ["inserted", "inserted", "ok", "ok"]
+    assert all(r["usage"] == Usage().as_dict() for r in gateway_records[:2])
+
+
 @pytest.mark.parametrize(
     "inserted",
     [

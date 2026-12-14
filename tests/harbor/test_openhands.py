@@ -15,11 +15,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import venv
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -335,6 +340,9 @@ ASSISTANT_TOOL_CALL = {
     ("raw", "is_resume", "with_user_message", "match"),
     [
         ("{not json", True, False, "not valid JSON"),
+        ('{"role": "assistant", "content": "Done.", "confidence": NaN}', True, False, "not valid JSON"),
+        ('{"role": "assistant", "content": "Done.", "confidence": Infinity}', True, False, "not valid JSON"),
+        ('{"role": "assistant", "content": "Done.", "confidence": -Infinity}', True, False, "not valid JSON"),
         ("[]", True, False, "one JSON object"),
         ('"hello"', True, False, "one JSON object"),
         (json.dumps({"role": "user", "content": "hi"}), True, False, "role 'assistant'"),
@@ -425,6 +433,9 @@ ASSISTANT_TOOL_CALL = {
     ],
     ids=[
         "invalid-json",
+        "json-nan",
+        "json-infinity",
+        "json-neg-infinity",
         "json-list",
         "json-string",
         "wrong-role",
@@ -830,6 +841,98 @@ def test_a_resume_with_an_inserted_assistant_tool_call_runs_it_as_the_next_step(
     assert len(gateway_records) == 2
     assert (gateway_records[0]["status"], gateway_records[0]["usage"]) == ("inserted", Usage().as_dict())
     assert gateway_records[1]["status"] == "ok"
+    assert files_below(snapshot) == before
+
+
+@contextmanager
+def _drop_first_response(
+    gateway_cls: type[GatewayServer], seen: list[list[dict[str, Any]]], *args: Any, **kwargs: Any
+) -> Iterator[SimpleNamespace]:
+    """Relay to a real ``GatewayServer`` and close the socket before delivering the first response."""
+    with gateway_cls(*args, **kwargs) as gateway:
+        lock = threading.Lock()
+
+        class Relay(BaseHTTPRequestHandler):
+            def log_message(self, *log_args: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length)
+                upstream = httpx.post(
+                    gateway.base_url + self.path,
+                    content=body,
+                    headers={
+                        name: self.headers[name]
+                        for name in ("Content-Type", "Authorization")
+                        if name in self.headers
+                    },
+                    timeout=30,
+                )
+                messages = json.loads(body)["messages"]
+                with lock:
+                    seen.append(messages)
+                    drop = len(seen) == 1
+                if drop:
+                    self.close_connection = True
+                    return
+                self.send_response(upstream.status_code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(upstream.content)))
+                self.end_headers()
+                self.wfile.write(upstream.content)
+
+        host = str(urlsplit(gateway.base_url).hostname)
+        with ThreadingHTTPServer((host, 0), Relay) as relay:
+            relay.daemon_threads = True
+            thread = threading.Thread(target=relay.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+            thread.start()
+            try:
+                yield SimpleNamespace(base_url=f"http://{host}:{relay.server_port}")
+            finally:
+                relay.shutdown()
+                thread.join(timeout=5)
+
+
+@pytest.mark.slow
+def test_a_lost_local_response_still_inserts_the_assistant_tool_call_on_retry(runner, first, monkeypatch):
+    """UC-8 (C6): if the first local reply is lost in transit, the SDK retry still gets it locally."""
+    snapshot = first.snapshots / "step-2"
+    before = files_below(snapshot)
+    seen: list[list[dict[str, Any]]] = []
+    real_gateway = GatewayServer
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "GatewayServer",
+        lambda *args, **kwargs: _drop_first_response(real_gateway, seen, *args, **kwargs),
+    )
+
+    resumed = runner.run([last_reply()], snapshot=snapshot, inserted_message=ASSISTANT_TOOL_CALL)
+
+    assert len(seen) >= 2
+    assert seen[0] == seen[1] == first.requests[2]["messages"]
+    [request] = resumed.requests
+    *history, inserted_msg, tool_result = request["messages"]
+    assert history == first.requests[2]["messages"]
+    assert inserted_msg["role"] == "assistant"
+    assert text_of(inserted_msg) == ASSISTANT_TOOL_CALL["content"]
+    [call] = inserted_msg["tool_calls"]
+    assert (call["id"], call["type"], call["function"]["name"]) == ("call_inserted_1", "function", "terminal")
+    assert json.loads(call["function"]["arguments"]) == {"command": "echo inserted >> log.txt"}
+    assert (tool_result["role"], tool_result["tool_call_id"]) == ("tool", "call_inserted_1")
+    assert resumed.log == ["line-1", "line-2", "inserted"]
+    assert called_tools(resumed.trajectory) == [*called_tools(first.trajectory)[:2], "call_inserted_1"]
+    assert sorted(p.name for p in resumed.snapshots.iterdir()) == ["step-3", "step-4"]
+    step3_log = (resumed.snapshots / "step-3" / "workspace" / "log.txt").read_text().splitlines()
+    assert step3_log == ["line-1", "line-2", "inserted"]
+    checkpoints = [r for r in resumed.journal if r["type"] == "checkpoint.captured"]
+    assert [(c["step"], c["snapshot_id"], c["captured"], c["final"]) for c in checkpoints] == [
+        (3, "step-3", True, False),
+        (4, "step-4", True, True),
+    ]
+    gateway_records = [r for r in resumed.journal if r["type"] == "gateway.request"]
+    assert [r["status"] for r in gateway_records] == ["inserted", "inserted", "ok"]
+    assert all(r["usage"] == Usage().as_dict() for r in gateway_records[:2])
     assert files_below(snapshot) == before
 
 

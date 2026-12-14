@@ -56,7 +56,7 @@ class StepCheckpointPolicy:
         self._step = first_step - 1
         #: The digest of the latest request, whose reply begins the next step. None before the first one.
         self._latest: str | None = None
-        #: Pending assistant message to return locally for the first model request, then cleared.
+        #: Assistant message returned locally for the initial history until the history advances.
         self._pending_message = inserted_message
         journal.subscribe(self._count_recorded_request)
 
@@ -72,23 +72,24 @@ class StepCheckpointPolicy:
                 raise ValueError(self.control.reason)
             if self._latest is not None and digest != self._latest:
                 self._capture(final=False)
+                self._pending_message = None
             self._latest = digest
             self._open_requests += 1
             if self._pending_message is not None:
-                message, self._pending_message = self._pending_message, None
-                return LocalReply(message=message)
+                return LocalReply(message=self._pending_message)
         return payload
 
     def capture_final(self) -> None:
         """Capture the last step. Call it once, after the agent exited without an error."""
         with self._lock:
-            if self._pending_message is not None:
-                raise ValueError(
-                    "the assistant message was not inserted: the agent sent no model request "
-                    "(resuming from the final step of a finished conversation is not supported)"
-                )
-            if self._latest is not None:
-                self._capture(final=True)
+            if self._latest is None:
+                if self._pending_message is not None:
+                    raise ValueError(
+                        "the assistant message was not inserted: the agent sent no model request "
+                        "(resuming from the final step of a finished conversation is not supported)"
+                    )
+                return
+            self._capture(final=True)
 
     def close(self) -> None:
         """Cancel each open request, and wait for its record and for a capture in progress.
