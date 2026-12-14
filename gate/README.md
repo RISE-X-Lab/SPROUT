@@ -11,15 +11,10 @@ Do these steps one time in each clone, from the repository root:
 
 1. Install the package with its development tools: `pip install -e '.[dev]'`. This installs
    `ruff` and `mypy`.
-2. Put these tools on `PATH`:
-   - `go` and `gofmt`, from the Go toolchain
-   - `shellcheck`
-3. Download the ripgrep release that the runtime embeds: run `go generate ./...` in `runtime/`.
-   If you do not, `lint.py` and `runtime_tools.py` fail with
-   `pattern ripgrep/*.tar.gz: no matching files found`.
-4. Enable the hook: `git config core.hooksPath gate/hooks`.
+2. Put `shellcheck` on `PATH`.
+3. Enable the hook: `git config core.hooksPath gate/hooks`.
 
-After step 4, git runs `gate/hooks/pre-commit` before each commit. The hook runs `gate/run.sh`. If
+After step 3, git runs `gate/hooks/pre-commit` before each commit. The hook runs `gate/run.sh`. If
 a gate fails, git does not make the commit.
 
 Each Python gate runs with the `python3` on `PATH`. So activate the environment that has the `dev`
@@ -44,7 +39,7 @@ To run all gates, run `./gate/run.sh`. To run one gate, run its file, for exampl
 `run.sh` runs every gate, also after a failure. So one run shows all failures.
 
 The CI workflow `.github/workflows/ci.yml` also runs `./gate/run.sh`, in its `python` job. The job
-runs the gates after it installs the package and builds the runtime. The workflow runs on these
+runs the gates after it installs the package. The workflow runs on these
 events:
 
 | Event | Branches |
@@ -63,9 +58,8 @@ The repository has these gates:
 | `comment_length.py` | A docstring or a comment over its length limit. | 0 pass, 1 finding |
 | `doc_length.py` | A tracked markdown document of more than 800 lines. | 0 pass, 1 finding |
 | `docs_layout.py` | An image outside `docs/figures/`, a file in `docs/` that nothing links to, or a file of the wrong type in `docs/`. | 0 pass, 1 finding |
-| `lint.py` | A finding of `ruff`, `gofmt`, `go vet`, `staticcheck` or `shellcheck`. | 0 pass, 1 finding, 2 tool missing |
+| `lint.py` | A finding of `ruff` or `shellcheck`. | 0 pass, 1 finding, 2 tool missing |
 | `no_host_paths.py` | A path in a home directory, in a tracked file. | 0 pass, 1 finding |
-| `runtime_tools.py` | A runtime tool outside the allowed set. | 0 pass, 1 finding, 2 setup error |
 | `src_layout.py` | A package under `src/` that is too deep or too large, a file that is not Python, or a file that is too long. | 0 pass, 1 finding |
 | `type_hints.py` | Any error that `mypy` reports. | 0 pass, the exit code of `mypy`, 2 `mypy` missing |
 
@@ -152,23 +146,16 @@ The gate rejects any finding of these tools:
 |---|---|---|
 | `ruff check` | The Python files, as `[tool.ruff]` in `pyproject.toml` configures it. | Run `python -m ruff check --fix .`, then fix the rest by hand. |
 | `ruff format --check` | The format of the Python files. | Run `python -m ruff format .`. |
-| `go vet ./...` | The Go code in `runtime/`. | Fix each finding. |
-| `staticcheck ./...` | The Go code in `runtime/`. The gate runs `honnef.co/go/tools/cmd/staticcheck@2025.1.1` through `go run`. | Fix each finding. |
-| `gofmt -l .` | The format of the Go files in `runtime/`. The gate prints `runtime/<file>: not gofmt-formatted`. | Run `gofmt -w <file>` in `runtime/`. |
 | `shellcheck` | Each tracked `.sh` file, and `gate/hooks/pre-commit`. | Fix each finding. |
 
 The gate needs these tools:
 
 - `ruff`, as a Python module of the `python3` that runs the gate
-- `go`
-- `gofmt`
 - `shellcheck`
 
 If one is missing, the gate prints `lint: not installed: <tools> (pip install -e '.[dev]')` and
-exits 2. The `dev` extra installs only `ruff`. Install the other tools as
+exits 2. The `dev` extra installs only `ruff`. Install `shellcheck` as
 [Set up the gates](#set-up-the-gates) says.
-
-The first `go run` of `staticcheck` downloads it, so it needs the network or a module cache.
 
 To run the gate alone, run `gate/checks/lint.py`.
 
@@ -187,36 +174,6 @@ To run the gate alone, run `gate/checks/no_host_paths.py`.
 
 To fix a failure, replace the path with a placeholder under `/path/to/`, such as
 `/path/to/store`.
-
-### `runtime_tools.py`
-
-The gate rejects a runtime tool outside the allowed set. The tools of the runtime are the whole
-action space of the agent, so a new tool changes what every run can do. The gate reads two
-declarations:
-
-- the tools that the runtime source serves, from `go run . --dump-schema` in `runtime/`, on the
-  working tree
-- `runtime/schema/tools.json`, the checked-in tool declaration
-
-The allowed set is `ALLOWED` in `gate/checks/runtime_tools.py`:
-
-- `shell`
-- `text_editor`
-- `grep_files`
-- `web_fetch`
-- `web_search`
-
-To run the gate alone, run `gate/checks/runtime_tools.py`.
-
-To fix a failure, do one of these:
-
-- If you added the tool on purpose, add it to `ALLOWED` in the same commit. Also add a row for it
-  to the `runtime/README.md` section "Runtime toolset support". `tests/repo/test_docs.py` checks
-  that the table matches `runtime/schema/tools.json`.
-- If you did not intend the tool, remove it from the runtime.
-
-If the gate exits 2, it could not ask the runtime. Put `go` on `PATH`, and run `go generate ./...`
-in `runtime/`. The gate prints the error of `go run . --dump-schema`.
 
 ### `src_layout.py`
 

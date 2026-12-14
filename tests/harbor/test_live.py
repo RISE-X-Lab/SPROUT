@@ -2,7 +2,7 @@
 
 The OpenHands trial runs the real ``openhands-sdk`` in the sandbox against a scripted chat model on this
 host. Its sandbox installs the SDK from PyPI. The trials of ``oracle`` and ``nop`` run no model. The tests
-skip with a reason when the store, podman or the runtime binary cannot be used. Run the file alone:
+skip with a reason when the store or podman cannot be used. Run the file alone:
 
     pytest tests/harbor/test_live.py -m slow
 """
@@ -41,9 +41,11 @@ from tests.sprout_sandbox.harbor_trials import (  # noqa: E402
 )
 from tests.sprout_sandbox.live import LIVE_IMAGE, Leftovers, built_image, nothing, remove_leftovers  # noqa: E402
 from tests.support.http import chat_server  # noqa: E402
-from tests.support.paths import HARBOR_SHELL_TASK, RUNTIME_BIN  # noqa: E402
+from tests.support.paths import HARBOR_SHELL_TASK  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.anyio]
+
+_OWNED_PIDS: set[int] = set()
 
 PROVIDER_KEY = "provider-key-of-the-test"
 #: Four replies, so four steps. The second reply makes two calls, and only the third solves the task.
@@ -104,7 +106,6 @@ def openhands_trial(
             "--path", str(task),
             "--env", "sprout.harbor:PodmanEnvironment",
             "--environment-kwarg", "store=%s" % store,
-            "--environment-kwarg", "runtime_bin=%s" % RUNTIME_BIN,
             "--agent", "sprout.harbor:SproutOpenHandsSDK",
             "--agent-kwarg", "version=%s" % OPENHANDS_VERSION,
             "--model", "openai/scripted",
@@ -112,10 +113,17 @@ def openhands_trial(
             *options,
         ]  # fmt: skip
         environment = {**os.environ, "LLM_API_KEY": PROVIDER_KEY, "LLM_BASE_URL": model.url + "/v1"}
-        run = subprocess.run(
-            command, cwd=output, env=environment, capture_output=True, text=True, timeout=900
+        proc = subprocess.Popen(
+            command, cwd=output, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
         )
-    assert run.returncode == 0, run.stdout + run.stderr
+        _OWNED_PIDS.add(proc.pid)
+        try:
+            stdout, stderr = proc.communicate(timeout=900)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise
+    assert proc.returncode == 0, stdout + stderr
     return OpenHandsTrial(output / "trials" / "openhands", store, model.requests)
 
 
@@ -123,9 +131,11 @@ def openhands_trial(
 def live_store() -> Iterator[Path]:
     """The live store. What the tests of this module leave on it goes after the last one."""
     store = live_harbor_store()
-    before = Leftovers.now(store)
+    _OWNED_PIDS.clear()
+    _OWNED_PIDS.add(os.getpid())
+    before = Leftovers.now(store, pids=_OWNED_PIDS)
     yield store
-    asyncio.run(remove_leftovers(store, before))
+    asyncio.run(remove_leftovers(store, before, pids=_OWNED_PIDS))
 
 
 @pytest.fixture(scope="module")
@@ -184,7 +194,6 @@ async def started(directory: Path, *, image: str, store: Path, **options: Any) -
         paths,
         EnvironmentConfig(docker_image=image),
         store=store,
-        runtime_bin=RUNTIME_BIN,
         **options,
     )
     try:
@@ -251,10 +260,10 @@ def test_the_journal_lists_the_snapshots_of_the_trial_in_the_store(trial):
 
 
 def test_an_openhands_trial_leaves_only_its_snapshots(trial):
-    left = Leftovers.now(trial.store)
+    left = Leftovers.now(trial.store, pids=_OWNED_PIDS)
     kept = {c["snapshot_id"] for c in trial.checkpoints}
 
-    assert receipt(trial.directory)["sandbox_id"] not in left.sandboxes | left.networks | left.sockets
+    assert receipt(trial.directory)["sandbox_id"] not in left.sandboxes | left.networks | left.runs
     assert kept <= left.snapshots
 
 

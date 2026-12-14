@@ -129,9 +129,9 @@ def test_docs_layout_fails_on_each_broken_rule(tmp_path, extra, problem):
 
 
 def test_doc_length_passes_a_document_at_the_limit_and_fails_one_a_line_past_it(tmp_path):
-    repo = repository(tmp_path, {"docs/AT.md": "x\n" * 800, "runtime/OVER.md": "x\n" * 801})
+    repo = repository(tmp_path, {"docs/AT.md": "x\n" * 800, "docs/OVER.md": "x\n" * 801})
 
-    assert run_check(repo, "checks/doc_length.py") == (1, "runtime/OVER.md: 801 lines (max 800)\n")
+    assert run_check(repo, "checks/doc_length.py") == (1, "docs/OVER.md: 801 lines (max 800)\n")
 
 
 def python_lines(count):
@@ -221,62 +221,6 @@ def test_comment_length_reports_each_comment_over_its_limit(tmp_path, name, text
     repo = repository(tmp_path, {name: text})
 
     assert run_check(repo, "checks/comment_length.py") == (code, problems)
-
-
-def fake_go(tmp_path, tools):
-    """A ``go`` first on PATH whose ``go run . --dump-schema`` prints a schema of ``tools``."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    schema = '{"tools": [%s]}' % ", ".join('{"name": "%s"}' % tool for tool in tools)
-    (bin_dir / "go").write_text("#!/bin/sh\necho '%s'\n" % schema)
-    (bin_dir / "go").chmod(0o755)
-    return environment(PATH="%s:%s" % (bin_dir, os.environ["PATH"]))
-
-
-ALLOWED = ["shell", "text_editor", "grep_files", "web_fetch", "web_search"]
-
-
-def schema_file(tools):
-    return {
-        "runtime/schema/tools.json": '{"tools": [%s]}' % ", ".join('{"name": "%s"}' % tool for tool in tools)
-    }
-
-
-def test_runtime_tools_passes_when_the_runtime_and_its_schema_declare_the_allowed_tools(tmp_path):
-    repo = repository(tmp_path, schema_file(ALLOWED))
-
-    assert run_check(repo, "checks/runtime_tools.py", env=fake_go(tmp_path, ALLOWED)) == (0, "")
-
-
-@pytest.mark.parametrize(
-    "served,declared,where",
-    [
-        (ALLOWED + ["browser"], ALLOWED, "the runtime (--dump-schema)"),
-        (ALLOWED, ALLOWED + ["browser"], "runtime/schema/tools.json"),
-    ],
-    ids=["served", "declared"],
-)
-def test_runtime_tools_fails_on_a_tool_outside_the_allowed_set(tmp_path, served, declared, where):
-    repo = repository(tmp_path, schema_file(declared))
-
-    code, stderr = run_check(repo, "checks/runtime_tools.py", env=fake_go(tmp_path, served))
-
-    assert (code, stderr.split("\n")[0]) == (
-        1,
-        "runtime_tools: %s declares tools outside the allowed set: browser" % where,
-    )
-
-
-def test_runtime_tools_exits_2_without_go(tmp_path):
-    repo = repository(tmp_path, schema_file(ALLOWED))
-    (tmp_path / "empty").mkdir()
-
-    code, stderr = run_check(repo, "checks/runtime_tools.py", env=environment(PATH=str(tmp_path / "empty")))
-
-    assert (code, stderr) == (
-        2,
-        "runtime_tools: go not found; it is needed to ask the runtime what it serves\n",
-    )
 
 
 def gate_repository(tmp_path, checks):

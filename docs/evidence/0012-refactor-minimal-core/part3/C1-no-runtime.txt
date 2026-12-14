@@ -1,0 +1,41 @@
+# ADR-0012 Part 3 Evidence: C1 (No `runtime/`, no `sprout-runtime` in `src/` or `pyproject.toml`)
+
+Code commit: `4cad49ebf48321fd3e18a0dc98b68d102688e0f4`
+
+## 1. Automated constraint test (`tests/repo/test_no_runtime.py`)
+
+Command:
+```bash
+python3 -m pytest tests/repo/test_no_runtime.py -v
+```
+Exit code: `0`
+
+Output (host checkout prefix replaced with `/path/to/workspace`):
+```text
+============================= test session starts ==============================
+platform linux -- Python 3.13.13, pytest-9.2.0, pluggy-1.7.0 -- /path/to/workspace/venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /path/to/workspace/worktrees/0012-part3
+configfile: pyproject.toml
+plugins: platformdirs-4.14.10, anyio-4.16.0
+collecting ... collected 2 items
+
+tests/repo/test_no_runtime.py::test_runtime_directory_is_absent PASSED   [ 50%]
+tests/repo/test_no_runtime.py::test_no_source_or_pyproject_mentions_sprout_runtime PASSED [100%]
+
+============================== 2 passed in 0.01s ===============================
+```
+
+## 2. Direct filesystem and grep check
+
+Command:
+```bash
+test ! -e runtime && echo "runtime/: absent" && ! rg -n "sprout-runtime" src pyproject.toml && echo "src/ and pyproject.toml: 0 matches for sprout-runtime"
+```
+Exit code: `0`
+
+Output:
+```text
+runtime/: absent
+src/ and pyproject.toml: 0 matches for sprout-runtime
+```

@@ -1,0 +1,90 @@
+# ADR-0012 Part 3 Evidence: UC-5a (Reap reclaims dead-owner sandboxes, keeps live/unknown owners, preserves snapshots)
+
+Code commit: `4cad49ebf48321fd3e18a0dc98b68d102688e0f4`
+Behavior (UC-5a): reclaim only sandboxes whose owner process has exited (including when the container was already removed and only the network + rootfs remain); keep sandboxes whose owner is still running or unknown; never delete snapshots; exit code 0.
+
+## 1. Real Podman + btrfs run (dead owner with container removed, live owner, unknown owner, snapshot preserved)
+
+Scenario run via public APIs (`PodmanPool`, `PodmanClient(stores=[store])`, `_pid_alive`):
+1. Child process spawns a sandbox in `~/sprout-btrfs`, captures a read-only snapshot, and exits without teardown (`os._exit(0)`). Then `podman rm -f <dead_sid>` deletes only the container, leaving the network (with `sprout.pid=<dead_pid>`) and the rootfs.
+2. Current process spawns a live-owner sandbox (`sprout.pid=<live_pid>`).
+3. A third sandbox has both container and network removed, leaving only an unlabeled rootfs (unknown owner).
+4. `PodmanClient(stores=[store]).list_sandboxes()` lists all three with their expected PIDs (`<dead_pid>`, `<live_pid>`, `None`), matching `PodmanClient().list_sandboxes()` for the dead-owner entry.
+5. Reaping entries with `not _pid_alive(entry["pid"])` removes only the dead-owner sandbox (network + rootfs + run dir), retains the live-owner and unknown-owner sandboxes, and preserves the snapshot in `~/sprout-btrfs/snapshots/`.
+
+Command:
+```bash
+python3 -I verify_uc5a.py
+```
+Exit code: `0`
+
+Output:
+```text
+podman inspect: Error: no such container "sprout-ca2d79bf2a1b"
+podman inspect: Error: no such container "sprout-cf4fe7c4ee34"
+[a] dead-owner container present: pid=2509171 alive=False
+[b] dead-owner network labels: sprout.pid=2509171 rootfs_exists=True
+[b] list_sandboxes(stores=[store]) dead-owner: pid=2509171 alive=False
+[c] list_sandboxes() without stores dead-owner: pid=2509171 alive=False
+[d] list_sandboxes(stores=[store]) live-owner: pid=2509168 alive=True
+[e] list_sandboxes(stores=[store]) unknown-owner: pid=None alive=True
+[reap] reaped=1 kept=2
+[reap] dead-owner leftovers: []
+[reap] live-owner retained (container+network+rootfs): True
+[reap] unknown-owner retained (rootfs): True
+[reap] snapshot preserved: True
+[cleanup] all test-created resources removed cleanly
+```
+
+## 2. Automated unit tests (`tests/run/test_podman_client.py`, `tests/run/test_cleanup_commands.py`)
+
+Command:
+```bash
+python3 -m pytest tests/run/test_podman_client.py tests/run/test_cleanup_commands.py -v
+```
+Exit code: `0`
+
+Output (host checkout prefix replaced with `/path/to/workspace`):
+```text
+============================= test session starts ==============================
+platform linux -- Python 3.13.13, pytest-9.2.0, pluggy-1.7.0 -- /path/to/workspace/venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /path/to/workspace/worktrees/0012-part3
+configfile: pyproject.toml
+plugins: platformdirs-4.14.10, anyio-4.16.0
+collecting ... collected 31 items
+
+tests/run/test_podman_client.py::test_the_client_lists_each_managed_container_dated_by_its_creation PASSED [  3%]
+tests/run/test_podman_client.py::test_the_client_asks_podman_for_the_managed_containers_and_networks_as_json PASSED [  6%]
+tests/run/test_podman_client.py::test_a_rootfs_without_a_container_is_listed_from_a_known_store_dated_by_its_directory PASSED [  9%]
+tests/run/test_podman_client.py::test_a_network_without_a_container_is_listed_dated_by_the_network PASSED [ 12%]
+tests/run/test_podman_client.py::test_a_sandbox_with_network_and_rootfs_but_no_container_keeps_its_owner_pid PASSED [ 16%]
+tests/run/test_podman_client.py::test_a_sandbox_is_listed_once_when_its_container_rootfs_and_network_all_exist PASSED [ 19%]
+tests/run/test_podman_client.py::test_a_host_without_podman_lists_nothing_and_has_nothing_to_delete PASSED [ 22%]
+tests/run/test_podman_client.py::test_deleting_a_sandbox_removes_its_container_network_rootfs_and_run_directory PASSED [ 25%]
+tests/run/test_podman_client.py::test_deleting_a_sandbox_removes_the_container_before_its_network_and_its_rootfs PASSED [ 29%]
+tests/run/test_podman_client.py::test_a_rootfs_whose_container_is_gone_is_deleted_from_a_known_store_with_a_subvolume_made_inside_it PASSED [ 32%]
+tests/run/test_podman_client.py::test_a_sandbox_whose_container_was_removed_by_hand_is_found_through_the_store_label_of_its_network[rm-by-hand] PASSED [ 35%]
+tests/run/test_podman_client.py::test_a_sandbox_whose_container_was_removed_by_hand_is_found_through_the_store_label_of_its_network[network-alone] PASSED [ 38%]
+tests/run/test_podman_client.py::test_a_sandbox_gone_between_the_plan_and_the_deletion_counts_as_deleted PASSED [ 41%]
+tests/run/test_podman_client.py::test_a_container_that_is_listed_but_cannot_be_inspected_is_not_counted_as_deleted PASSED [ 45%]
+tests/run/test_podman_client.py::test_a_failed_container_removal_keeps_the_rootfs_and_is_reported PASSED [ 48%]
+tests/run/test_podman_client.py::test_a_rootfs_that_cannot_be_deleted_is_reported_and_not_counted_as_deleted PASSED [ 51%]
+tests/run/test_podman_client.py::test_leftovers_name_the_container_the_network_and_the_rootfs_that_still_exist PASSED [ 54%]
+tests/run/test_podman_client.py::test_leftovers_of_a_podman_that_cannot_run_are_unknown_and_not_empty PASSED [ 58%]
+tests/run/test_cleanup_commands.py::test_journal_snapshots_reads_a_trial_directory_or_a_jsonl_file PASSED [ 61%]
+tests/run/test_cleanup_commands.py::test_a_sweep_deletes_the_snapshots_of_a_podman_journal_from_its_store_and_marks_the_journal PASSED [ 64%]
+tests/run/test_cleanup_commands.py::test_a_sweep_of_a_killed_runs_torn_journal_keeps_the_journal_a_file_of_whole_records PASSED [ 67%]
+tests/run/test_cleanup_commands.py::test_a_podman_journal_that_names_no_store_returns_the_reason PASSED [ 70%]
+tests/run/test_cleanup_commands.py::test_a_non_podman_backend_is_refused PASSED [ 74%]
+tests/run/test_cleanup_commands.py::test_a_store_that_is_not_a_btrfs_store_is_refused PASSED [ 77%]
+tests/run/test_cleanup_commands.py::test_a_snapshot_that_fails_to_delete_is_counted PASSED [ 80%]
+tests/run/test_cleanup_commands.py::test_parse_duration_parses_each_unit[30s-expected0] PASSED [ 83%]
+tests/run/test_cleanup_commands.py::test_parse_duration_parses_each_unit[15m-expected1] PASSED [ 87%]
+tests/run/test_cleanup_commands.py::test_parse_duration_parses_each_unit[24h-expected2] PASSED [ 90%]
+tests/run/test_cleanup_commands.py::test_parse_duration_parses_each_unit[7d-expected3] PASSED [ 93%]
+tests/run/test_cleanup_commands.py::test_parse_duration_refuses_unknown_text PASSED [ 96%]
+tests/run/test_cleanup_commands.py::test_pid_alive_distinguishes_live_dead_and_unknown_pids PASSED [100%]
+
+============================== 31 passed in 2.21s ==============================
+```

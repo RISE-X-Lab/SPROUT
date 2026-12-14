@@ -7,7 +7,6 @@ nobody edits them, so no test reads them.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -18,12 +17,9 @@ import pytest
 
 from tests.support.paths import REPO
 
-RUNTIME_README = REPO / "runtime" / "README.md"
-TOOLS_JSON = REPO / "runtime" / "schema" / "tools.json"
 DOCUMENTS = [
     "README.md",
     "gate/README.md",
-    "runtime/README.md",
     "docs/HARBOR_PLUGIN.md",
 ]
 #: The target of a Markdown link or image, or of an HTML src, srcset or href.
@@ -55,37 +51,6 @@ def missing_named_paths(document: str) -> list[str]:
     arguments = [argument for command in PYTEST_ARGUMENTS.findall(text) for argument in command.split()]
     tests = {argument.partition("::")[0] for argument in arguments if argument.startswith("tests/")}
     return sorted(path for path in set(PYTHON_PATH.findall(text)) | tests if not (REPO / path).exists())
-
-
-def documented_toolset() -> dict[str, dict[str, list[str]]]:
-    """Each tool in the runtime/README.md section "Runtime toolset support", with the arguments of its row."""
-    text = RUNTIME_README.read_text(encoding="utf-8")
-    section = text.split("## Runtime toolset support", 1)[1].split("\n## ", 1)[0]
-    rows = re.findall(r"^\| `(\w+)` \| ([^|]*) \|", section, re.M)
-    return {name: listed_arguments(cell) for name, cell in rows}
-
-
-def listed_arguments(cell: str) -> dict[str, list[str]]:
-    """The arguments in ``cell``: the required ones before the ``;``, the optional ones after it.
-
-    The values in parentheses, such as the commands of ``text_editor``, are not arguments.
-    """
-    required, _, optional = re.sub(r"\([^)]*\)", "", cell).partition(";")
-    return {
-        "required": sorted(re.findall(r"`(\w+)`", required)),
-        "optional": sorted(re.findall(r"`(\w+)`", optional)),
-    }
-
-
-def declared_toolset() -> dict[str, dict[str, list[str]]]:
-    """Each tool in ``runtime/schema/tools.json``, with its required and its optional arguments."""
-    tools = json.loads(TOOLS_JSON.read_text(encoding="utf-8"))["tools"]
-    return {tool["name"]: declared_arguments(tool["inputSchema"]) for tool in tools}
-
-
-def declared_arguments(schema: dict) -> dict[str, list[str]]:
-    required = schema.get("required", [])
-    return {"required": sorted(required), "optional": sorted(set(schema["properties"]) - set(required))}
 
 
 def documented_commands() -> list[list[str]]:
@@ -123,13 +88,6 @@ def test_each_python_file_and_test_path_that_a_document_names_exists(document):
 def test_each_test_path_that_the_podman_setup_runs_exists():
     """The setup ends with the live podman tests. A test path that is gone fails it after a good install."""
     assert missing_named_paths("ops/setup_podman.sh") == []
-
-
-def test_the_runtime_toolset_table_lists_each_runtime_tool_with_its_arguments():
-    """A new runtime tool goes into the runtime/README.md section "Runtime toolset support" (CLAUDE.md)."""
-    declared = declared_toolset()
-
-    assert documented_toolset() == declared
 
 
 def test_each_documented_command_is_one_that_its_module_accepts(tmp_path):

@@ -22,7 +22,7 @@ import pytest
 
 from sprout_sandbox.btrfs_store import BtrfsStore, config_path, mount_problem
 from sprout_sandbox.podman_cli import PodmanError, default_podman_bin, run_command
-from sprout_sandbox.podman_containers import MANAGED_LABEL, NETWORK_OPTIONS, SOCKET_MOUNT, STORE_LABEL
+from sprout_sandbox.podman_containers import MANAGED_LABEL, NETWORK_OPTIONS, PID_LABEL, STORE_LABEL
 from sprout_sandbox.podman_images import EXTRACTION_FORMAT, digest_reference, ensure_base, image_info
 from tests.support.tools import FakePodman, ManagedContainer
 
@@ -45,9 +45,9 @@ class FakeSide:
     def forget_image(self, reference: str) -> None:
         self._podman.unpulled(reference)
 
-    def add_container(self, sockets: Path) -> None:
+    def add_container(self) -> None:
         self._podman.containers_exist(
-            ManagedContainer(name=self.name, store=self.store, sockets=sockets, created=1700000000)
+            ManagedContainer(name=self.name, store=self.store, created=1700000000, pid=os.getpid())
         )
 
 
@@ -62,10 +62,16 @@ class RealSide:
     def forget_image(self, reference: str) -> None:
         """Nothing to do: no image store and no registry knows the unique ``reference``."""
 
-    def add_container(self, sockets: Path) -> None:
-        labels = ["--label", MANAGED_LABEL, "--label", "%s=%s" % (STORE_LABEL, self.store)]
-        mount = ["-v", "%s:%s" % (sockets, SOCKET_MOUNT)]
-        argv = [self.podman_bin, "create", "--name", self.name, *labels, *mount, IMAGE, "true"]
+    def add_container(self) -> None:
+        labels = [
+            "--label",
+            MANAGED_LABEL,
+            "--label",
+            "%s=%s" % (STORE_LABEL, self.store),
+            "--label",
+            "%s=%d" % (PID_LABEL, os.getpid()),
+        ]
+        argv = [self.podman_bin, "create", "--name", self.name, *labels, IMAGE, "true"]
         subprocess.run(argv, cwd=self.store, check=True, capture_output=True, timeout=600)
 
     def close(self) -> None:
@@ -103,11 +109,6 @@ def side(request: pytest.FixtureRequest) -> Iterator[FakeSide | RealSide]:
         yield real
     finally:
         real.close()
-
-
-def sources_mounted_at(info: dict, destination: str) -> list[str]:
-    """The host paths that the inspect record ``info`` of a container mounts at ``destination``."""
-    return [mount["Source"] for mount in info["Mounts"] if mount["Destination"] == destination]
 
 
 def podman(side: FakeSide | RealSide, *args: str) -> str:
@@ -249,35 +250,39 @@ def test_removing_a_network_that_does_not_exist_fails_with_network_not_found(sid
     )
 
 
-def test_ps_lists_a_sandbox_container_by_its_labels_with_its_name_and_creation_time(side, tmp_path):
-    side.add_container(tmp_path)
+def test_ps_lists_a_sandbox_container_by_its_labels_with_its_name_and_creation_time(side):
+    side.add_container()
 
     raw = podman(side, "ps", "-a", "--filter", of_the_store(side), "--format", "json")
 
     [listed] = json.loads(raw)
-    assert (listed["Names"], listed["Labels"][STORE_LABEL]) == ([side.name], str(side.store))
+    assert (listed["Names"], listed["Labels"][STORE_LABEL], listed["Labels"][PID_LABEL]) == (
+        [side.name],
+        str(side.store),
+        str(os.getpid()),
+    )
     assert type(listed["Created"]) is int
 
 
-def test_ps_quiet_prints_the_short_id_of_each_sandbox_container(side, tmp_path):
-    side.add_container(tmp_path)
+def test_ps_quiet_prints_the_short_id_of_each_sandbox_container(side):
+    side.add_container()
 
     raw = podman(side, "ps", "-a", "-q", "--filter", of_the_store(side))
 
     assert re.fullmatch(r"[0-9a-f]{12}\n", raw), raw
 
 
-def test_inspect_gives_the_store_label_and_the_socket_mount_of_a_sandbox_container(side, tmp_path):
-    side.add_container(tmp_path)
+def test_inspect_gives_the_store_and_pid_labels_of_a_sandbox_container(side):
+    side.add_container()
 
     [info] = json.loads(podman(side, "inspect", "--type", "container", "--format", "json", side.name))
 
     assert info["Config"]["Labels"][STORE_LABEL] == str(side.store)
-    assert sources_mounted_at(info, SOCKET_MOUNT) == [str(tmp_path)]
+    assert info["Config"]["Labels"][PID_LABEL] == str(os.getpid())
 
 
-def test_a_removed_container_no_longer_exists(side, tmp_path):
-    side.add_container(tmp_path)
+def test_a_removed_container_no_longer_exists(side):
+    side.add_container()
     before = exit_code(side, "container", "exists", side.name)
 
     podman(side, "rm", "-f", side.name)

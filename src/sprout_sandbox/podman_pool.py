@@ -1,13 +1,12 @@
 """``PodmanPool``: sandboxes as rootless podman containers whose rootfs is a btrfs subvolume.
 
-The pool keeps the contract of ``MicroVMPool``: the registry of live handles, spawn, snapshots,
-destroy, forget and close. It needs ``podman``, ``btrfs-progs`` and a btrfs *store* that
-``ops/btrfs_store.sh`` makes once, as root. Everything else runs as the unprivileged user, with the
-same runtime binary and the same ``SandboxSession`` as the microVM backend. Each operation is one or
-two ``podman`` or ``btrfs`` commands, the ones that a person uses on a leftover container or subvolume.
+It needs ``podman``, ``btrfs-progs`` and a btrfs *store* that ``ops/btrfs_store.sh`` makes once, as
+root. Everything else runs as the unprivileged user, with commands executed through ``podman exec``.
+Each operation is one or two ``podman`` or ``btrfs`` commands, the ones that a person uses on a
+leftover container or subvolume.
 
-Snapshots are disk-only. A sandbox started from one has the files and none of the processes, like a
-``disk_only`` snapshot of the microVM backend. ``disk_only=False`` raises ``NotImplementedError``.
+Snapshots are disk-only. A sandbox started from one has the files and none of the processes.
+``disk_only=False`` raises ``NotImplementedError``.
 
 The pool deletes no snapshot. :meth:`BtrfsStore.delete_snapshot` deletes one, and
 ``sprout.run.sweep`` calls it for the ids that a run's journal records. A killed process
@@ -20,15 +19,15 @@ from __future__ import annotations
 import re
 import secrets
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .backends import HttpBackend
 from .btrfs_store import BtrfsStore, config_path
 from .podman_cli import PodmanError, default_podman_bin
 from .podman_containers import PodmanContainers
+from .podman_exec import DEFAULT_MAX_OUTPUT_BYTES, ExecOutcome
 from .podman_images import ensure_base, read_config
-from .pool import Snapshot
 from .sandbox import Sandbox
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -36,11 +35,19 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _SNAPSHOT_ID = re.compile(r"^sprout-[0-9a-f]{12}-\d{4}(?:-[A-Za-z0-9._-]+)?$")
 
 
-class PodmanPool:
-    """Sandboxes as rootless podman containers on btrfs subvolumes, with the surface of ``MicroVMPool``.
+@dataclass(frozen=True)
+class Snapshot:
+    """A read-only disk snapshot of a sandbox's rootfs subvolume."""
 
-    The session drives either pool without knowing which. ``spawn`` and ``spawn_from_image`` are one
-    operation: an image reference or a snapshot id names a read-only subvolume for the rootfs to snapshot."""
+    id: str
+    disk_only: bool = True
+
+
+class PodmanPool:
+    """Sandboxes as rootless podman containers on btrfs subvolumes.
+
+    ``spawn`` and ``spawn_from_image`` are one operation: an image reference or a snapshot id names a
+    read-only subvolume for the rootfs to snapshot."""
 
     #: Seconds for a command whose duration grows with the image: a pull, the extraction of a base, or
     #: ``podman cp`` of a large file. ``timeout`` bounds every other command.
@@ -49,33 +56,23 @@ class PodmanPool:
     def __init__(
         self,
         store: str | Path,
-        runtime_bin: str | Path,
         podman_bin: str | None = None,
         allow_internet: bool | None = None,
-        socket_dir: str | Path | None = None,
+        run_dir: str | Path | None = None,
         timeout: float = 120,
     ) -> None:
-        """A pool on the btrfs store ``store``. Every container runs the host binary ``runtime_bin``.
+        """A pool on the btrfs store ``store``.
 
-        Raises ``ValueError`` if ``runtime_bin`` is not a file, or if ``store_problem`` refuses ``store``.
-        ``allow_internet=False`` starts every sandbox offline. ``timeout`` is in seconds, per control command.
-        ``podman_bin`` defaults to :func:`default_podman_bin`, and ``socket_dir`` to ``<store>/sockets``."""
-        # Absolute, or `-v runtime/sprout-runtime:...` names a podman volume rather than a host file.
-        self.runtime_bin = Path(runtime_bin).resolve()
-        if not self.runtime_bin.is_file():
-            raise ValueError(
-                "runtime_bin does not exist: %s (cd runtime && go generate ./... "
-                "&& go build -o sprout-runtime .)" % self.runtime_bin
-            )
+        Raises ``ValueError`` if ``store_problem`` refuses ``store``. ``allow_internet=False`` starts
+        every sandbox offline. ``timeout`` is in seconds, per control command. ``podman_bin`` defaults
+        to :func:`default_podman_bin`, and ``run_dir`` to ``<store>/run``."""
         self.timeout = float(timeout)
         self.store = BtrfsStore(store, timeout=self.timeout)
         self.podman_bin = podman_bin or default_podman_bin()
         self.allow_internet = allow_internet
-        self.socket_dir = (Path(socket_dir) if socket_dir else self.store.path / "sockets").resolve()
-        self.socket_dir.mkdir(parents=True, exist_ok=True)
-        self._containers = PodmanContainers(
-            self.store, self.runtime_bin, self.podman_bin, self.socket_dir, self.timeout
-        )
+        self.run_dir = (Path(run_dir) if run_dir else self.store.path / "run").resolve()
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self._containers = PodmanContainers(self.store, self.podman_bin, self.run_dir, self.timeout)
         #: Live sandboxes by id, whether each is on its network, and how many
         #: snapshots each has taken (the counter in a snapshot id).
         self._sandboxes: dict[str, Sandbox] = {}
@@ -101,7 +98,7 @@ class PodmanPool:
     async def upload_file(
         self, sandbox: Sandbox, source: str | Path, destination: str, timeout: float | None = None
     ) -> None:
-        """``podman cp`` a host file into the container, bypassing the runtime."""
+        """``podman cp`` a host file into the container."""
         await self._containers.podman(
             "cp",
             str(source),
@@ -112,12 +109,35 @@ class PodmanPool:
     async def download_file(
         self, sandbox: Sandbox, source: str, destination: str | Path, timeout: float | None = None
     ) -> None:
-        """``podman cp`` a container file to the host, outside the runtime."""
+        """``podman cp`` a container file to the host."""
         await self._containers.podman(
             "cp",
             "%s:%s" % (sandbox.require_id(), source),
             str(destination),
             timeout=timeout or self.BULK_TIMEOUT_S,
+        )
+
+    async def exec(
+        self,
+        sandbox: Sandbox,
+        command: str,
+        *,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        user: str | int | None = None,
+        shell: str = "/bin/sh",
+        timeout: float = 120.0,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    ) -> ExecOutcome:
+        """Run ``command`` in ``sandbox`` via ``podman exec`` and return its output and exit code."""
+        return await sandbox.exec(
+            command,
+            cwd=cwd,
+            env=env,
+            user=user,
+            shell=shell,
+            timeout=timeout,
+            max_output_bytes=max_output_bytes,
         )
 
     # --- Lifecycle ---
@@ -130,25 +150,22 @@ class PodmanPool:
         self,
         image: str,
         env: dict[str, str] | None = None,
-        agent_id: str = "",
         resources: dict[str, Any] | None = None,
     ) -> Sandbox:
         """Start a container from an image reference or a snapshot id, and return a registered handle.
 
         A snapshot of this store wins over an image of the same name. Raises ``PodmanError`` for a
         snapshot id that the store does not hold. ``resources`` sets ``cpu`` and ``memory_mb``. A subvolume
-        has no shape, so a branch passes its parent's again. Calls through the handle act as ``agent_id``."""
-        return await self._start(image, env=env, agent_id=agent_id, resources=resources)
+        has no shape, so a branch passes its parent's again."""
+        return await self._start(image, env=env, resources=resources)
 
-    async def spawn_from_image(
-        self, image: str, agent_id: str = "", resources: dict[str, Any] | None = None
-    ) -> Sandbox:
+    async def spawn_from_image(self, image: str, resources: dict[str, Any] | None = None) -> Sandbox:
         """The same as :meth:`spawn`, without ``env``. ``disk_size_mb`` in ``resources`` is ignored.
 
         The rootfs is a subvolume of the store, with no disk of its own to size. The first use of an image
         pulls it if it is not local and extracts its rootfs into the store. That takes seconds for a slim
         image and minutes for one of several GB."""
-        return await self._start(image, agent_id=agent_id, resources=resources)
+        return await self._start(image, resources=resources)
 
     async def prepare(self, image: str) -> Path:
         """Pull ``image`` if it is not local and extract its base, and return the base subvolume.
@@ -168,7 +185,6 @@ class PodmanPool:
         image: str,
         *,
         env: dict[str, str] | None = None,
-        agent_id: str = "",
         resources: dict[str, Any] | None = None,
     ) -> Sandbox:
         if not image:
@@ -182,11 +198,11 @@ class PodmanPool:
             shutil.copyfile(config_path(source), config_path(rootfs))
             config = read_config(rootfs)
             await self._containers.start(sandbox_id, rootfs, config, env, resources, online=online)
-            sandbox = self._handle(sandbox_id, agent_id)
-            await self._containers.wait_for_runtime(sandbox)
+            await self._containers.ensure_running(sandbox_id)
+            sandbox = self._handle(sandbox_id)
         except BaseException:
             # The caller sees only the exception and cannot reach this container. Remove it, its
-            # network, its rootfs and its socket directory.
+            # network, its rootfs and its run directory.
             await self._containers.discard(sandbox_id)
             raise
         self._sandboxes[sandbox_id] = sandbox
@@ -210,7 +226,7 @@ class PodmanPool:
         return await self.prepare(image)
 
     async def destroy(self, *sandboxes: Sandbox) -> None:
-        """Remove the container, network, rootfs and socket directory of each sandbox that the pool holds.
+        """Remove the container, network, rootfs and run directory of each sandbox that the pool holds.
 
         The pool drops a sandbox even if its teardown fails half-way, and the ``PodmanError`` names what
         is left. A retry cannot finish teardown; ``sprout.run.reap.PodmanClient(stores=...)`` can."""
@@ -222,14 +238,13 @@ class PodmanPool:
                 await self._containers.discard(sandbox_id)
             finally:
                 self._release(sandbox_id, sb)
-                await sb.backend.close()
 
-    def attach(self, sandbox_id: str, agent_id: str = "") -> Sandbox:
+    def attach(self, sandbox_id: str) -> Sandbox:
         """A registered handle on the running sandbox ``sandbox_id`` of this store, started by another pool.
 
         The pool then destroys it like its own. The call checks nothing, so a call through the handle
         fails if the sandbox is gone."""
-        sandbox = self._handle(sandbox_id, agent_id)
+        sandbox = self._handle(sandbox_id)
         self._sandboxes[sandbox_id] = sandbox
         return sandbox
 
@@ -242,7 +257,6 @@ class PodmanPool:
             sandbox_id = sb._container_id
             if sandbox_id and sandbox_id in self._sandboxes:
                 self._release(sandbox_id, sb)
-                await sb.backend.close()
 
     def _release(self, sandbox_id: str, sandbox: Sandbox) -> None:
         """Drop everything that this pool tracks about a sandbox. The handle then names no sandbox."""
@@ -280,8 +294,8 @@ class PodmanPool:
     async def set_network(self, sandbox: Sandbox, allow: bool) -> None:
         """Connect the running sandbox to its own network, or disconnect it.
 
-        A second call with the same ``allow`` changes nothing. The runtime's socket is a bind mount, so
-        the runtime answers in both states. Raises ``PodmanError`` if podman fails."""
+        A second call with the same ``allow`` changes nothing. ``podman exec`` reaches the container in
+        both states. Raises ``PodmanError`` if podman fails."""
         sandbox_id = sandbox.require_id()
         allow = bool(allow)
         if self._online.get(sandbox_id) is allow:
@@ -332,13 +346,8 @@ class PodmanPool:
 
     # --- Handles ---
 
-    def _handle(self, sandbox_id: str, agent_id: str) -> Sandbox:
-        sb = Sandbox(
-            backend=HttpBackend("http://sprout-runtime", uds=str(self._containers.socket_path(sandbox_id))),
-            agent_id=agent_id,
-        )
-        sb._container_id = sandbox_id
-        return sb
+    def _handle(self, sandbox_id: str) -> Sandbox:
+        return Sandbox(_containers=self._containers, _container_id=sandbox_id)
 
 
 def _safe(name: str) -> str:

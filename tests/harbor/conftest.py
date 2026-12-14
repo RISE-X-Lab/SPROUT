@@ -1,7 +1,8 @@
-"""Fixtures for the tests of ``sprout.harbor``: environments on the fake podman, btrfs and runtimes."""
+"""Fixtures for the tests of ``sprout.harbor``: environments on the fake podman and btrfs."""
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from harbor.models.trial.paths import TrialPaths  # noqa: E402
 from sprout.harbor import PodmanEnvironment  # noqa: E402
 
 # The fixtures of a pool's fakes also serve an environment, which owns a pool.
-from tests.sprout_sandbox.conftest import podman_store, runtimes  # noqa: E402, F401
+from tests.sprout_sandbox.conftest import podman_store  # noqa: E402, F401
 from tests.support.tools import FakePodman  # noqa: E402
 
 IMAGE = "docker.io/library/python:3.11-slim"
@@ -32,10 +33,30 @@ AGENT_MOUNTS = log_mounts("verifier", "agent", "artifacts")
 VERIFIER_MOUNTS = log_mounts("verifier")
 
 
-def commands(runtimes: Any, environment: PodmanEnvironment) -> list[str]:  # noqa: F811
-    """The shell line of each command that the runtime of ``environment`` got, in order."""
-    bodies = runtimes.of(environment.sandbox.sandbox_id).bodies()
-    return [body["params"]["arguments"]["command"] for body in bodies if body["method"] == "tools/call"]
+def exec_calls(fake_podman: FakePodman, sandbox_id: str | None) -> list[dict[str, Any]]:
+    """Parsed ``podman exec --preserve-fds`` calls targeting ``sandbox_id``, in call order."""
+    parsed: list[dict[str, Any]] = []
+    for call in fake_podman.calls():
+        if call[:1] != ["exec"] or "--preserve-fds" not in call:
+            continue
+        marker = call.index("--preserve-fds")
+        if call[marker + 2] != sandbox_id:
+            continue
+        flags = call[1:marker]
+        user = flags[flags.index("-u") + 1] if "-u" in flags else None
+        cwd = flags[flags.index("-w") + 1] if "-w" in flags else None
+        env = dict(flags[i + 1].split("=", 1) for i, flag in enumerate(flags) if flag == "-e")
+        inner = call[-1]
+        shell_words = shlex.split(inner.split("exec 3>&-; exec ", 1)[1])
+        parsed.append(
+            {"user": user, "cwd": cwd, "env": env, "shell": shell_words[0], "command": shell_words[2]}
+        )
+    return parsed
+
+
+def commands(fake_podman: FakePodman, environment: PodmanEnvironment) -> list[str]:
+    """The shell command string of each ``podman exec`` that ``environment`` ran, in order."""
+    return [call["command"] for call in exec_calls(fake_podman, environment.sandbox.sandbox_id)]
 
 
 @pytest.fixture
@@ -43,8 +64,6 @@ def make_environment(
     tmp_path: Path,
     fake_podman: FakePodman,
     podman_store: Path,  # noqa: F811
-    fake_runtime_bin: Path,
-    runtimes: Any,  # noqa: F811
 ) -> Callable[..., PodmanEnvironment]:
     """A maker of environments on the fakes. ``files`` go into the task's environment directory."""
 
@@ -67,7 +86,7 @@ def make_environment(
             session_id,
             paths,
             EnvironmentConfig.model_validate({"docker_image": IMAGE} if config is None else config),
-            **{"store": podman_store, "runtime_bin": fake_runtime_bin, "mounts": AGENT_MOUNTS, **options},
+            **{"store": podman_store, "mounts": AGENT_MOUNTS, **options},
         )
 
     return make

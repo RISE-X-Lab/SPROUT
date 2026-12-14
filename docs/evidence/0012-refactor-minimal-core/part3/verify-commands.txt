@@ -1,0 +1,98 @@
+# ADR-0012 Part 3 Verification Command Log
+
+Code commit: `4cad49ebf48321fd3e18a0dc98b68d102688e0f4`
+
+## 1. Gates, full pytest suite (fast + live/slow), and Harbor upstream contracts
+
+Command:
+```bash
+./gate/run.sh && python3 -m pytest -q && python3 ops/contracts/ci_check.py --slot harbor
+```
+Exit code: `0`
+
+Output:
+```text
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 27 source files
+gate: pass  gate/checks/type_hints.py
+........................................................................ [ 14%]
+........................................................................ [ 28%]
+........................................................................ [ 43%]
+........................................................................ [ 57%]
+........................................................................ [ 71%]
+........................................................................ [ 86%]
+......................................................................   [100%]
+[...]
+502 passed, 5 warnings in 239.96s (0:03:59)
+
+== harbor ==
+  ok      harbor == 0.22.0
+[...]
+  ok      harbor.models.task.config.VerifierConfig field collect
+
+49 checks, 0 failures, 0 skipped
+```
+
+## 2. Live OpenHands SDK runner suite (`tests/harbor/test_openhands.py -m slow -v`)
+
+Command:
+```bash
+python3 -m pytest tests/harbor/test_openhands.py -m slow -v
+```
+Exit code: `0`
+
+Output:
+```text
+================= 10 passed, 20 deselected in 62.37s (0:01:02) =================
+```
+
+## 3. Unit tests for `podman_exec` (`tests/sprout_sandbox/test_podman_exec.py -v`)
+
+Command:
+```bash
+python3 -m pytest tests/sprout_sandbox/test_podman_exec.py -v
+```
+Exit code: `0`
+
+Output:
+```text
+============================== 19 passed in 0.91s ==============================
+```
+
+## 4. Real Podman / btrfs fake-fidelity check (`tests/support/test_fakes.py -m slow -v`)
+
+Command:
+```bash
+python3 -m pytest tests/support/test_fakes.py -m slow -v
+```
+Exit code: `0`
+
+Output:
+```text
+====================== 15 passed, 15 deselected in 3.11s =======================
+```
+
+## 5. Branch-target guard (C3) & PR #7 merge-conflict check
+
+Commands:
+```bash
+gh pr list --repo RISE-X-Lab/SPROUT --state all --base main --search "ADR-0012 in:title"
+git merge-tree --write-tree --no-messages origin/feat/0011-key-redaction-and-snapshot-race HEAD
+```
+Exit codes: `0`, `0`
+
+Output:
+```text
+no pull requests match your search in RISE-X-Lab/SPROUT
+14e0357379358bb3c5c2a1865104c2f77334a3e6
+```
+
+## 6. GitHub Actions CI on code commit `4cad49e`
+
+Run ID: `49182933897` (`CI` / `Python Tests`, no Go toolchain)
+Result: `completed` / `success`.

@@ -1,22 +1,21 @@
-"""``PodmanPool`` against the fake ``podman``, ``btrfs`` and ``findmnt``, with a fake runtime in each sandbox.
+"""``PodmanPool`` against the fake ``podman``, ``btrfs`` and ``findmnt``.
 
 The fakes record each command, so a test can check the exact command line that the pool sends, and
 the order of the commands across the tools. ``test_podman_live.py`` runs the pool against the real
-tools. ``conftest.py`` gives ``pool``: an online pool on ``podman_store`` whose runtimes answer.
+tools. ``conftest.py`` gives ``pool``: an online pool on ``podman_store``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import os
 from pathlib import Path
 
 import pytest
 
-from sprout_sandbox import HttpBackend, PodmanPool, Snapshot
+from sprout_sandbox import PodmanPool, Snapshot
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_cli import PodmanError
-from sprout_sandbox.podman_containers import PodmanContainers
-from tests.sprout_sandbox.fake_runtime import SocketWatcher
+from sprout_sandbox.podman_containers import KEEPALIVE_SCRIPT, PodmanContainers
 from tests.support.tools import recorded_sequence
 
 pytestmark = pytest.mark.anyio
@@ -93,32 +92,21 @@ def rootfs_left(sandbox_id: str, *, store: Path) -> str:
     )
 
 
-def touch_oom_marker(directory: Path) -> None:
-    """Do what conmon does in its working directory when the kernel OOM-kills a process of the container."""
-    (directory / "oom").touch()
-
-
 @pytest.fixture
-def oom_kills(podman_store: Path) -> Iterator[None]:
-    """A conmon stand-in that marks each sandbox of ``podman_store`` as OOM-killed, as soon as it appears."""
-    conmon = SocketWatcher(podman_store / "sockets", touch_oom_marker)
-    yield
-    conmon.close()
+def oom_kills(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mark each started sandbox as OOM-killed in its run directory, as conmon does."""
+    real_start = PodmanContainers.start
+
+    async def start_with_oom(self, sandbox_id, *args, **kwargs):
+        await real_start(self, sandbox_id, *args, **kwargs)
+        (self.run_dir / sandbox_id / "oom").touch()
+
+    monkeypatch.setattr(PodmanContainers, "start", start_with_oom)
 
 
-def test_a_pool_refuses_a_runtime_binary_that_does_not_exist(fake_podman, podman_store, tmp_path):
+def test_a_pool_refuses_a_store_that_does_not_exist(fake_podman, podman_store):
     with pytest.raises(ValueError) as raised:
-        PodmanPool(podman_store, tmp_path / "absent")
-
-    assert str(raised.value) == (
-        "runtime_bin does not exist: %s (cd runtime && go generate ./... && go build -o sprout-runtime .)"
-        % (tmp_path / "absent")
-    )
-
-
-def test_a_pool_refuses_a_store_that_does_not_exist(fake_podman, podman_store, fake_runtime_bin):
-    with pytest.raises(ValueError) as raised:
-        PodmanPool(podman_store / "absent", fake_runtime_bin)
+        PodmanPool(podman_store / "absent")
 
     assert str(raised.value) == (
         "store does not exist: %s (create one with sudo ops/btrfs_store.sh <mount point> <image file> <size>)"
@@ -137,11 +125,11 @@ def test_the_pool_offers_snapshots_cold_starts_uploads_and_downloads(pool):
     assert capabilities == (True, True, True, True)
 
 
-async def test_a_spawn_runs_the_runtime_on_the_rootfs_with_the_images_env_and_workdir_and_the_callers(
-    pool, fake_podman, podman_store, fake_runtime_bin
+async def test_a_spawn_runs_keepalive_on_the_rootfs_with_the_images_env_and_workdir_and_the_callers(
+    pool, fake_podman, podman_store
 ):
-    """The image's User is not passed: the runtime stays the container's root, so that the root steps
-    of a Harbor trial work on a non-root image. The harness drops to that user for each command."""
+    """The image's User is not passed: the container stays root for Harbor's root steps, and ``exec``
+    passes ``-u`` per command."""
     fake_podman.image_user("appuser")
 
     sandbox = await pool.spawn(IMAGE, env={"A": "1", "B": "x y"}, resources={"cpu": 2, "memory_mb": 4096})
@@ -149,15 +137,15 @@ async def test_a_spawn_runs_the_runtime_on_the_rootfs_with_the_images_env_and_wo
     sid = sandbox.sandbox_id
     assert the_call(fake_podman.calls(), "run") == [
         "run", "-d", "--name", sid, "--network", sid,
-        "--label", "sprout.managed=1", "--label", "sprout.store=%s" % podman_store,
-        "-v", "%s:/run/sprout" % (podman_store / "sockets" / sid),
-        "-v", "%s:/usr/local/bin/sprout-runtime:ro" % fake_runtime_bin,
-        "--entrypoint", "/usr/local/bin/sprout-runtime",
+        "--label", "sprout.managed=1",
+        "--label", "sprout.store=%s" % podman_store,
+        "--label", "sprout.pid=%d" % os.getpid(),
+        "--entrypoint", "/bin/sh",
         "-e", "PATH=/usr/local/bin:/usr/bin", "-e", "LANG=C.UTF-8", "-e", "FOO=a=b c",
         "-e", "A=1", "-e", "B=x y",
         "--workdir", "/testbed",
         "--cpus", "2", "--memory", "4096m",
-        "--rootfs", str(podman_store / "sandboxes" / sid), "--listen", "unix:/run/sprout/runtime.sock",
+        "--rootfs", str(podman_store / "sandboxes" / sid), "-c", KEEPALIVE_SCRIPT,
     ]  # fmt: skip
 
 
@@ -171,7 +159,10 @@ async def test_each_sandbox_gets_a_network_of_its_own_before_its_container_start
     calls = fake_podman.calls()
     network = [
         "network", "create", "--disable-dns", "--opt", "isolate=true",
-        "--label", "sprout.managed=1", "--label", "sprout.store=%s" % podman_store, sandbox.sandbox_id,
+        "--label", "sprout.managed=1",
+        "--label", "sprout.store=%s" % podman_store,
+        "--label", "sprout.pid=%d" % os.getpid(),
+        sandbox.sandbox_id,
     ]  # fmt: skip
     assert calls.index(network) < calls.index(the_call(calls, "run"))
 
@@ -193,30 +184,42 @@ async def test_the_sandbox_shape_becomes_podmans_cpu_and_memory_limits(
     assert shape_flags(the_call(fake_podman.calls(), "run")) == expected_flags
 
 
-async def test_a_spawn_returns_once_the_runtime_has_answered_its_tool_list(pool, runtimes):
-    """``podman run -d`` returns before the runtime listens. An earlier first call would fail to connect."""
+async def test_a_spawn_confirms_the_container_is_running(pool, fake_podman):
     sandbox = await pool.spawn(IMAGE)
 
-    assert runtimes.of(sandbox.sandbox_id).bodies() == [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}]
+    assert [
+        "inspect",
+        "--type",
+        "container",
+        "--format",
+        "{{.State.Status}} {{.State.ExitCode}}",
+        sandbox.sandbox_id,
+    ] in fake_podman.calls()
 
 
-async def test_a_call_through_a_sandbox_reaches_its_runtime_over_its_socket_as_its_agent(pool, runtimes):
-    sandbox = await pool.spawn(IMAGE, agent_id="main")
+async def test_exec_through_a_sandbox_runs_podman_exec_with_default_sh(pool, fake_podman):
+    sandbox = await pool.spawn(IMAGE)
+    before = len(fake_podman.calls())
 
-    await sandbox.call("shell", command="ls")
+    outcome = await pool.exec(sandbox, "ls")
 
-    assert runtimes.of(sandbox.sandbox_id).bodies()[-1]["params"] == {
-        "name": "shell",
-        "arguments": {"command": "ls"},
-        "agent_id": "main",
-    }
+    assert (outcome.stdout, outcome.exit_code) == ("ok", 0)
+    assert fake_podman.calls()[before:] == [
+        [
+            "exec",
+            "--preserve-fds",
+            "1",
+            sandbox.sandbox_id,
+            "/bin/sh",
+            "-c",
+            'printf "%s\\n" "$$" >&3; exec 3>&-; exec /bin/sh -c ls',
+        ]
+    ]
 
 
-async def test_an_offline_sandbox_is_created_and_disconnected_before_it_starts(
-    fake_podman, podman_store, fake_runtime_bin, runtimes
-):
+async def test_an_offline_sandbox_is_created_and_disconnected_before_it_starts(fake_podman, podman_store):
     """``run`` would give the container its network for an instant. Its first command must run offline."""
-    pool = PodmanPool(podman_store, fake_runtime_bin, allow_internet=False)
+    pool = PodmanPool(podman_store, allow_internet=False)
 
     sandbox = await pool.spawn(IMAGE)
 
@@ -230,11 +233,9 @@ async def test_an_offline_sandbox_is_created_and_disconnected_before_it_starts(
     "allow_internet, container_commands",
     [pytest.param(None, {"run"}, id="online"), pytest.param(False, {"create", "start"}, id="offline")],
 )
-async def test_podman_runs_from_the_store_and_a_container_starts_from_its_socket_directory(
+async def test_podman_runs_from_the_store_and_a_container_starts_from_its_run_directory(
     fake_podman,
     podman_store,
-    fake_runtime_bin,
-    runtimes,
     tmp_path,
     monkeypatch,
     allow_internet,
@@ -243,14 +244,14 @@ async def test_podman_runs_from_the_store_and_a_container_starts_from_its_socket
     """conmon writes its ``oom`` marker into the directory that podman runs from. No podman command runs
     from the caller's directory, which can be a source checkout."""
     monkeypatch.chdir(tmp_path)
-    pool = PodmanPool(podman_store, fake_runtime_bin, allow_internet=allow_internet)
+    pool = PodmanPool(podman_store, allow_internet=allow_internet)
     await pool.prepare(IMAGE)
     before = len(fake_podman.cwds())
 
     sandbox = await pool.spawn(IMAGE)
 
     spawned = fake_podman.cwds()[before:]
-    assert cwds_of(spawned, container_commands) == {str(podman_store / "sockets" / sandbox.sandbox_id)}
+    assert cwds_of(spawned, container_commands) == {str(podman_store / "run" / sandbox.sandbox_id)}
     assert cwds_except(spawned, container_commands) == {str(podman_store)}
 
 
@@ -261,56 +262,41 @@ async def test_a_spawn_without_an_image_or_a_snapshot_is_refused(pool, fake_podm
     assert fake_podman.calls() == []
 
 
-async def test_a_runtime_that_exits_before_answering_fails_the_spawn_at_once_with_its_state_and_logs(
-    fake_podman, podman_store, fake_runtime_bin
+async def test_a_container_that_exits_immediately_fails_the_spawn_with_its_state_and_logs(
+    fake_podman, podman_store
 ):
-    """A runtime that cannot start, such as one linked to glibc in a musl image, fails the spawn at once."""
     fake_podman.container_state("exited 127")
-    pool = PodmanPool(podman_store, fake_runtime_bin)
+    pool = PodmanPool(podman_store)
 
     with pytest.raises(PodmanError) as raised:
         await pool.spawn(IMAGE)
 
     [sid] = run_sandbox_ids(fake_podman.calls())
     assert str(raised.value) == (
-        "runtime in %s exited before answering; container exited (exit 127); logs: fake logs" % sid
+        "container %s is not running; container exited (exit 127); logs: fake logs" % sid
     )
 
 
-async def test_a_runtime_killed_for_memory_fails_the_spawn_and_the_error_says_so(
-    fake_podman, podman_store, fake_runtime_bin, oom_kills
+async def test_a_container_killed_for_memory_fails_the_spawn_and_the_error_says_so(
+    fake_podman, podman_store, oom_kills
 ):
     fake_podman.container_state("exited 137")
-    pool = PodmanPool(podman_store, fake_runtime_bin)
+    pool = PodmanPool(podman_store)
 
     with pytest.raises(PodmanError) as raised:
         await pool.spawn(IMAGE)
 
     [sid] = run_sandbox_ids(fake_podman.calls())
     assert str(raised.value) == (
-        "runtime in %s exited before answering; container exited (exit 137); "
+        "container %s is not running; container exited (exit 137); "
         "a process in it was OOM-killed (conmon's oom marker); logs: fake logs" % sid
     )
 
 
-async def test_a_runtime_that_never_answers_fails_the_spawn_after_the_deadline(
-    fake_podman, podman_store, fake_runtime_bin, monkeypatch
-):
-    monkeypatch.setattr(PodmanContainers, "READY_TIMEOUT_S", 0.3)
-    pool = PodmanPool(podman_store, fake_runtime_bin)
-
-    with pytest.raises(
-        PodmanError, match=r"did not answer within 0 s \(.+\); container running \(exit 0\); logs: fake logs$"
-    ):
-        await pool.spawn(IMAGE)
-
-
-async def test_a_failed_spawn_leaves_no_container_network_rootfs_or_socket_directory(
-    fake_podman, podman_store, fake_runtime_bin
-):
+async def test_a_failed_spawn_leaves_no_container_network_rootfs_or_run_directory(fake_podman, podman_store):
     """The caller gets only the exception, and cannot reach the sandbox to destroy it."""
     fake_podman.container_state("exited 127")
-    pool = PodmanPool(podman_store, fake_runtime_bin)
+    pool = PodmanPool(podman_store)
 
     with pytest.raises(PodmanError):
         await pool.spawn(IMAGE)
@@ -318,30 +304,20 @@ async def test_a_failed_spawn_leaves_no_container_network_rootfs_or_socket_direc
     [sid] = run_sandbox_ids(fake_podman.calls())
     assert ["rm", "-f", sid] in fake_podman.calls()
     assert fake_podman.networks() == {}
-    assert names_in(podman_store / "sandboxes") == names_in(podman_store / "sockets") == []
+    assert names_in(podman_store / "sandboxes") == names_in(podman_store / "run") == []
     assert pool.list() == []
 
 
-def test_the_runtime_socket_of_a_sandbox_is_in_the_sockets_directory_of_the_store(
-    fake_podman, podman_store, fake_runtime_bin
-):
-    pool = PodmanPool(podman_store, fake_runtime_bin)
+def test_the_run_directory_of_a_pool_defaults_to_run_under_the_store(fake_podman, podman_store):
+    pool = PodmanPool(podman_store)
 
-    sandbox = pool.attach(SANDBOX_ID)
-
-    assert isinstance(sandbox.backend, HttpBackend)
-    assert sandbox.backend.uds == str(podman_store / "sockets" / SANDBOX_ID / "runtime.sock")
+    assert pool.run_dir == podman_store / "run"
 
 
-def test_a_pool_given_a_socket_directory_puts_the_runtime_socket_of_each_sandbox_there(
-    fake_podman, podman_store, fake_runtime_bin, tmp_path
-):
-    pool = PodmanPool(podman_store, fake_runtime_bin, socket_dir=tmp_path / "sockets")
+def test_a_pool_given_a_run_directory_uses_it(fake_podman, podman_store, tmp_path):
+    pool = PodmanPool(podman_store, run_dir=tmp_path / "run")
 
-    sandbox = pool.attach(SANDBOX_ID)
-
-    assert isinstance(sandbox.backend, HttpBackend)
-    assert sandbox.backend.uds == str(tmp_path / "sockets" / SANDBOX_ID / "runtime.sock")
+    assert pool.run_dir == (tmp_path / "run").resolve()
 
 
 async def test_snapshots_of_a_sandbox_are_disk_only_and_numbered_in_order(pool):
@@ -487,13 +463,13 @@ async def test_a_bare_name_that_is_not_a_snapshot_of_the_store_is_a_docker_image
 
 
 async def test_a_branch_and_an_attached_sandbox_report_the_image_config_of_their_line(
-    pool, fake_podman, podman_store, fake_runtime_bin
+    pool, fake_podman, podman_store
 ):
     """The commands of a branch and of a kept sandbox run as the image's User, with its Env and WorkingDir."""
     fake_podman.image_user("appuser")
     parent = await pool.spawn(IMAGE)
     branch = await pool.spawn((await pool.snapshot(parent)).id)
-    kept = PodmanPool(podman_store, fake_runtime_bin).attach(branch.sandbox_id)
+    kept = PodmanPool(podman_store).attach(branch.sandbox_id)
     before = len(fake_podman.calls())
 
     configs = [pool.image_config(parent), pool.image_config(branch), pool.image_config(kept)]
@@ -519,9 +495,9 @@ async def test_a_deleted_snapshot_is_gone_and_a_sandbox_spawned_from_it_keeps_it
     [pytest.param(None, True, id="online"), pytest.param(False, False, id="offline")],
 )
 async def test_setting_the_network_that_a_sandbox_already_has_runs_no_command(
-    fake_podman, podman_store, fake_runtime_bin, runtimes, allow_internet, allow
+    fake_podman, podman_store, allow_internet, allow
 ):
-    pool = PodmanPool(podman_store, fake_runtime_bin, allow_internet=allow_internet)
+    pool = PodmanPool(podman_store, allow_internet=allow_internet)
     sandbox = await pool.spawn(IMAGE)
     before = len(fake_podman.calls())
 
@@ -549,9 +525,9 @@ async def test_setting_the_network_disconnects_and_reconnects_the_sandboxs_own_n
     [pytest.param(None, False, id="is-not-connected"), pytest.param(False, True, id="already-connected")],
 )
 async def test_a_refusal_of_podman_because_the_network_is_already_so_counts_as_done(
-    fake_podman, podman_store, fake_runtime_bin, runtimes, allow_internet, allow
+    fake_podman, podman_store, allow_internet, allow
 ):
-    pool = PodmanPool(podman_store, fake_runtime_bin, allow_internet=allow_internet)
+    pool = PodmanPool(podman_store, allow_internet=allow_internet)
     sandbox = await pool.spawn(IMAGE)
     fake_podman.refuse_network_changes()
     await pool.set_network(sandbox, allow)
@@ -600,14 +576,14 @@ async def test_a_destroy_removes_the_container_first_then_its_network_and_its_ro
     ]
 
 
-async def test_a_destroyed_sandbox_leaves_no_rootfs_socket_directory_or_network_and_its_handle_names_none(
+async def test_a_destroyed_sandbox_leaves_no_rootfs_run_directory_or_network_and_its_handle_names_none(
     pool, fake_podman, podman_store
 ):
     sandbox = await pool.spawn(IMAGE)
 
     await pool.destroy(sandbox)
 
-    assert names_in(podman_store / "sandboxes") == names_in(podman_store / "sockets") == []
+    assert names_in(podman_store / "sandboxes") == names_in(podman_store / "run") == []
     assert fake_podman.networks() == {}
     assert (pool.list(), sandbox.sandbox_id) == ([], None)
 
@@ -706,7 +682,7 @@ async def test_a_teardown_that_fails_half_way_drops_the_handle_and_names_what_is
 
     assert str(raised.value) == expected.format(sid=sid, rootfs=rootfs, store=podman_store)
     assert (sid in fake_podman.networks(), rootfs.is_dir()) == (network_left, rootfs_left)
-    assert (pool.list(), sandbox.sandbox_id, names_in(podman_store / "sockets")) == ([], None, [])
+    assert (pool.list(), sandbox.sandbox_id, names_in(podman_store / "run")) == ([], None, [])
 
 
 async def test_closing_a_pool_tries_every_sandbox_and_names_each_leftover(pool, fake_btrfs, podman_store):
@@ -735,29 +711,25 @@ async def test_a_forgotten_sandbox_keeps_running_when_the_pool_closes(pool, fake
 
     assert fake_podman.calls()[before:][0] == ["rm", "-f", other_id]
     assert ["rm", "-f", kept_id] not in fake_podman.calls()
-    assert (names_in(podman_store / "sandboxes"), names_in(podman_store / "sockets")) == (
+    assert (names_in(podman_store / "sandboxes"), names_in(podman_store / "run")) == (
         [kept_id, kept_id + ".json"],
         [kept_id],
     )
     assert (kept.sandbox_id, pool.list()) == (None, [])
 
 
-async def test_a_destroy_skips_a_sandbox_that_the_pool_does_not_hold(
-    pool, fake_podman, podman_store, fake_runtime_bin
-):
-    foreign = PodmanPool(podman_store, fake_runtime_bin).attach(SANDBOX_ID)
+async def test_a_destroy_skips_a_sandbox_that_the_pool_does_not_hold(pool, fake_podman, podman_store):
+    foreign = PodmanPool(podman_store).attach(SANDBOX_ID)
 
     await pool.destroy(foreign)
 
     assert (fake_podman.calls(), foreign.sandbox_id) == ([], SANDBOX_ID)
 
 
-async def test_a_sandbox_attached_by_id_is_destroyed_like_the_pools_own(
-    pool, fake_podman, podman_store, fake_runtime_bin
-):
+async def test_a_sandbox_attached_by_id_is_destroyed_like_the_pools_own(pool, fake_podman, podman_store):
     """The grade of a kept sandbox attaches to it in another process, and destroys it after the verifier."""
     sandbox = await pool.spawn(IMAGE)
-    grader = PodmanPool(podman_store, fake_runtime_bin)
+    grader = PodmanPool(podman_store)
     kept = grader.attach(sandbox.sandbox_id)
 
     await grader.destroy(kept)
@@ -766,19 +738,25 @@ async def test_a_sandbox_attached_by_id_is_destroyed_like_the_pools_own(
     assert (names_in(podman_store / "sandboxes"), grader.list(), kept.sandbox_id) == ([], [], None)
 
 
-async def test_a_call_through_an_attached_sandbox_reaches_its_runtime_as_the_attaching_agent(
-    pool, runtimes, podman_store, fake_runtime_bin
-):
+async def test_exec_through_an_attached_sandbox_targets_its_container(pool, fake_podman, podman_store):
     sandbox = await pool.spawn(IMAGE)
-    kept = PodmanPool(podman_store, fake_runtime_bin).attach(sandbox.sandbox_id, agent_id="grader")
+    kept = PodmanPool(podman_store).attach(sandbox.sandbox_id)
+    before = len(fake_podman.calls())
 
-    await kept.call("shell", command="bash /tests/test.sh")
+    outcome = await kept.exec("bash /tests/test.sh", shell="/bin/bash")
 
-    assert runtimes.of(sandbox.sandbox_id).bodies()[-1]["params"] == {
-        "name": "shell",
-        "arguments": {"command": "bash /tests/test.sh"},
-        "agent_id": "grader",
-    }
+    assert (outcome.stdout, outcome.exit_code) == ("ok", 0)
+    assert fake_podman.calls()[before:] == [
+        [
+            "exec",
+            "--preserve-fds",
+            "1",
+            sandbox.sandbox_id,
+            "/bin/sh",
+            "-c",
+            'printf "%s\\n" "$$" >&3; exec 3>&-; exec /bin/bash -c \'bash /tests/test.sh\'',
+        ]
+    ]
 
 
 async def test_destroying_one_sandbox_keeps_the_network_of_another(pool, fake_podman):
@@ -790,10 +768,8 @@ async def test_destroying_one_sandbox_keeps_the_network_of_another(pool, fake_po
     assert list(fake_podman.networks()) == [second_id]
 
 
-async def test_host_files_go_in_and_out_with_podman_cp_and_not_through_the_runtime(
-    pool, fake_podman, tmp_path
-):
-    """The tool surface cannot carry a binary fixture of several megabytes."""
+async def test_host_files_go_in_and_out_with_podman_cp(pool, fake_podman, tmp_path):
+    """Large binary fixtures copy directly through ``podman cp``."""
     sandbox = await pool.spawn(IMAGE)
     sid = sandbox.sandbox_id
 

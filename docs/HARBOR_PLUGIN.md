@@ -19,7 +19,7 @@ from such a step, or if you change the podman sandbox or the Harbor pin.
 You need these things:
 
 - Sprout with the `harbor` extra: `pip install -e '.[harbor]'`
-- podman, a btrfs store and `runtime/sprout-runtime` ([set up the host](../README.md#1-set-up-the-host))
+- podman and a btrfs store ([set up the host](../README.md#1-set-up-the-host))
 - a Harbor task with a prebuilt `docker_image` and a network in its agent phase
 - a model that OpenHands calls through the OpenAI Chat Completions API
   (`/v1/chat/completions`), and a provider with that endpoint
@@ -147,7 +147,6 @@ Give each option as `--environment-kwarg <name>=<value>`, or in the `kwargs` of 
 | Keyword | Default | What it gives |
 |---|---|---|
 | `store` | `$SPROUT_PODMAN_STORE`, else `~/sprout-btrfs` | the btrfs directory that `ops/btrfs_store.sh` made |
-| `runtime_bin` | `runtime/sprout-runtime` of the checkout | the runtime binary. Each container gets it at `/usr/local/bin/sprout-runtime`. |
 | `snapshot`, `source_run_id`, `source_step` | none | the step to start from ([a resume](#start-a-trial-from-a-step)) |
 | `podman_bin` | the first of these: `$SPROUT_PODMAN_BIN`, the podman that `ops/setup_podman.sh` installed, `podman` on `PATH` | the podman binary |
 
@@ -177,7 +176,7 @@ After the start, the environment answers Harbor's calls as follows:
 | Harbor's call | What the environment does |
 |---|---|
 | `exec` | It runs the command with bash, in Harbor's `cwd`, else the task's `workdir`, else the image's `WorkingDir`. It runs as the user that Harbor names, else as the image's `User`, with that user's `HOME`. |
-| `exec`, the result | It returns the exit code and both streams, each at most 16 MiB. A timeout raises `TimeoutError`. A command without an exit code raises `RuntimeError`. |
+| `exec`, the result | It returns the exit code and both streams, each at most 16 MiB. A timeout raises `TimeoutError`. A dead container raises `PodmanError`. |
 | `upload_file`, `upload_dir`, `download_file`, `download_dir` | It copies the files. An uploaded directory belongs to root. |
 | a phase network policy | It connects the running container to its network, or disconnects it. |
 | `stop` | With `delete`, it destroys the container. Without `delete`, it leaves the container running. `sprout.run.reap.PodmanClient` or a person removes it later. |
@@ -208,7 +207,7 @@ process for every network, and it reloads on each change of membership. Without 
 the network of another.
 
 The pool names each network after its sandbox. Each network and each container carries the
-labels `sprout.managed=1` and `sprout.store=<store>`. The pool creates an offline sandbox,
+labels `sprout.managed=1`, `sprout.store=<store>` and `sprout.pid=<pid>`. The pool creates an offline sandbox,
 disconnects it and only then starts it, so that its first command already runs offline.
 
 ## Admission limits
@@ -279,12 +278,11 @@ The large tests of step 3 are marked `slow`. They need these things:
 - Harbor, from the `harbor` extra
 - podman
 - `btrfs-progs`
-- the runtime binary `runtime/sprout-runtime`
 - a btrfs store at `SPROUT_PODMAN_STORE` (default `~/sprout-btrfs`)
 - access to PyPI, because Harbor installs `openhands-sdk` in the sandbox
 
 `tests/harbor/test_openhands.py` needs only Harbor and PyPI. `tests/harbor/test_live.py` skips with
-a reason when one of the first five is missing. It also skips when the store is in use: when it
+a reason when one of the first four is missing. It also skips when the store is in use: when it
 has a live sandbox, or when a container with the label `sprout.managed=1` exists. A large test
 removes each container, network and subvolume that appears while it runs.
 

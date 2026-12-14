@@ -1,28 +1,28 @@
 """Helpers for the large tests on the real podman, btrfs-progs and btrfs store of this host.
 
-``Leftovers`` takes stock of a store and of podman, and removes what appeared after the stock was
-taken: the containers, networks, sandboxes and snapshots that a failed test left. ``shell`` and
-``checked`` run a command through a sandbox's runtime.
+``Leftovers`` takes stock of a store and of podman, and ``remove_leftovers`` removes what appeared
+after the stock was taken: the containers, networks, sandboxes and snapshots that a failed test
+left. Run live tests alone while no other experiment uses the store. ``shell`` and ``checked`` run
+a command in a sandbox through ``podman exec``.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from sprout.run.reap import PodmanClient
 from sprout_sandbox import BtrfsStore, Sandbox
 from sprout_sandbox.podman_cli import default_podman_bin
+from sprout_sandbox.podman_containers import MANAGED_LABEL, PID_LABEL, STORE_LABEL, PodmanContainers
 from sprout_sandbox.podman_images import image_info
-from tests.support.live import sandbox_networks
 
 #: The image of most large tests. The first run pulls it and extracts its base, which stays in the store.
 LIVE_IMAGE = "docker.io/library/python:3.11-slim"
-#: How a large test that needs the runtime binary skips when it is not built.
-NO_RUNTIME = "needs runtime/sprout-runtime (cd runtime && go generate ./... && go build -o sprout-runtime .)"
 
 
 def podman(*args: str, stdin: str | None = None) -> str:
@@ -33,9 +33,54 @@ def podman(*args: str, stdin: str | None = None) -> str:
     return completed.stdout
 
 
-def all_containers() -> set[str]:
-    """The id of every container of this user, sprout-managed or not, so that an unlabeled leak counts too."""
-    return set(podman("ps", "-a", "--no-trunc", "-q").split())
+def _store_containers(store: Path) -> list[tuple[str, str | None]]:
+    """``(name, pid_label)`` for every sprout-managed container associated with ``store``."""
+    raw = podman(
+        "ps",
+        "-a",
+        "--filter",
+        "label=" + MANAGED_LABEL,
+        "--filter",
+        "label=%s=%s" % (STORE_LABEL, store.resolve()),
+        "--format",
+        "json",
+    )
+    items = json.loads(raw or "[]")
+    found: list[tuple[str, str | None]] = []
+    for item in items if isinstance(items, list) else []:
+        names = item.get("Names") or []
+        if names:
+            found.append((names[0], (item.get("Labels") or {}).get(PID_LABEL)))
+    return found
+
+
+def owned_containers(store: Path, pids: Collection[int]) -> set[str]:
+    """Names of sprout-managed containers on ``store`` whose ``sprout.pid`` is in ``pids``."""
+    wanted = {str(pid) for pid in pids}
+    return {name for name, pid in _store_containers(store) if pid in wanted}
+
+
+def owned_networks(store: Path, pids: Collection[int]) -> set[str]:
+    """Names of sprout-managed networks on ``store`` whose ``sprout.pid`` is in ``pids``."""
+    wanted = {str(pid) for pid in pids}
+    raw = podman(
+        "network",
+        "ls",
+        "--filter",
+        "label=" + MANAGED_LABEL,
+        "--filter",
+        "label=%s=%s" % (STORE_LABEL, store.resolve()),
+        "--format",
+        "json",
+    )
+    items = json.loads(raw or "[]")
+    found: set[str] = set()
+    for item in items if isinstance(items, list) else []:
+        name = item.get("name")
+        pid = (item.get("labels") or {}).get(PID_LABEL)
+        if name and pid in wanted:
+            found.add(name)
+    return found
 
 
 def entries(directory: Path) -> set[str]:
@@ -45,22 +90,23 @@ def entries(directory: Path) -> set[str]:
 
 @dataclass(frozen=True)
 class Leftovers:
-    """What exists now: the containers, the sandbox networks, and the sandboxes, snapshots and sockets."""
+    """What exists now for this test: owned containers and networks, plus store directories."""
 
     containers: frozenset[str]
     networks: frozenset[str]
     sandboxes: frozenset[str]
     snapshots: frozenset[str]
-    sockets: frozenset[str]
+    runs: frozenset[str]
 
     @classmethod
-    def now(cls, store: Path) -> Leftovers:
+    def now(cls, store: Path, *, pids: Collection[int] | None = None) -> Leftovers:
+        owner_pids = (os.getpid(),) if pids is None else tuple(pids)
         return cls(
-            containers=frozenset(all_containers()),
-            networks=frozenset(sandbox_networks()),
+            containers=frozenset(owned_containers(store, owner_pids)),
+            networks=frozenset(owned_networks(store, owner_pids)),
             sandboxes=frozenset(entries(store / "sandboxes")),
             snapshots=frozenset(entries(store / "snapshots")),
-            sockets=frozenset(entries(store / "sockets")),
+            runs=frozenset(entries(store / "run")),
         )
 
     def appeared_since(self, earlier: Leftovers) -> Leftovers:
@@ -70,45 +116,57 @@ class Leftovers:
             networks=self.networks - earlier.networks,
             sandboxes=self.sandboxes - earlier.sandboxes,
             snapshots=self.snapshots - earlier.snapshots,
-            sockets=self.sockets - earlier.sockets,
+            runs=self.runs - earlier.runs,
         )
 
 
 def nothing() -> Leftovers:
-    """No container, network, sandbox, snapshot or socket directory."""
+    """No container, network, sandbox, snapshot or run directory."""
     empty: frozenset[str] = frozenset()
-    return Leftovers(containers=empty, networks=empty, sandboxes=empty, snapshots=empty, sockets=empty)
+    return Leftovers(containers=empty, networks=empty, sandboxes=empty, snapshots=empty, runs=empty)
 
 
-async def remove_leftovers(store: Path, earlier: Leftovers) -> None:
-    """Remove each container, network, sandbox and snapshot that appeared in ``store`` after ``earlier``."""
-    appeared = Leftovers.now(store).appeared_since(earlier)
-    for container in appeared.containers:
-        subprocess.run([default_podman_bin(), "rm", "-f", container], capture_output=True, timeout=120)
-    for sandbox_id in appeared.sandboxes | appeared.networks:
-        PodmanClient(stores=[str(store)]).delete_sandbox(sandbox_id.removesuffix(".json"))
+async def remove_leftovers(store: Path, earlier: Leftovers, *, pids: Collection[int] | None = None) -> None:
+    """Remove owned containers and networks, and sandboxes and snapshots that appeared after ``earlier``."""
+    owner_pids = (os.getpid(),) if pids is None else tuple(pids)
+    wanted = {str(pid) for pid in owner_pids}
+    appeared = Leftovers.now(store, pids=owner_pids).appeared_since(earlier)
+    foreign_sandboxes = {name for name, pid in _store_containers(store) if pid not in wanted}
+    own_sandboxes = {
+        entry.removesuffix(".json")
+        for entry in appeared.sandboxes
+        if entry.removesuffix(".json") not in foreign_sandboxes
+    }
     btrfs_store = BtrfsStore(store)
-    for snapshot_id in appeared.snapshots:
-        if not snapshot_id.endswith(".json") and (store / "snapshots" / snapshot_id).is_dir():
+    containers = PodmanContainers(btrfs_store, default_podman_bin(), store / "run", 120.0)
+    for sandbox_id in sorted(appeared.containers | appeared.networks | own_sandboxes):
+        await containers.discard(sandbox_id)
+    for snapshot_id in sorted(appeared.snapshots):
+        if snapshot_id.endswith(".json"):
+            continue
+        if any(snapshot_id.startswith(foreign + "-") for foreign in foreign_sandboxes):
+            continue
+        if (store / "snapshots" / snapshot_id).is_dir():
             await btrfs_store.delete_snapshot(snapshot_id)
 
 
 async def shell(sandbox: Sandbox, command: str) -> tuple[str, int]:
-    """The stdout and the exit code of ``command``, run through the sandbox's runtime."""
-    result = await sandbox.call("shell", command=command, timeout=30)
-    # A plain success carries bare stdout and no outcome.
-    if result.exit_code is None and not result.running and not result.is_error:
-        return result.output, 0
-    return result.stdout or "", -1 if result.exit_code is None else result.exit_code
+    """The stdout and the exit code of ``command``, run in ``sandbox`` via ``podman exec``."""
+    outcome = await sandbox.exec(command, timeout=30)
+    assert not outcome.timed_out, command
+    return outcome.stdout, outcome.exit_code
 
 
 async def checked(sandbox: Sandbox, command: str) -> str:
-    """The stdout of ``command``, stripped. Raises ``AssertionError`` with the stderr unless it exits 0."""
-    result = await sandbox.call("shell", command=command, timeout=30)
-    if result.exit_code is None and not result.running and not result.is_error:
-        return result.output.strip()
-    assert result.exit_code == 0, (command, result.exit_code, result.stdout, result.stderr)
-    return (result.stdout or "").strip()
+    """The stdout of ``command``, stripped. Raises ``AssertionError`` with stderr unless it exits 0."""
+    outcome = await sandbox.exec(command, timeout=30)
+    assert not outcome.timed_out and outcome.exit_code == 0, (
+        command,
+        outcome.exit_code,
+        outcome.stdout,
+        outcome.stderr,
+    )
+    return outcome.stdout.strip()
 
 
 async def image_id(image: str) -> str:

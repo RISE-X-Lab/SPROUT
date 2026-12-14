@@ -1,7 +1,7 @@
 """Reclaim Podman sandboxes that outlived their run. Snapshots are never reclaimed here.
 
 :class:`PodmanClient` lists every managed container, network and rootfs subvolume without a pool,
-and removes a sandbox's traces in teardown order: container, network, rootfs, socket directory.
+and removes a sandbox's traces in teardown order: container, network, rootfs, run directory.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any
 
 from sprout_sandbox.btrfs_store import BtrfsStore
 from sprout_sandbox.podman_cli import default_podman_bin
-from sprout_sandbox.podman_containers import MANAGED_LABEL, SOCKET_MOUNT, STORE_LABEL
+from sprout_sandbox.podman_containers import MANAGED_LABEL, PID_LABEL, STORE_LABEL
 
 _DURATION = re.compile(r"^(\d+(?:\.\d+)?)\s*([smhd])$")
 
@@ -54,12 +54,20 @@ def _pid_alive(pid: int | None) -> bool:
         return True  # a pid value that is not a number
 
 
-class PodmanClient:
-    """The podman backend's sandboxes, listed and removed without a pool or a runtime binary.
+def _parse_pid(value: object) -> int | None:
+    """Parse a positive integer PID from a container or network label, or return ``None``."""
+    if isinstance(value, str) and value.isdigit():
+        parsed = int(value)
+        return parsed if parsed > 0 else None
+    return None
 
-    A sandbox is a container, a network, a rootfs subvolume and a socket directory. The client
-    finds them when the container is gone too: a rootfs in one of ``stores``, a network by the
-    pool's labels. A host without podman has nothing to list."""
+
+class PodmanClient:
+    """The podman backend's sandboxes, listed and removed without a pool.
+
+    A sandbox is a container, a network, a rootfs subvolume and a run directory. The client finds
+    them when the container is gone too: a rootfs in one of ``stores``, a network by the pool's
+    labels. A host without podman has nothing to list."""
 
     def __init__(self, podman_bin: str | None = None, stores: Iterable[str] = ()) -> None:
         self.podman_bin = podman_bin or default_podman_bin()
@@ -78,13 +86,28 @@ class PodmanClient:
         return completed.stdout
 
     def list_sandboxes(self) -> list[dict[str, Any]]:
-        """Every managed container, every rootfs in a known store, and every sandbox network.
+        """Every managed container, every sandbox network, and every rootfs in a known store.
 
-        A rootfs or a network appears only when no container of the same name is listed."""
+        A network appears only when no container of the same name is listed, and a rootfs
+        appears only when neither its container nor its network is listed."""
         result = self._containers()
         seen = {item["id"] for item in result}
-        # A rootfs whose container is gone (a destroy that failed after ``podman rm -f``, or a
-        # removal by hand) has no label to find it by, so each known store is searched.
+        # A network left without its container keeps the pool's labels (including ``sprout.pid``
+        # and ``sprout.store``), so list networks before unlabeled rootfs directories.
+        for network in self._networks():
+            if network["name"] not in seen:
+                seen.add(network["name"])
+                created = _parse_ts(network["created"])
+                result.append(
+                    {
+                        "id": network["name"],
+                        "created_at": created.isoformat() if created else None,
+                        "names": [],
+                        "pid": network["pid"],
+                    }
+                )
+        # A rootfs whose container and network are both gone has no label to find it by, so each
+        # known store is searched.
         for store in self.stores:
             directory = Path(store) / "sandboxes"
             if not directory.is_dir():
@@ -98,39 +121,32 @@ class PodmanClient:
                         "id": rootfs.name,
                         "created_at": datetime.fromtimestamp(rootfs.stat().st_mtime, tz=UTC).isoformat(),
                         "names": [],
-                    }
-                )
-        # A network left without its container keeps the pool's labels. Its store label lets
-        # ``delete_sandbox`` find the rootfs with no store given.
-        for network in self._networks():
-            if network["name"] not in seen:
-                seen.add(network["name"])
-                created = _parse_ts(network["created"])
-                result.append(
-                    {
-                        "id": network["name"],
-                        "created_at": created.isoformat() if created else None,
-                        "names": [],
+                        "pid": None,
                     }
                 )
         return result
 
     def _networks(self) -> list[dict[str, Any]]:
-        """The sandbox networks podman holds -- name, the store its label names, creation time."""
+        """The sandbox networks podman holds -- name, store, owner pid, creation time."""
         raw = self._podman("network", "ls", "--filter", "label=" + MANAGED_LABEL, "--format", "json")
         try:
             items = json.loads(raw or "[]")
         except ValueError:
             return []
-        return [
-            {
-                "name": item["name"],
-                "store": (item.get("labels") or {}).get(STORE_LABEL),
-                "created": item.get("created"),
-            }
-            for item in (items if isinstance(items, list) else [])
-            if isinstance(item, dict) and item.get("name")
-        ]
+        result: list[dict[str, Any]] = []
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict) or not item.get("name"):
+                continue
+            labels = item.get("labels") or {}
+            result.append(
+                {
+                    "name": item["name"],
+                    "store": labels.get(STORE_LABEL),
+                    "pid": _parse_pid(labels.get(PID_LABEL)),
+                    "created": item.get("created"),
+                }
+            )
+        return result
 
     def _containers(self) -> list[dict[str, Any]]:
         raw = self._podman("ps", "-a", "--filter", "label=" + MANAGED_LABEL, "--format", "json")
@@ -144,6 +160,7 @@ class PodmanClient:
             if not names:
                 continue
             created = item.get("Created")
+            labels = item.get("Labels") or {}
             result.append(
                 {
                     "id": names[0],
@@ -155,6 +172,7 @@ class PodmanClient:
                     # The pool names every container here, so none is a
                     # deliberately named artifact.
                     "names": [],
+                    "pid": _parse_pid(labels.get(PID_LABEL)),
                 }
             )
         return result
@@ -185,7 +203,7 @@ class PodmanClient:
         return found
 
     def delete_sandbox(self, sandbox_id: str) -> bool:
-        """Remove the sandbox's container, network, rootfs and socket directory.
+        """Remove the sandbox's container, network, rootfs and run directory.
 
         True if the container, the network and the rootfs are gone afterwards."""
         raw = self._podman("inspect", "--type", "container", "--format", "json", sandbox_id)
@@ -193,7 +211,7 @@ class PodmanClient:
             if any(item["id"] == sandbox_id for item in self._containers()):
                 return False  # still listed but not inspectable: not reclaimed, and not claimed to be
             # No container is left. The rootfs can be in a known store or in the store that the
-            # network's label names, and the socket directory is where the pool puts it by default.
+            # network's label names, and the run directory is under <store>/run/<sandbox_id>.
             known = sorted(
                 set(self.stores)
                 | {
@@ -204,23 +222,19 @@ class PodmanClient:
             )
             stores = [store for store in known if (Path(store) / "sandboxes" / sandbox_id).is_dir()]
             return self._discard_traces(
-                sandbox_id, stores, [str(Path(store) / "sockets" / sandbox_id) for store in known]
+                sandbox_id, stores, [str(Path(store) / "run" / sandbox_id) for store in known]
             )
-        # The container's store label and socket mount name the rest of the sandbox. Removal then
-        # follows the pool's own teardown order: container, network, rootfs, socket directory.
+        # The container's store label locates the rest of the sandbox. Removal then follows the
+        # pool's own teardown order: container, network, rootfs, run directory.
         [info] = json.loads(raw)
         store = ((info.get("Config") or {}).get("Labels") or {}).get(STORE_LABEL)
-        sockets = [
-            m.get("Source")
-            for m in info.get("Mounts") or []
-            if m.get("Destination") == SOCKET_MOUNT and m.get("Source")
-        ]
         if self._podman("rm", "-f", sandbox_id) is None:
             return False
-        return self._discard_traces(sandbox_id, [store] if store else [], sockets)
+        run_dirs = [str(Path(store) / "run" / sandbox_id)] if store else []
+        return self._discard_traces(sandbox_id, [store] if store else [], run_dirs)
 
-    def _discard_traces(self, sandbox_id: str, stores: list[str], sockets: list[str]) -> bool:
-        """Remove the sandbox's network, its rootfs in each of ``stores``, and the ``sockets`` directories.
+    def _discard_traces(self, sandbox_id: str, stores: list[str], run_dirs: list[str]) -> bool:
+        """Remove the sandbox's network, its rootfs in each of ``stores``, and its ``run`` directories.
 
         True if the network and each rootfs are gone afterwards."""
         # A sandbox of an older pool has no network of its own. ``network exists`` then fails
@@ -239,7 +253,7 @@ class PodmanClient:
                     file=sys.stderr,
                 )
                 reclaimed = False
-        for directory in sockets:
+        for directory in run_dirs:
             shutil.rmtree(directory, ignore_errors=True)
         return reclaimed
 

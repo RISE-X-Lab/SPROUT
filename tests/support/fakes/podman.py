@@ -1,21 +1,21 @@
 """A fake ``podman`` executable. It records each call and answers the way podman 4.9 and 6.1 answer.
 
-It runs no container and holds no image. It answers each command from its argv, from the knobs below
-and from its state files in the records directory ``$FAKE_TOOLS_DIR``: the images that it pulled, the
-containers that it removed and the networks that it holds. It gives the output fields and the error
-texts that the code reads. ``tests/support/test_fakes.py`` runs the same calls against the real
-podman. ``tests.support.tools.FakePodman`` sets the knobs:
+It runs no container and holds no image. It answers from argv, its state files in ``$FAKE_TOOLS_DIR``,
+and the knobs set by ``tests.support.tools.FakePodman`` (checked against real podman in ``test_fakes.py``):
 
-    FAKE_PODMAN_FAIL        commands (the first argv word) that exit 125 with an error
+    FAKE_PODMAN_FAIL        commands that exit 125 with an error
     FAKE_PODMAN_HANG        commands that sleep 30 s before they answer
-    FAKE_PODMAN_UNKNOWN     image references that `image inspect` does not know until a `pull`
+    FAKE_PODMAN_UNKNOWN     image references unknown to `image inspect` until `pull`
     FAKE_PODMAN_USER        the OCI User of every image (default: none, so root)
-    FAKE_PODMAN_STATE       what `inspect --format` reports for any container (default "running 0")
-    FAKE_PODMAN_CONTAINERS  JSON list of {name, store, sockets, created}: sandbox containers that exist
-    FAKE_PODMAN_NETWORKS    JSON list of {name, store, created}: sandbox networks at the first call
-    FAKE_PODMAN_NET_REFUSE  `network connect` and `network disconnect` refuse, as when already done
-    FAKE_PODMAN_GONE        `rm` finds no such container
-    FAKE_PODMAN_NESTED      relative paths that `unshare find` reports, besides the fake btrfs's subvolumes
+    FAKE_PODMAN_STATE       what `inspect --format` reports (default "running 0")
+    FAKE_PODMAN_CONTAINERS  JSON list of {name, store, created, pid?, labels?}
+    FAKE_PODMAN_NETWORKS    JSON list of {name, store, created, pid?}
+    FAKE_PODMAN_NET_REFUSE  `network connect`/`disconnect` refuse as already settled
+    FAKE_PODMAN_GONE        `rm` reports no such container
+    FAKE_PODMAN_NESTED      relative paths reported by `unshare find`
+    FAKE_PODMAN_EXEC_RESULT JSON {stdout, stderr, exit_code} for `exec --preserve-fds`
+    FAKE_PODMAN_EXEC_SLEEP  seconds to sleep in `exec --preserve-fds`
+    FAKE_PODMAN_EXEC_PGID   PGID written to FD 3 in `exec --preserve-fds` (default "42")
 """
 
 import hashlib
@@ -37,6 +37,7 @@ NETWORK_CREATED = "2023-11-14T22:13:20.123456789Z"
 #: The labels of a pool's sandbox containers and networks (sprout_sandbox.podman_containers).
 MANAGED = "sprout.managed"
 STORE = "sprout.store"
+PID = "sprout.pid"
 
 
 def main(argv: list[str]) -> int:
@@ -163,7 +164,12 @@ def _containers() -> list[dict]:
 
 
 def _container_labels(container: dict) -> dict[str, str]:
-    return {MANAGED: "1", STORE: container["store"]}
+    if container.get("labels") is not None:
+        return dict(container["labels"])
+    labels = {MANAGED: "1", STORE: container["store"]}
+    if container.get("pid") is not None:
+        labels[PID] = str(container["pid"])
+    return labels
 
 
 def _container(argv: list[str], records: Path) -> int:
@@ -205,7 +211,7 @@ def _ps(argv: list[str], records: Path) -> int:
             "Id": identifier,
             "Names": [container["name"]],
             "Labels": _container_labels(container),
-            "Mounts": ["/run/sprout"],
+            "Mounts": [],
             "Created": container["created"],
             "State": "running",
         }
@@ -224,7 +230,7 @@ def _inspect(argv: list[str], records: Path) -> int:
         return _error('Error: no such container "%s"' % argv[-1], 125)
     entry = {
         "Config": {"Labels": _container_labels(found[0])},
-        "Mounts": [{"Source": found[0]["sockets"], "Destination": "/run/sprout"}],
+        "Mounts": [],
         "State": {"Status": "running"},
     }
     print(json.dumps([entry]))
@@ -236,7 +242,13 @@ def _networks(records: Path) -> dict[str, dict]:
     if state.exists():
         return json.loads(state.read_text())
     given = json.loads(os.environ.get("FAKE_PODMAN_NETWORKS", "[]"))
-    return {n["name"]: {"labels": {MANAGED: "1", STORE: n["store"]}, "created": n["created"]} for n in given}
+    result: dict[str, dict] = {}
+    for net in given:
+        labels = {MANAGED: "1", STORE: net["store"]}
+        if net.get("pid") is not None:
+            labels[PID] = str(net["pid"])
+        result[net["name"]] = {"labels": labels, "created": net["created"]}
+    return result
 
 
 def _network(argv: list[str], records: Path) -> int:
@@ -290,6 +302,28 @@ def _cp(argv: list[str], records: Path) -> int:
     return 0
 
 
+def _exec(argv: list[str], records: Path) -> int:
+    if "--preserve-fds" not in argv:
+        return 0
+    pgid = os.environ.get("FAKE_PODMAN_EXEC_PGID", "42")
+    try:
+        if pgid:
+            os.write(3, (pgid + "\n").encode("ascii"))
+        os.close(3)
+    except OSError:
+        pass
+    delay = os.environ.get("FAKE_PODMAN_EXEC_SLEEP")
+    if delay:
+        time.sleep(float(delay))
+    raw = os.environ.get("FAKE_PODMAN_EXEC_RESULT")
+    result = json.loads(raw) if raw else {"stdout": "ok", "stderr": "", "exit_code": 0}
+    if result.get("stdout"):
+        sys.stdout.write(result["stdout"])
+    if result.get("stderr"):
+        sys.stderr.write(result["stderr"])
+    return int(result.get("exit_code", 0))
+
+
 _HANDLERS = {
     "image": _image,
     "pull": _pull,
@@ -305,6 +339,7 @@ _HANDLERS = {
     "inspect": _inspect,
     "logs": _logs,
     "cp": _cp,
+    "exec": _exec,
 }
 
 if __name__ == "__main__":

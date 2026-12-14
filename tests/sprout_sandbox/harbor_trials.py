@@ -1,4 +1,4 @@
-"""Harbor's own trials on ``PodmanEnvironment``: the rewards that the worker's ``harbor`` grade must equal.
+"""Harbor's own trials on ``PodmanEnvironment``: oracle and nop reward helpers.
 
 Harbor runs the trial of its ``oracle`` or ``nop`` agent as it runs any trial. Sprout gives only the
 environment. Import this module after ``pytest.importorskip("harbor")``.
@@ -14,15 +14,13 @@ import pytest
 from harbor.models.trial.config import TrialConfig
 from harbor.trial.trial import Trial
 
-from tests.sprout_sandbox.live import NO_RUNTIME
 from tests.support.live import live_podman_problem, live_store
-from tests.support.paths import RUNTIME_BIN
 
 
 def live_harbor_store() -> Path:
     """The store of the large tests, for a module fixture. Skips with the reason when it is not usable."""
     store = live_store()
-    problem = live_podman_problem(store) or (None if RUNTIME_BIN.is_file() else NO_RUNTIME)
+    problem = live_podman_problem(store)
     if problem:
         pytest.skip(problem)
     return store.resolve()
@@ -40,7 +38,7 @@ def harbor_trial(output: Path, agent: str, *, task: Path, store: Path) -> Path:
             "environment": {
                 "import_path": "sprout.harbor:PodmanEnvironment",
                 "delete": True,
-                "kwargs": {"runtime_bin": str(RUNTIME_BIN), "store": str(store)},
+                "kwargs": {"store": str(store)},
             },
         }
     )

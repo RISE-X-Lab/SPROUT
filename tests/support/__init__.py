@@ -4,7 +4,7 @@
 their modules:
 
 - ``tools``: the fake ``podman``, ``btrfs`` and ``findmnt`` on PATH (``fake_podman``, ``fake_btrfs``,
-  ``fake_findmnt``, ``fake_btrfs_store``), their knobs and their records, and ``fake_runtime_bin``.
+  ``fake_findmnt``, ``fake_btrfs_store``), their knobs and their records.
   ``fakes/`` holds the fake executables. Each module docstring there says what the fake answers.
 - ``live``: the checks of the large tests that use the real podman and btrfs store
   (``live_podman_store``, ``live_podman_problem``, ``podman_store_in_use``).

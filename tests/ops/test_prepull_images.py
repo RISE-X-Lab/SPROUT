@@ -56,7 +56,7 @@ def base_of(store, reference):
 
 
 def test_each_task_image_is_pulled_and_extracted_into_the_store_without_starting_a_container(
-    fake_podman, fake_btrfs_store, fake_runtime_bin, tmp_path
+    fake_podman, fake_btrfs_store, tmp_path
 ):
     tasks = tmp_path / "tasks"
     write_task(tasks, "a", 'docker_image = "public.ecr.aws/example/swe:task-a"\n')
@@ -69,8 +69,6 @@ def test_each_task_image_is_pulled_and_extracted_into_the_store_without_starting
         fake_btrfs_store,
         "--tasks-dir",
         tasks,
-        "--runtime-bin",
-        fake_runtime_bin,
         "--state",
         state,
         "--workers",
@@ -103,7 +101,7 @@ def test_each_task_image_is_pulled_and_extracted_into_the_store_without_starting
 
 
 def test_a_rerun_pulls_only_the_images_without_an_ok_record_of_the_same_backend(
-    fake_podman, fake_btrfs_store, fake_runtime_bin, tmp_path
+    fake_podman, fake_btrfs_store, tmp_path
 ):
     """A record without a backend is from the microvm backend, which wrote no backend key."""
     tasks = tmp_path / "tasks"
@@ -125,8 +123,6 @@ def test_a_rerun_pulls_only_the_images_without_an_ok_record_of_the_same_backend(
         fake_btrfs_store,
         "--tasks-dir",
         tasks,
-        "--runtime-bin",
-        fake_runtime_bin,
         "--state",
         state,
         "--workers",
@@ -140,18 +136,14 @@ def test_a_rerun_pulls_only_the_images_without_an_ok_record_of_the_same_backend(
     ]
 
 
-def test_a_failed_pull_is_recorded_and_the_script_exits_1(
-    fake_podman, fake_btrfs_store, fake_runtime_bin, tmp_path
-):
+def test_a_failed_pull_is_recorded_and_the_script_exits_1(fake_podman, fake_btrfs_store, tmp_path):
     tasks = tmp_path / "tasks"
     write_task(tasks, "a", 'docker_image = "registry.example/a:1"\n')
     fake_podman.unpulled("registry.example/a:1")
     fake_podman.fail("pull")
     state = tmp_path / "prepull.jsonl"
 
-    result = prepull(
-        "--store", fake_btrfs_store, "--tasks-dir", tasks, "--runtime-bin", fake_runtime_bin, "--state", state
-    )
+    result = prepull("--store", fake_btrfs_store, "--tasks-dir", tasks, "--state", state)
 
     assert (result.returncode, records(state), result.stdout.splitlines()[-1]) == (
         1,
@@ -167,14 +159,12 @@ def test_a_failed_pull_is_recorded_and_the_script_exits_1(
     )
 
 
-def test_the_store_defaults_to_sprout_podman_store(
-    fake_podman, fake_btrfs_store, fake_runtime_bin, tmp_path, monkeypatch
-):
+def test_the_store_defaults_to_sprout_podman_store(fake_podman, fake_btrfs_store, tmp_path, monkeypatch):
     tasks = tmp_path / "tasks"
     write_task(tasks, "a", 'docker_image = "registry.example/a:1"\n')
     monkeypatch.setenv("SPROUT_PODMAN_STORE", str(fake_btrfs_store))
     state = tmp_path / "prepull.jsonl"
 
-    result = prepull("--tasks-dir", tasks, "--runtime-bin", fake_runtime_bin, "--state", state)
+    result = prepull("--tasks-dir", tasks, "--state", state)
 
     assert (result.returncode, bases(state)) == (0, [base_of(fake_btrfs_store, "registry.example/a:1")])
