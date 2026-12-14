@@ -289,7 +289,7 @@ The large tests of step 3 are marked `slow`. They need these things:
 `tests/harbor/test_openhands.py` needs only Harbor and PyPI. `tests/harbor/test_live.py` skips with
 a reason when one of the first four is missing. It also skips when the store is in use: when it
 has a live sandbox, or when a container with the label `sprout.managed=1` exists. A large test
-removes only the containers, networks and subvolumes created by that test run.
+removes each container, network and subvolume that appears while it runs.
 
 The tests check these behaviors:
 

@@ -1,9 +1,9 @@
 """Helpers for the large tests on the real podman, btrfs-progs and btrfs store of this host.
 
-``Leftovers`` takes stock of a store and of the containers and networks owned by this test run
-(matching ``sprout.managed=1``, ``sprout.store=<store>`` and ``sprout.pid``), so ``remove_leftovers``
-only deletes resources created by the test and never touches other experiments on a shared host.
-``shell`` and ``checked`` run a command in a sandbox through ``podman exec``.
+``Leftovers`` takes stock of a store and of podman, and ``remove_leftovers`` removes what appeared
+after the stock was taken: the containers, networks, sandboxes and snapshots that a failed test
+left. Run live tests alone while no other experiment uses the store. ``shell`` and ``checked`` run
+a command in a sandbox through ``podman exec``.
 """
 
 from __future__ import annotations
@@ -127,7 +127,7 @@ def nothing() -> Leftovers:
 
 
 async def remove_leftovers(store: Path, earlier: Leftovers, *, pids: Collection[int] | None = None) -> None:
-    """Remove only the containers, networks, sandboxes and snapshots created by ``pids`` after ``earlier``."""
+    """Remove owned containers and networks, and sandboxes and snapshots that appeared after ``earlier``."""
     owner_pids = (os.getpid(),) if pids is None else tuple(pids)
     wanted = {str(pid) for pid in owner_pids}
     appeared = Leftovers.now(store, pids=owner_pids).appeared_since(earlier)

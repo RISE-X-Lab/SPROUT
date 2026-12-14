@@ -56,8 +56,6 @@ def _pid_alive(pid: int | None) -> bool:
 
 def _parse_pid(value: object) -> int | None:
     """Parse a positive integer PID from a container or network label, or return ``None``."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value if value > 0 else None
     if isinstance(value, str) and value.isdigit():
         parsed = int(value)
         return parsed if parsed > 0 else None
@@ -88,13 +86,28 @@ class PodmanClient:
         return completed.stdout
 
     def list_sandboxes(self) -> list[dict[str, Any]]:
-        """Every managed container, every rootfs in a known store, and every sandbox network.
+        """Every managed container, every sandbox network, and every rootfs in a known store.
 
-        A rootfs or a network appears only when no container of the same name is listed."""
+        A network appears only when no container of the same name is listed, and a rootfs
+        appears only when neither its container nor its network is listed."""
         result = self._containers()
         seen = {item["id"] for item in result}
-        # A rootfs whose container is gone (a destroy that failed after ``podman rm -f``, or a
-        # removal by hand) has no label to find it by, so each known store is searched.
+        # A network left without its container keeps the pool's labels (including ``sprout.pid``
+        # and ``sprout.store``), so list networks before unlabeled rootfs directories.
+        for network in self._networks():
+            if network["name"] not in seen:
+                seen.add(network["name"])
+                created = _parse_ts(network["created"])
+                result.append(
+                    {
+                        "id": network["name"],
+                        "created_at": created.isoformat() if created else None,
+                        "names": [],
+                        "pid": network["pid"],
+                    }
+                )
+        # A rootfs whose container and network are both gone has no label to find it by, so each
+        # known store is searched.
         for store in self.stores:
             directory = Path(store) / "sandboxes"
             if not directory.is_dir():
@@ -109,20 +122,6 @@ class PodmanClient:
                         "created_at": datetime.fromtimestamp(rootfs.stat().st_mtime, tz=UTC).isoformat(),
                         "names": [],
                         "pid": None,
-                    }
-                )
-        # A network left without its container keeps the pool's labels. Its store label lets
-        # ``delete_sandbox`` find the rootfs with no store given.
-        for network in self._networks():
-            if network["name"] not in seen:
-                seen.add(network["name"])
-                created = _parse_ts(network["created"])
-                result.append(
-                    {
-                        "id": network["name"],
-                        "created_at": created.isoformat() if created else None,
-                        "names": [],
-                        "pid": network["pid"],
                     }
                 )
         return result

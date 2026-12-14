@@ -152,8 +152,6 @@ async def _read_pgid(read_fd: int) -> int | None:
 
 async def _kill_pgid(podman_bin: str, container: str, pgid: int, cwd_host: Path | None) -> None:
     """Send SIGKILL to process group ``pgid`` inside ``container`` using POSIX ``/bin/sh`` builtin."""
-    if pgid <= 1:
-        return
     # Slim images can lack /bin/kill; POSIX /bin/sh builtin kill works on both Debian and Alpine.
     proc = await asyncio.create_subprocess_exec(
         podman_bin,

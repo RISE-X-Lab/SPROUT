@@ -92,6 +92,30 @@ def test_a_network_without_a_container_is_listed_dated_by_the_network(
     ]
 
 
+def test_a_sandbox_with_network_and_rootfs_but_no_container_keeps_its_owner_pid(
+    fake_podman: FakePodman, fake_btrfs_store
+):
+    """UC-5a: without a container, ``list_sandboxes(stores=[...])`` keeps ``sprout.pid`` from the network."""
+    leaked_sandbox(fake_btrfs_store, pid=7777)
+    fake_podman.networks_exist(
+        ManagedNetwork(name=NAME, store=fake_btrfs_store, created=NETWORK_CREATED, pid=7777)
+    )
+    snapshot = fake_btrfs_store / "snapshots" / (NAME + "-0001")
+    snapshot.mkdir(parents=True)
+
+    with_store = PodmanClient(stores=[str(fake_btrfs_store)]).list_sandboxes()
+    without_store = PodmanClient().list_sandboxes()
+
+    expected = [{"id": NAME, "created_at": "2023-11-14T22:13:20.123456+00:00", "names": [], "pid": 7777}]
+    assert (with_store, without_store) == (expected, expected)
+    assert PodmanClient(stores=[str(fake_btrfs_store)]).delete_sandbox(NAME) is True
+    assert (traces(fake_btrfs_store), fake_podman.networks(), snapshot.is_dir()) == (
+        [False, False, False],
+        {},
+        True,
+    )
+
+
 def test_a_sandbox_is_listed_once_when_its_container_rootfs_and_network_all_exist(
     fake_podman: FakePodman, fake_btrfs_store
 ):
