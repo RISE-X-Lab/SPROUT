@@ -32,37 +32,61 @@ search, review, and RL driver packages remain on `main`.
 ## Quick start
 
 You need a Linux host with Python 3.12+, rootless Podman, and a btrfs store mounted with
-`user_subvol_rm_allowed`.
+`user_subvol_rm_allowed`. No Go toolchain or source checkout is needed to install or run Sprout.
 
-### 1. Set up the host
+### 1. Install Sprout and set up the host
+
+Install the pure-Python wheel (includes `harbor==0.22.0` and the `sprout` command) into a virtual
+environment:
+
+```bash
+pip install /path/to/sprout-0.2.0-py3-none-any.whl
+sprout doctor
+```
+
+From a source checkout, `ops/setup_podman.sh` installs rootless Podman 6 under
+`~/.local/opt/podman`, creates a btrfs store at `~/sprout-btrfs`, and builds `.venv` (skipping any
+step that is already done; `sudo` is used only for host packages, the btrfs store, and cgroup/user
+id settings):
 
 ```bash
 git clone https://github.com/RISE-X-Lab/SPROUT.git sprout && cd sprout
 ops/setup_podman.sh
 source .venv/bin/activate
+sprout doctor
 ```
 
-`ops/setup_podman.sh` installs these items, and skips each one that is already there:
-
-- rootless podman 6, under `~/.local/opt/podman`
-- a btrfs store for the sandboxes, at `~/sprout-btrfs`
-- `.venv`, with the `harbor` and `dev` extras
-
-The script uses sudo only for the packages, the btrfs store, and the cgroup and user id settings.
-
-### 2. Run a Harbor OpenHands trial
+### 2. Run, inspect, resume, and clean up trials
 
 ```bash
-export LLM_BASE_URL=<url> LLM_API_KEY=<key>
+export LLM_BASE_URL=https://provider.example/v1 LLM_API_KEY=<key>
+
+# Run a trial with per-step snapshots (pass --agent-kwarg snapshots=false to turn snapshots off)
 harbor trial start --path <task directory> \
     --env sprout.harbor:PodmanEnvironment \
     --agent sprout.harbor:SproutOpenHandsSDK \
     --model openai/<model>
+
+# List SPROUT steps and resumable snapshots
+sprout snapshots <trial directory>
+
+# Resume from step 2 (plain, with --no-snapshots, or with a JSON --message-file)
+sprout resume <trial directory> --step 2
+sprout resume <trial directory> --step 2 --message-file <message.json> --no-snapshots
+
+# Clean up snapshots (dry run by default; --yes deletes) and dead-process sandboxes
+sprout sweep <trial directory> --yes
+sprout reap --dry-run
 ```
 
-Each model reply produces one `checkpoint.captured` record in `<trial directory>/agent/trajectory.jsonl`
-and a read-only snapshot under `~/sprout-btrfs/snapshots/`. See [Harbor plugin](docs/HARBOR_PLUGIN.md)
-for resuming from any step, inserting a user message on resume, admission rules, and validation tests.
+`--message-file` takes one UTF-8 JSON Chat Completions message object: `"role": "user"` delivers
+`"content"` verbatim after step `k` (or wakes an ended final step), and `"role": "assistant"`
+inserts one reply locally through the gateway with zero upstream calls.
+
+External Python packages can also call the top-level `async` API directly (`import sprout`: `run`,
+`list_snapshots`, `resume`, `sweep`). See [Harbor plugin](docs/HARBOR_PLUGIN.md) for full CLI
+options, snapshot switch details, `--message-file` examples, the Python API, admission limits, and
+validation tests.
 
 ## Learn more
 

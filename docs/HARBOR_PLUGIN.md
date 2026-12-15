@@ -18,11 +18,14 @@ from such a step, or if you change the podman sandbox or the Harbor pin.
 
 You need these things:
 
-- Sprout with the `harbor` extra: `pip install -e '.[harbor]'`
-- podman and a btrfs store ([set up the host](../README.md#1-set-up-the-host))
+- Sprout installed from its pure-Python wheel (`pip install /path/to/sprout-0.2.0-py3-none-any.whl`)
+  or from a checkout (`pip install -e .` or `pip install -e '.[harbor]'`). The wheel depends on
+  `harbor==0.22.0`, installs the `sprout` console script, and requires no Go toolchain.
+- podman and a btrfs store ([set up the host](../README.md#1-install-sprout-and-set-up-the-host));
+  verify host readiness with `sprout doctor`.
 - a Harbor task with a prebuilt `docker_image` and a network in its agent phase
 - a model that OpenHands calls through the OpenAI Chat Completions API
-  (`/v1/chat/completions`), and a provider with that endpoint
+  (`/v1/chat/completions`), and a hosted endpoint serving that API
 
 The gateway does not serve the Responses API (`/v1/responses`). OpenHands uses that API for some
 model names, such as `openai/gpt-5.1`, so these models do not work. Their trial fails with
@@ -42,13 +45,36 @@ Do these steps:
        --model openai/<model>
    ```
 
-3. Inspect the captured steps in `<trial directory>/agent/trajectory.jsonl` (`checkpoint.captured`
-   records, or `sprout.run.sweep.journal_snapshots`).
-4. When you no longer need the snapshots, delete them using `sprout.run.sweep` (or `btrfs subvolume
-   delete`). Sprout never deletes them itself.
+3. List the captured SPROUT steps and their resumability:
+
+   ```bash
+   sprout snapshots <trial directory>
+   ```
+
+4. When you no longer need the snapshots, preview and delete them with `sprout sweep` (dry run by
+   default; `--yes` deletes them). Sprout never deletes snapshots itself:
+
+   ```bash
+   sprout sweep <trial directory>
+   sprout sweep <trial directory> --yes
+   ```
 
 Harbor installs the latest `openhands-sdk` in the sandbox. Add `--agent-kwarg version=<release>`
 to select a release.
+
+### Turn snapshots off for a trial
+
+By default, every model reply captures a read-only btrfs snapshot. To skip all per-step snapshots
+on a baseline run or a resumed leaf branch that will not be forked again:
+
+- In `harbor trial start`: add `--agent-kwarg snapshots=false`
+- In `sprout resume`: add `--no-snapshots`
+- In Python: pass `snapshots=False` to `sprout.run(...)` or `sprout.resume(...)`
+
+With snapshots off, the trial finishes and Harbor writes `result.json` as usual, `<store>/snapshots/`
+receives zero new entries, and `sprout snapshots <trial directory>` exits 0 reporting no resumable
+snapshots. A resumed leaf keeps its source snapshot read-only and unchanged. A trial run with
+snapshots off cannot be the source of a later `sprout resume`.
 
 ### A step is one reply of the model
 
@@ -72,10 +98,25 @@ steps 1 to k again. Then Harbor runs the verifier.
 
 Do these steps:
 
-1. Inspect `checkpoint.captured` records in `<trial directory>/agent/trajectory.jsonl`. Select a
-   record with `captured: true` and note its `snapshot_id`, its `step`, and its `run_id`.
-2. Run the same task with the three options of a resume. The store must be the one that holds
-   the snapshot:
+1. List the resumable SPROUT steps of the source trial:
+
+   ```bash
+   sprout snapshots <trial directory>
+   ```
+
+2. Resume from step `k` with `sprout resume` (no manual copying of `snapshot`, `source_run_id`, or
+   `source_step` required):
+
+   ```bash
+   sprout resume <trial directory> --step <k>
+   ```
+
+   Pass `--no-snapshots` to skip snapshots on the resumed leaf, `--message-file <path>` to insert
+   one `user` or `assistant` JSON message, or `--trial-name`, `--trials-dir`, `--store`, and
+   `--model` to override defaults. `sprout resume` validates inputs and snapshot availability before
+   starting a container (exiting 2 on invalid input) and never modifies any file of the source trial.
+
+   If you invoke Harbor directly, pass the three environment kwargs manually instead:
 
    ```bash
    harbor trial start --path <task directory> \
@@ -87,7 +128,8 @@ Do these steps:
        --model openai/<model>
    ```
 
-3. Inspect the new trial's `agent/trajectory.jsonl`. Its captured steps start at k+1.
+3. Inspect the new trial's steps with `sprout snapshots <new trial directory>`. Its captured steps
+   start at k+1.
 
 The three options go together. Sprout raises `ValueError` if one is missing, and if the store
 does not hold the snapshot. The snapshot stays read-only, so any number of trials can start
@@ -100,16 +142,16 @@ its own image. A shared verifier runs in the resumed sandbox.
 ### Add a message
 
 To add one `user` message or insert one `assistant` reply on a resume, write one OpenAI Chat
-Completions message JSON object to a UTF-8 file on this host and add this option to the command of
-step 2:
+Completions message JSON object to a UTF-8 file on this host and pass it through `--message-file`
+(or `--agent-kwarg resume_message_file=<path>` when calling `harbor trial start` directly):
 
 ```bash
---agent-kwarg resume_message_file=<path of the file on this host>
+sprout resume <trial directory> --step <k> --message-file <path of the JSON file on this host>
 ```
 
-The message comes from a file because Harbor strips CLI option values and parses them as JSON.
-Sprout reads and validates the file on the host before installing OpenHands, and `"role"`
-(`"user"` or `"assistant"`) selects the insertion mode:
+`--message-file` is the sole message option. Sprout validates the file on the host before starting
+a container or installing OpenHands, and `"role"` (`"user"` or `"assistant"`) selects the insertion
+mode:
 
 - **`"role": "user"`**: requires `"content"` to be a UTF-8 JSON string (no lone surrogates):
 
@@ -167,10 +209,35 @@ Sprout reads and validates the file on the host before installing OpenHands, and
     exits and the trial fails without running the verifier (use a `"role": "user"` message file to
     wake a finished conversation).
 
-Passing `resume_message_file` without a resume, or pointing to a missing, non-UTF-8, invalid JSON,
-non-object (such as an array, bare string, or plain text), unsupported `role`, invalid `user`
-`content`, or invalid `assistant` `tool_calls` file raises `ValueError` before OpenHands is
-installed.
+Passing `resume_message_file` without a resume, or pointing `--message-file` / `resume_message_file`
+to a missing, non-UTF-8, invalid JSON, non-object (such as an array, bare string, or plain text),
+unsupported `role`, invalid `user` `content`, or invalid `assistant` `tool_calls` file fails before
+any container or OpenHands installation starts (exit 2 from `sprout resume`, `InvalidResumeError`
+from `sprout.resume`, `ValueError` from `SproutOpenHandsSDK`).
+
+## The `sprout` CLI and public `async` Python API
+
+`sprout --help` exposes five subcommands:
+
+| Command | What it does |
+|---|---|
+| `sprout snapshots <target> [--store <dir>] [--json]` | List SPROUT steps, snapshot IDs, resumability, and the Harbor step-numbering note. |
+| `sprout resume <trial_dir> --step <k> [--message-file <json>] [--no-snapshots] [--trial-name <name>] [--trials-dir <dir>] [--store <dir>] [--model <model>]` | Resume from step `k` via Harbor's documented `TrialConfig`/`Trial` API without modifying the source trial. |
+| `sprout sweep <target...> [--yes] [--store <dir>]` | Preview (default dry run) or delete (`--yes`) a trial's snapshots from its btrfs store. |
+| `sprout doctor [--json] [--store <dir>] [--podman-bin <path>]` | Check Podman, btrfs store mount options, and keyring quota on this host (no Go or runtime binary required). |
+| `sprout reap [--dry-run] [--older-than <duration>] [--store <dir>] [--podman-bin <path>]` | Reclaim managed Podman sandboxes whose owner process (`sprout.pid`) has exited; keeps live and unknown-owner sandboxes (unless `--older-than` is passed) and never deletes snapshots. |
+
+`sprout snapshots`, `sprout resume`, and `sprout sweep` are thin printers over Sprout's public
+`async` Python API (`import sprout`):
+
+- `await sprout.run(task, *, model, agent="openhands", snapshots=True, ...)` -> `TrialRun`
+- `await sprout.list_snapshots(target, *, store=None)` -> `SnapshotList`
+- `await sprout.resume(source_trial, *, step, message_file=None, snapshots=True, ...)` -> `TrialRun`
+- `await sprout.sweep(target, *, store=None, dry_run=False)` -> `SweepResult`
+
+Invalid inputs or missing trial/snapshot state raise `SproutError` (`InvalidResumeError`,
+`SnapshotNotFoundError`, `TrialNotFoundError`), which the CLI maps to exit code 2. External Python
+packages can import only top-level `sprout` and await concurrent trials with `asyncio.gather`.
 
 ### What a resume does not restore
 
@@ -240,7 +307,7 @@ After the start, the environment answers Harbor's calls as follows:
 | `exec`, the result | It returns the exit code and both streams, each at most 16 MiB. A timeout raises `TimeoutError`. A dead container raises `PodmanError`. |
 | `upload_file`, `upload_dir`, `download_file`, `download_dir` | It copies the files. An uploaded directory belongs to root. |
 | a phase network policy | It connects the running container to its network, or disconnects it. |
-| `stop` | With `delete`, it destroys the container. Without `delete`, it leaves the container running. `sprout.run.reap.PodmanClient` or a person removes it later. |
+| `stop` | With `delete`, it destroys the container. Without `delete`, it leaves the container running. `sprout reap` or a person removes it later. |
 
 ## Each sandbox has its own network
 
@@ -324,13 +391,13 @@ Do these steps:
 1. Run the tests that need no podman:
 
    ```bash
-   python3 -m pytest tests/harbor -q -m "not slow"
+   python3 -m pytest tests/api tests/cli tests/harbor tests/packaging/test_wheel.py -q -m "not slow"
    ```
 
 2. Check the pinned API surface of Harbor:
 
    ```bash
-   python ops/contracts/ci_check.py --slot harbor
+   python3 ops/contracts/ci_check.py --slot harbor
    ```
 
    The command prints `0 failures` when Harbor still has each pinned class, method and
@@ -338,8 +405,10 @@ Do these steps:
 3. Run each large test file alone, while no experiment uses the store:
 
    ```bash
+   python3 -m pytest tests/api/test_api_live.py -m slow
    python3 -m pytest tests/harbor/test_live.py -m slow
    python3 -m pytest tests/harbor/test_openhands.py -m slow
+   python3 -m pytest tests/packaging/test_wheel.py -m slow
    ```
 
 The large tests of step 3 are marked `slow`. They need these things:
