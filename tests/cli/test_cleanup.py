@@ -7,7 +7,11 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
+import sprout
 from sprout._run.journal import JournalWriter
+from sprout._run.reap import PodmanClient, reap_sandboxes
 from sprout._run.sweep import journal_snapshots
 from sprout.cli import main
 from tests.support.tools import FakeBtrfs, FakeFindmnt, FakePodman, ManagedContainer, ManagedNetwork
@@ -232,3 +236,153 @@ def test_reap_bad_duration_exits_2_and_delete_failure_exits_1(
 
     assert fail_code == 1
     assert "Reaped 0, failed 1, kept 0." in out
+
+
+def test_reap_keeps_live_sandbox_when_podman_listing_fails_and_when_inspect_shows_live_owner(
+    tmp_path, fake_podman: FakePodman, fake_btrfs_store, monkeypatch, capsys
+):
+    """UC-5a / ADR-0012 E23 regression (A): failed listings or live inspect PID never force-remove owner."""
+    sid = "sprout-000000000012"
+    old_ts = 1_700_000_000
+    _seed_sandbox_traces(fake_btrfs_store, sid, mtime=old_ts)
+    snap = fake_btrfs_store / "snapshots" / f"{sid}-0001-step-1"
+    snap.mkdir(parents=True)
+    fake_podman.containers_exist(
+        ManagedContainer(name=sid, store=fake_btrfs_store, created=old_ts, pid=os.getpid())
+    )
+    fake_podman.networks_exist(
+        ManagedNetwork(name=sid, store=fake_btrfs_store, created="2023-11-14T22:13:20Z", pid=os.getpid())
+    )
+    proxy = _podman_script(
+        tmp_path / "podman-list-fail",
+        '#!/bin/sh\ncase "$1 $2" in ps*|"network ls") echo "lookup failed" >&2; exit 125;; esac\n'
+        'exec podman "$@"\n',
+    )
+
+    code = main(["reap", "--store", str(fake_btrfs_store), "--older-than", "1h", "--podman-bin", str(proxy)])
+    captured = capsys.readouterr()
+
+    assert code == 1
+    assert "inventory failed" in captured.err
+    assert ["rm", "-f", sid] not in fake_podman.calls()
+    assert "network" in PodmanClient(stores=[str(fake_btrfs_store)]).leftovers(sid)
+    assert (fake_btrfs_store / "sandboxes" / sid).is_dir()
+    assert snap.is_dir()
+
+    # Even if a planned entry appears ownerless, inspect's live PID protects container, network, and rootfs.
+    monkeypatch.setattr(
+        PodmanClient,
+        "list_sandboxes",
+        lambda self: [{"id": sid, "created_at": "2023-11-14T22:13:20+00:00", "names": [], "pid": None}],
+    )
+    result = reap_sandboxes(store=fake_btrfs_store, older_than=timedelta(hours=1))
+
+    assert result.deleted == ()
+    assert result.failed == ()
+    assert [(e.sandbox_id, e.pid) for e in result.kept] == [(sid, os.getpid())]
+    assert ["rm", "-f", sid] not in fake_podman.calls()
+    assert "network" in PodmanClient(stores=[str(fake_btrfs_store)]).leftovers(sid)
+    assert (fake_btrfs_store / "sandboxes" / sid).is_dir()
+    assert snap.is_dir()
+
+
+def test_reap_reports_failure_and_exits_1_when_network_exists_probe_fails(
+    tmp_path, fake_podman: FakePodman, fake_btrfs_store, capsys
+):
+    """UC-5 / UC-5a regression (B): non-absent ``network exists`` error marks cleanup failed and exits 1."""
+    sid = "sprout-000000000012"
+    old_ts = 1_700_000_000
+    _seed_sandbox_traces(fake_btrfs_store, sid, mtime=old_ts)
+    snap = fake_btrfs_store / "snapshots" / f"{sid}-0001-step-1"
+    snap.mkdir(parents=True)
+    fake_podman.containers_exist(
+        ManagedContainer(name=sid, store=fake_btrfs_store, created=old_ts, pid=DEAD_PID)
+    )
+    fake_podman.networks_exist(
+        ManagedNetwork(name=sid, store=fake_btrfs_store, created="2023-11-14T22:13:20Z", pid=DEAD_PID)
+    )
+    proxy = _podman_script(
+        tmp_path / "podman-net-exists-fail",
+        '#!/bin/sh\ncase "$1 $2" in "network exists") echo "lookup failed" >&2; exit 125;; esac\n'
+        'exec podman "$@"\n',
+    )
+
+    code = main(["reap", "--store", str(fake_btrfs_store), "--podman-bin", str(proxy)])
+    captured = capsys.readouterr()
+
+    assert code == 1
+    assert f"failed         {sid}" in captured.out
+    assert "Reaped 0, failed 1, kept 0." in captured.out
+    assert "lookup failed" in captured.err
+    assert "network" in PodmanClient(stores=[str(fake_btrfs_store)]).leftovers(sid)
+    assert snap.is_dir()
+
+
+def test_sweep_wrong_store_keeps_journal_retryable_and_later_sweep_with_recorded_store_deletes(
+    tmp_path, fake_btrfs: FakeBtrfs, fake_btrfs_store, capsys
+):
+    """UC-5 / ADR-0016 D6 regression (E): wrong ``--store`` refuses while snapshots stay in recorded store."""
+    import asyncio
+
+    store_a = fake_btrfs_store
+    store_b = tmp_path / "store-b"
+    store_b.mkdir()
+    sids = ["sprout-000000000009-0001", "sprout-000000000009-0002", "sprout-000000000009-0003"]
+    trial_dir = _seed_sweep_trial(tmp_path, store_a, "t-store", sids)
+
+    with pytest.raises(sprout.SproutError, match="still holds 3 snapshot"):
+        asyncio.run(sprout.sweep(trial_dir, store=store_b))
+
+    wrong_code = main(["sweep", str(trial_dir), "--store", str(store_b), "--yes"])
+    wrong_err = capsys.readouterr().err
+
+    assert wrong_code == 2
+    assert "still holds 3 snapshot" in wrong_err
+    assert journal_snapshots(trial_dir).swept is False
+    assert all((store_a / "snapshots" / sid).is_dir() for sid in sids)
+    assert fake_btrfs.calls() == []
+
+    # Partial failure on the recorded store keeps retries working and still blocks a wrong-store sweep.
+    fake_btrfs.fail("delete")
+    partial_code = main(["sweep", str(trial_dir), "--store", str(store_a), "--yes"])
+    assert partial_code == 1
+    capsys.readouterr()
+    assert journal_snapshots(trial_dir).swept is False
+
+    fake_btrfs.fail()
+    retry_code = main(["sweep", str(trial_dir), "--store", str(store_a), "--yes"])
+    retry_out = capsys.readouterr().out
+
+    assert retry_code == 0
+    assert "deleted 3, failed 0" in retry_out
+    assert journal_snapshots(trial_dir).swept is True
+    assert list((store_a / "snapshots").iterdir()) == []
+
+
+def test_reap_explicit_store_limits_orphan_rootfs_scan_to_that_store(
+    tmp_path, fake_podman: FakePodman, fake_btrfs_store, capsys
+):
+    """UC-5 / ADR-0012 E23 regression (F): explicit ``--store A`` never scans orphan rootfs in store B."""
+    store_a = fake_btrfs_store
+    store_b = tmp_path / "store-b"
+    old_ts = 1_700_000_000
+    orphan_a = "sprout-000000000013"
+    orphan_b = "sprout-000000000012"
+    live_b = "sprout-000000000011"
+    _seed_sandbox_traces(store_a, orphan_a, mtime=old_ts)
+    _seed_sandbox_traces(store_b, orphan_b, mtime=old_ts)
+    fake_podman.containers_exist(
+        ManagedContainer(name=live_b, store=store_b, created=old_ts, pid=os.getpid())
+    )
+    fake_podman.networks_exist(
+        ManagedNetwork(name=live_b, store=store_b, created="2023-11-14T22:13:20Z", pid=os.getpid())
+    )
+
+    code = main(["reap", "--store", str(store_a), "--older-than", "1h"])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "Reaped 1, failed 0, kept 1." in out
+    assert not (store_a / "sandboxes" / orphan_a).exists()
+    assert (store_b / "sandboxes" / orphan_b).is_dir()
+    assert ["rm", "-f", live_b] not in fake_podman.calls()

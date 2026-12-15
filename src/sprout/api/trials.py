@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,117 @@ def _resolve_agent(agent: object) -> str:
             return agent
     expected = ", ".join(sorted(_AGENT_ALIASES))
     raise SproutError(f"unknown agent {agent!r}; expected {expected} or 'module:Class'")
+
+
+def _read_json_dict(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _read_recorded_task_identity(source_dir: Path) -> tuple[str | None, str | None]:
+    """Return ``(lock_digest, result_checksum)`` recorded by Harbor in ``source_dir``, if present."""
+    lock_data = _read_json_dict(source_dir / "lock.json")
+    lock_task = lock_data.get("task") if lock_data is not None else None
+    raw_digest = lock_task.get("digest") if isinstance(lock_task, dict) else None
+    expected_digest = raw_digest if isinstance(raw_digest, str) and raw_digest.startswith("sha256:") else None
+
+    result_data = _read_json_dict(source_dir / "result.json")
+    raw_checksum = result_data.get("task_checksum") if result_data is not None else None
+    expected_checksum = raw_checksum if isinstance(raw_checksum, str) and raw_checksum else None
+    return expected_digest, expected_checksum
+
+
+def _origin_cwd_from_trials_dir(source_dir: Path, raw_trials_dir: object) -> Path | None:
+    """Derive the launch directory when ``config.json`` recorded a relative ``trials_dir``."""
+    if not isinstance(raw_trials_dir, str) or not raw_trials_dir.strip():
+        return None
+    trials_path = Path(raw_trials_dir).expanduser()
+    if trials_path.is_absolute() or ".." in trials_path.parts:
+        return None
+    parts = trials_path.parts
+    parent = source_dir.parent
+    if not parts:
+        return parent
+    if len(parent.parts) > len(parts) and parent.parts[-len(parts) :] == parts:
+        return parent.parents[len(parts) - 1]
+    return None
+
+
+def _matches_recorded_task(
+    candidate: Path,
+    *,
+    expected_digest: str | None,
+    expected_checksum: str | None,
+) -> bool:
+    if not candidate.is_dir():
+        return False
+    if expected_digest is not None:
+        from harbor.publisher.packager import Packager
+
+        content_hash, _ = Packager.compute_content_hash(candidate)
+        if f"sha256:{content_hash}" != expected_digest:
+            return False
+    if expected_checksum is not None:
+        from harbor.models.task.task import Task
+
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                actual_checksum = str(Task(task_dir=candidate).checksum)
+        except (OSError, ValueError):
+            return False
+        if actual_checksum != expected_checksum:
+            return False
+    return True
+
+
+def _resolve_local_task_path(source_dir: Path, raw_config: dict[str, Any], data: dict[str, Any]) -> None:
+    """Resolve a relative local task path using source trial metadata, or raise ``InvalidResumeError``."""
+    raw_task = data.get("task")
+    if not isinstance(raw_task, dict):
+        return
+    if raw_task.get("name") is not None or raw_task.get("git_url") is not None:
+        return
+    raw_path = raw_task.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return
+    task_path = Path(raw_path).expanduser()
+    if task_path.is_absolute():
+        return
+
+    expected_digest, expected_checksum = _read_recorded_task_identity(source_dir)
+    has_identity = expected_digest is not None or expected_checksum is not None
+    origin_cwd = _origin_cwd_from_trials_dir(source_dir, raw_config.get("trials_dir"))
+
+    candidates: list[Path] = []
+    if origin_cwd is not None:
+        candidates.append((origin_cwd / task_path).resolve())
+    if has_identity:
+        for base in (source_dir.parent.parent, Path.cwd()):
+            candidate = (base / task_path).resolve()
+            if candidate not in candidates:
+                candidates.append(candidate)
+
+    for candidate in candidates:
+        if _matches_recorded_task(
+            candidate,
+            expected_digest=expected_digest,
+            expected_checksum=expected_checksum,
+        ):
+            task_data = dict(raw_task)
+            task_data["path"] = str(candidate)
+            data["task"] = task_data
+            return
+
+    raise InvalidResumeError(
+        f"cannot identify local task {raw_path!r} from source trial {source_dir}; "
+        "recorded relative task path cannot be verified against the source trial"
+    )
 
 
 def _clean_inherited_env(raw_env: object) -> dict[str, str]:
@@ -207,6 +319,7 @@ async def resume(
         raise TrialNotFoundError(f"step {step} in {source_dir} has no run_id in its checkpoint record")
 
     data = copy.deepcopy(raw_config)
+    _resolve_local_task_path(source_dir, raw_config, data)
     data["trial_name"] = trial_name or ""
     data["job_id"] = None
     if trials_dir is not None:

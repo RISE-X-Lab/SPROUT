@@ -63,6 +63,14 @@ def _parse_pid(value: object) -> int | None:
     return None
 
 
+@dataclass(frozen=True)
+class _PodmanResult:
+    returncode: int | None
+    stdout: str = ""
+    stderr: str = ""
+    missing_binary: bool = False
+
+
 class PodmanClient:
     """The podman backend's sandboxes, listed and removed without a pool.
 
@@ -70,33 +78,52 @@ class PodmanClient:
     them when the container is gone too: a rootfs in one of ``stores``, a network by the pool's
     labels. A host without podman has nothing to list."""
 
-    def __init__(self, podman_bin: str | None = None, stores: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        podman_bin: str | None = None,
+        stores: Iterable[str] = (),
+        *,
+        discover_stores: bool = True,
+    ) -> None:
         self.podman_bin = podman_bin or default_podman_bin()
         self.stores = sorted({str(Path(store).expanduser().resolve()) for store in stores})
+        self._discover_stores = discover_stores
         self._discovered_stores: set[str] = set()
+        self.inventory_failed = False
+
+    def _run_podman(self, *args: str) -> _PodmanResult:
+        try:
+            completed = subprocess.run([self.podman_bin, *args], capture_output=True, text=True, timeout=120)
+        except FileNotFoundError:
+            return _PodmanResult(returncode=None, missing_binary=True)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return _PodmanResult(returncode=None, stderr=str(error))
+        return _PodmanResult(
+            returncode=completed.returncode, stdout=completed.stdout, stderr=completed.stderr
+        )
 
     def _podman(self, *args: str) -> str | None:
         """stdout of a podman command, or ``None`` (with stderr reported) when it failed."""
-        try:
-            completed = subprocess.run([self.podman_bin, *args], capture_output=True, text=True, timeout=120)
-        except (OSError, subprocess.TimeoutExpired):
+        result = self._run_podman(*args)
+        if result.returncode != 0:
+            if result.stderr.strip():
+                print("podman %s: %s" % (args[0], result.stderr.strip().splitlines()[-1]), file=sys.stderr)
             return None
-        if completed.returncode != 0:
-            if completed.stderr.strip():
-                print("podman %s: %s" % (args[0], completed.stderr.strip().splitlines()[-1]), file=sys.stderr)
-            return None
-        return completed.stdout
+        return result.stdout
 
     def list_sandboxes(self) -> list[dict[str, Any]]:
         """Every managed container, every sandbox network, and every rootfs in a known store.
 
         A network appears only when no container of the same name is listed, and a rootfs
-        appears only when neither its container nor its network is listed."""
-        result = self._containers()
+        appears only when both listings succeeded and neither container nor network matched."""
+        containers = self._containers()
+        networks = self._networks()
+        self.inventory_failed = containers is None or networks is None
+        result = list(containers or [])
         seen = {item["id"] for item in result}
         # A network left without its container keeps the pool's labels (including ``sprout.pid``
         # and ``sprout.store``), so list networks before unlabeled rootfs directories.
-        for network in self._networks():
+        for network in networks or []:
             if network["name"] not in seen:
                 seen.add(network["name"])
                 created = _parse_ts(network["created"])
@@ -108,40 +135,45 @@ class PodmanClient:
                         "pid": network["pid"],
                     }
                 )
-        # A rootfs whose container and network are both gone has no label to find it by, so each
-        # known store is searched.
-        for store in sorted(set(self.stores) | self._discovered_stores):
-            directory = Path(store) / "sandboxes"
-            if not directory.is_dir():
-                continue
-            for rootfs in sorted(directory.iterdir()):
-                if not rootfs.is_dir() or rootfs.name in seen:
+        # Skip unlabeled rootfs discovery if container or network listing failed, so a live
+        # sandbox cannot be misclassified as ownerless.
+        if not self.inventory_failed:
+            for store in sorted(set(self.stores) | self._discovered_stores):
+                directory = Path(store) / "sandboxes"
+                if not directory.is_dir():
                     continue
-                seen.add(rootfs.name)
-                result.append(
-                    {
-                        "id": rootfs.name,
-                        "created_at": datetime.fromtimestamp(rootfs.stat().st_mtime, tz=UTC).isoformat(),
-                        "names": [],
-                        "pid": None,
-                    }
-                )
+                for rootfs in sorted(directory.iterdir()):
+                    if not rootfs.is_dir() or rootfs.name in seen:
+                        continue
+                    seen.add(rootfs.name)
+                    result.append(
+                        {
+                            "id": rootfs.name,
+                            "created_at": datetime.fromtimestamp(rootfs.stat().st_mtime, tz=UTC).isoformat(),
+                            "names": [],
+                            "pid": None,
+                        }
+                    )
         return result
 
-    def _networks(self) -> list[dict[str, Any]]:
+    def _networks(self) -> list[dict[str, Any]] | None:
         """The sandbox networks podman holds -- name, store, owner pid, creation time."""
         raw = self._podman("network", "ls", "--filter", "label=" + MANAGED_LABEL, "--format", "json")
+        if raw is None:
+            return None
         try:
             items = json.loads(raw or "[]")
         except ValueError:
-            return []
+            return None
+        if not isinstance(items, list):
+            return None
         result: list[dict[str, Any]] = []
-        for item in items if isinstance(items, list) else []:
+        for item in items:
             if not isinstance(item, dict) or not item.get("name"):
                 continue
             labels = item.get("labels") or {}
             store = labels.get(STORE_LABEL)
-            if isinstance(store, str) and store:
+            if self._discover_stores and isinstance(store, str) and store:
                 self._discovered_stores.add(str(Path(store).expanduser().resolve()))
             result.append(
                 {
@@ -153,21 +185,25 @@ class PodmanClient:
             )
         return result
 
-    def _containers(self) -> list[dict[str, Any]]:
+    def _containers(self) -> list[dict[str, Any]] | None:
         raw = self._podman("ps", "-a", "--filter", "label=" + MANAGED_LABEL, "--format", "json")
+        if raw is None:
+            return None
         try:
             items = json.loads(raw or "[]")
         except ValueError:
-            return []
+            return None
+        if not isinstance(items, list):
+            return None
         result: list[dict[str, Any]] = []
-        for item in items if isinstance(items, list) else []:
+        for item in items:
             names = item.get("Names") or []
             if not names:
                 continue
             created = item.get("Created")
             labels = item.get("Labels") or {}
             store = labels.get(STORE_LABEL)
-            if isinstance(store, str) and store:
+            if self._discover_stores and isinstance(store, str) and store:
                 self._discovered_stores.add(str(Path(store).expanduser().resolve()))
             result.append(
                 {
@@ -214,10 +250,34 @@ class PodmanClient:
         """Remove the sandbox's container, network, rootfs and run directory.
 
         True if the container, the network and the rootfs are gone afterwards."""
-        raw = self._podman("inspect", "--type", "container", "--format", "json", sandbox_id)
-        if raw is None:
-            if any(item["id"] == sandbox_id for item in self._containers()):
-                return False  # still listed but not inspectable: not reclaimed, and not claimed to be
+        reclaimed, _ = self._delete_sandbox(sandbox_id, protect_live_owner=False)
+        return reclaimed
+
+    def _delete_sandbox(self, sandbox_id: str, *, protect_live_owner: bool) -> tuple[bool, int | None]:
+        """Remove one sandbox; return ``(reclaimed, live_owner_pid)``."""
+        inspect = self._run_podman("inspect", "--type", "container", "--format", "json", sandbox_id)
+        if inspect.missing_binary:
+            stores = [store for store in self.stores if (Path(store) / "sandboxes" / sandbox_id).is_dir()]
+            return (
+                self._discard_traces(
+                    sandbox_id, stores, [str(Path(store) / "run" / sandbox_id) for store in self.stores]
+                ),
+                None,
+            )
+        if inspect.returncode != 0:
+            if inspect.stderr.strip():
+                print("podman inspect: %s" % inspect.stderr.strip().splitlines()[-1], file=sys.stderr)
+            containers = self._containers()
+            if containers is None or any(item["id"] == sandbox_id for item in containers):
+                return False, None
+            networks = self._networks()
+            if networks is None:
+                return False, None
+            if protect_live_owner:
+                for network in networks:
+                    pid = network["pid"]
+                    if network["name"] == sandbox_id and isinstance(pid, int) and _pid_alive(pid):
+                        return False, pid
             # No container is left. The rootfs can be in a known store or in the store that the
             # network's label names, and the run directory is under <store>/run/<sandbox_id>.
             known = sorted(
@@ -225,33 +285,45 @@ class PodmanClient:
                 | self._discovered_stores
                 | {
                     network["store"]
-                    for network in self._networks()
+                    for network in networks
                     if network["name"] == sandbox_id and network["store"]
                 }
             )
             stores = [store for store in known if (Path(store) / "sandboxes" / sandbox_id).is_dir()]
-            return self._discard_traces(
-                sandbox_id, stores, [str(Path(store) / "run" / sandbox_id) for store in known]
+            return (
+                self._discard_traces(
+                    sandbox_id, stores, [str(Path(store) / "run" / sandbox_id) for store in known]
+                ),
+                None,
             )
-        # The container's store label locates the rest of the sandbox. Removal then follows the
+        # The container's labels identify its owner and store. Removal then follows the
         # pool's own teardown order: container, network, rootfs, run directory.
-        [info] = json.loads(raw)
-        store = ((info.get("Config") or {}).get("Labels") or {}).get(STORE_LABEL)
+        [info] = json.loads(inspect.stdout)
+        labels = (info.get("Config") or {}).get("Labels") or {}
+        if protect_live_owner:
+            observed_pid = _parse_pid(labels.get(PID_LABEL))
+            if observed_pid is not None and _pid_alive(observed_pid):
+                return False, observed_pid
+        store = labels.get(STORE_LABEL)
         if self._podman("rm", "-f", sandbox_id) is None:
-            return False
+            return False, None
         run_dirs = [str(Path(store) / "run" / sandbox_id)] if store else []
-        return self._discard_traces(sandbox_id, [store] if store else [], run_dirs)
+        return self._discard_traces(sandbox_id, [store] if store else [], run_dirs), None
 
     def _discard_traces(self, sandbox_id: str, stores: list[str], run_dirs: list[str]) -> bool:
         """Remove the sandbox's network, its rootfs in each of ``stores``, and its ``run`` directories.
 
         True if the network and each rootfs are gone afterwards."""
-        # A sandbox of an older pool has no network of its own. ``network exists`` then fails
-        # without output, so it counts as gone.
-        reclaimed = (
-            self._podman("network", "exists", sandbox_id) is None
-            or self._podman("network", "rm", sandbox_id) is not None
-        )
+        # ``network exists`` exits 0 when present and 1 when absent; any other status is a lookup error.
+        probe = self._run_podman("network", "exists", sandbox_id)
+        if probe.missing_binary or probe.returncode == 1:
+            reclaimed = True
+        elif probe.returncode == 0:
+            reclaimed = self._podman("network", "rm", sandbox_id) is not None
+        else:
+            if probe.stderr.strip():
+                print("podman network: %s" % probe.stderr.strip().splitlines()[-1], file=sys.stderr)
+            reclaimed = False
         for store in stores:
             try:
                 btrfs = BtrfsStore(store)
@@ -296,6 +368,7 @@ class ReapResult:
     deleted: tuple[str, ...]
     failed: tuple[str, ...]
     dry_run: bool
+    inventory_failed: bool = False
 
 
 def reap_sandboxes(
@@ -304,24 +377,22 @@ def reap_sandboxes(
     podman_bin: str | None = None,
     older_than: timedelta | None = None,
     dry_run: bool = False,
-    now: datetime | None = None,
 ) -> ReapResult:
     """Reclaim sandboxes whose owner process has exited, keeping live and unknown-owner ones.
 
     Unknown-owner sandboxes are reclaimed only when ``older_than`` is set and their timestamp is at
-    or before ``now - older_than``. Snapshots are never deleted.
+    or before ``datetime.now(UTC) - older_than``. Snapshots are never deleted.
     """
     stores = [str(Path(store).expanduser())] if store is not None else [default_podman_store()]
-    client = PodmanClient(podman_bin=podman_bin, stores=stores)
-    current = now if now is not None else datetime.now(UTC)
-    cutoff = current - older_than if older_than is not None else None
+    client = PodmanClient(podman_bin=podman_bin, stores=stores, discover_stores=store is None)
+    cutoff = datetime.now(UTC) - older_than if older_than is not None else None
 
     planned: list[ReapEntry] = []
     kept: list[ReapEntry] = []
     for sandbox in client.list_sandboxes():
         sandbox_id = str(sandbox["id"])
         pid = sandbox.get("pid")
-        if isinstance(pid, int) and not isinstance(pid, bool):
+        if isinstance(pid, int):
             if _pid_alive(pid):
                 kept.append(ReapEntry(sandbox_id, f"owner pid {pid} is alive", pid=pid))
             else:
@@ -336,19 +407,28 @@ def reap_sandboxes(
         else:
             kept.append(ReapEntry(sandbox_id, "owner unknown (younger than cutoff)"))
 
+    final_planned: list[ReapEntry] = []
     deleted: list[str] = []
     failed: list[str] = []
-    if not dry_run:
+    if dry_run:
+        final_planned = planned
+    else:
         for entry in planned:
-            if client.delete_sandbox(entry.sandbox_id):
+            reclaimed, live_pid = client._delete_sandbox(entry.sandbox_id, protect_live_owner=True)
+            if live_pid is not None:
+                kept.append(ReapEntry(entry.sandbox_id, f"owner pid {live_pid} is alive", pid=live_pid))
+                continue
+            final_planned.append(entry)
+            if reclaimed:
                 deleted.append(entry.sandbox_id)
             else:
                 failed.append(entry.sandbox_id)
 
     return ReapResult(
-        planned=tuple(planned),
+        planned=tuple(final_planned),
         kept=tuple(kept),
         deleted=tuple(deleted),
         failed=tuple(failed),
         dry_run=dry_run,
+        inventory_failed=client.inventory_failed,
     )

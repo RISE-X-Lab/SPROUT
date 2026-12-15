@@ -149,9 +149,10 @@ Completions message JSON object to a UTF-8 file on this host and pass it through
 sprout resume <trial directory> --step <k> --message-file <path of the JSON file on this host>
 ```
 
-`--message-file` is the sole message option. Sprout validates the file on the host before starting
-a container or installing OpenHands, and `"role"` (`"user"` or `"assistant"`) selects the insertion
-mode:
+`--message-file` is the sole message option, and `"role"` (`"user"` or `"assistant"`) selects the
+insertion mode. `sprout.resume` and `sprout resume` validate the file on the host before starting
+any container; direct `harbor trial start` validates it during agent setup, after the container
+starts and before OpenHands is installed:
 
 - **`"role": "user"`**: requires `"content"` to be a UTF-8 JSON string (no lone surrogates):
 
@@ -211,9 +212,13 @@ mode:
 
 Passing `resume_message_file` without a resume, or pointing `--message-file` / `resume_message_file`
 to a missing, non-UTF-8, invalid JSON, non-object (such as an array, bare string, or plain text),
-unsupported `role`, invalid `user` `content`, or invalid `assistant` `tool_calls` file fails before
-any container or OpenHands installation starts (exit 2 from `sprout resume`, `InvalidResumeError`
-from `sprout.resume`, `ValueError` from `SproutOpenHandsSDK`).
+unsupported `role`, invalid `user` `content`, or invalid `assistant` `tool_calls` file is rejected
+at two points:
+
+- **`sprout.resume` / `sprout resume`**: before any container starts (`InvalidResumeError` from
+  `sprout.resume`, exit 2 from `sprout resume`).
+- **Direct `harbor trial start` (`SproutOpenHandsSDK`)**: during agent setup, after the container
+  starts and before OpenHands installation (`ValueError`).
 
 ## The `sprout` CLI and public `async` Python API
 

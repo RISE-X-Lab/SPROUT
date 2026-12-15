@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -548,3 +550,101 @@ async def test_fresh_run_with_resume_message_file_raises_invalid_resume_error_be
     assert fake_podman.calls() == []
     assert list(trials_dir.iterdir()) == []
     assert upstream.requests == []
+
+
+def test_resume_resolves_relative_local_task_and_refuses_wrong_or_unverifiable_task(
+    tmp_path, monkeypatch, fake_podman, fake_btrfs_store, capsys
+):
+    """ADR-0012 UC-3 (C9) regression (C): relative local task never silently switches verifier across cwds."""
+    import asyncio
+
+    from harbor.models.task.task import Task
+    from harbor.publisher.packager import Packager
+    from harbor.trial.trial import Trial
+
+    from sprout.cli import main as cli_main
+
+    checkout_a, checkout_b, empty_dir = tmp_path / "a", tmp_path / "b", tmp_path / "empty"
+    empty_dir.mkdir()
+    for checkout in (checkout_a, checkout_b):
+        shutil.copytree(HARBOR_SHELL_TASK, checkout / "task")
+    (checkout_b / "task" / "tests" / "test.sh").write_text("echo 0 > /logs/verifier/reward.txt\n")
+
+    digest_a = f"sha256:{Packager.compute_content_hash(checkout_a / 'task')[0]}"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        checksum_a = str(Task(task_dir=checkout_a / "task").checksum)
+
+    class _Observed(Exception):
+        pass
+
+    selected: list[Path] = []
+
+    async def observe(self):
+        selected.append((self.task.paths.tests_dir / "test.sh").resolve())
+        raise _Observed
+
+    monkeypatch.setattr(Trial, "run", observe)
+
+    # 1) Real Harbor metadata (relative trials_dir + lock.json/result.json): resolves checkout A from any cwd.
+    rel_src = _seed_source_trial(checkout_a / "trials", fake_btrfs_store)
+    rel_cfg = json.loads((rel_src / "config.json").read_text(encoding="utf-8"))
+    rel_cfg["task"] = {"path": "task"}
+    rel_cfg["trials_dir"] = "trials"
+    (rel_src / "config.json").write_text(json.dumps(rel_cfg, indent=2), encoding="utf-8")
+    (rel_src / "lock.json").write_text(
+        json.dumps({"task": {"type": "local", "digest": digest_a, "path": "task"}}), encoding="utf-8"
+    )
+    (rel_src / "result.json").write_text(json.dumps({"task_checksum": checksum_a}), encoding="utf-8")
+    rel_before = _tree_hashes(rel_src)
+
+    for cwd in (checkout_a, checkout_b, empty_dir):
+        monkeypatch.chdir(cwd)
+        with pytest.raises(_Observed):
+            asyncio.run(sprout.resume(rel_src, step=2, trials_dir=tmp_path / f"out-rel-{cwd.name}"))
+    assert [p.parents[2].name for p in selected] == ["a", "a", "a"]
+    assert _tree_hashes(rel_src) == rel_before
+
+    # 2) Absolute unrelated trials_dir + recorded digest: accepts A, refuses B (wrong verifier) and empty cwd.
+    selected.clear()
+    abs_src = _seed_source_trial(tmp_path / "shared-trials", fake_btrfs_store)
+    abs_cfg = json.loads((abs_src / "config.json").read_text(encoding="utf-8"))
+    abs_cfg["task"] = {"path": "task"}
+    (abs_src / "config.json").write_text(json.dumps(abs_cfg, indent=2), encoding="utf-8")
+    (abs_src / "lock.json").write_text(
+        json.dumps({"task": {"type": "local", "digest": digest_a, "path": "task"}}), encoding="utf-8"
+    )
+    (abs_src / "result.json").write_text(json.dumps({"task_checksum": checksum_a}), encoding="utf-8")
+    abs_before = _tree_hashes(abs_src)
+
+    monkeypatch.chdir(checkout_a)
+    with pytest.raises(_Observed):
+        asyncio.run(sprout.resume(abs_src, step=2, trials_dir=tmp_path / "out-abs-a"))
+    assert [p.parents[2].name for p in selected] == ["a"]
+
+    for bad_cwd in (checkout_b, empty_dir):
+        monkeypatch.chdir(bad_cwd)
+        with pytest.raises(sprout.InvalidResumeError, match="cannot identify local task"):
+            asyncio.run(sprout.resume(abs_src, step=2, trials_dir=tmp_path / f"out-abs-{bad_cwd.name}"))
+        assert cli_main(["resume", str(abs_src), "--step", "2"]) == 2
+        assert "cannot identify local task" in capsys.readouterr().err
+    assert _tree_hashes(abs_src) == abs_before
+
+    # 3) Unverifiable relative task (absolute trials_dir, no lock.json/result.json): refused pre-flight.
+    selected.clear()
+    unverifiable_src = _seed_source_trial(checkout_a / "unverifiable-trials", fake_btrfs_store)
+    unverifiable_cfg = json.loads((unverifiable_src / "config.json").read_text(encoding="utf-8"))
+    unverifiable_cfg["task"] = {"path": "task"}
+    (unverifiable_src / "config.json").write_text(json.dumps(unverifiable_cfg, indent=2), encoding="utf-8")
+    unverifiable_before = _tree_hashes(unverifiable_src)
+
+    for cwd in (checkout_a, checkout_b, empty_dir):
+        monkeypatch.chdir(cwd)
+        with pytest.raises(sprout.InvalidResumeError, match="cannot identify local task"):
+            asyncio.run(sprout.resume(unverifiable_src, step=2, trials_dir=tmp_path / f"out-unv-{cwd.name}"))
+        assert cli_main(["resume", str(unverifiable_src), "--step", "2"]) == 2
+        assert "cannot identify local task" in capsys.readouterr().err
+
+    assert selected == []
+    assert fake_podman.calls() == []
+    assert _tree_hashes(unverifiable_src) == unverifiable_before

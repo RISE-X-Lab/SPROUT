@@ -78,10 +78,13 @@ def run_reap(args: argparse.Namespace) -> int:
         print(f"{verb:13s}  {entry.sandbox_id}  ({entry.reason})")
     for entry in result.kept:
         print(f"{'kept':13s}  {entry.sandbox_id}  ({entry.reason})")
+    if result.inventory_failed:
+        print("sprout reap: podman inventory failed; orphan rootfs scan skipped", file=sys.stderr)
     if not result.planned and not result.kept:
-        print("No managed sandboxes found.")
+        if not result.inventory_failed:
+            print("No managed sandboxes found.")
     elif result.dry_run:
         print(f"Dry run: {len(result.planned)} planned, {len(result.kept)} kept.")
     else:
         print(f"Reaped {len(result.deleted)}, failed {len(result.failed)}, kept {len(result.kept)}.")
-    return 1 if result.failed else 0
+    return 1 if (result.failed or result.inventory_failed) else 0
