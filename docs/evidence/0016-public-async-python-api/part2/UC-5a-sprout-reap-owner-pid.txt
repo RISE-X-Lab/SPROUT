@@ -1,34 +1,65 @@
-Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
-Constraint: ADR-0012 UC-5a & PR #8 — sprout reap reclaims only dead-owner sandboxes (including network+rootfs without container), keeps live and unknown-owner sandboxes, never deletes snapshots, exits 0
+Code commit: 540e4defa31cb7d2c9865ceb6e1945af27101478 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-5a & E23 — sprout reap reclaims only dead-owner sandboxes (including network+rootfs without container), keeps live and unknown-owner sandboxes even if podman listing fails, reports failed network probe with exit 1, restricts orphan scan to explicit --store, and never deletes snapshots
 
 Setup on real Podman + btrfs store:
-  dead_owner_container: sprout-06c0490161b2
-  dead_owner_network_and_rootfs_only (PR #8): sprout-7596d32357b9
-  live_owner_container: sprout-a3042365ab3f
+  dead_owner_container: sprout-27af04090816
+  dead_owner_network_and_rootfs_only: sprout-688906b8dcd5
+  live_owner_container: sprout-bec04a2ec8d4
   unknown_owner_unlabeled_container: sprout-unkn00000001
   existing_snapshots_before: ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
 
+# Failed podman ps / network ls with --older-than 0s keeps live sandbox intact and exits 1:
+$ <venv>/bin/sprout reap --store <store> --older-than 0s --podman-bin <tmp>/podman-list-fail
+[stderr]
+podman ps: lookup failed
+podman network: lookup failed
+sprout reap: podman inventory failed; orphan rootfs scan skipped
+[exit code: 1]
+live_owner_container_network_rootfs_preserved=True
+
 $ <venv>/bin/sprout reap --dry-run --store <store>
-would reclaim  sprout-06c0490161b2  (owner pid 932866 is gone)
-would reclaim  sprout-7596d32357b9  (owner pid 933033 is gone)
-kept           sprout-a3042365ab3f  (owner pid 933268 is alive)
+would reclaim  sprout-27af04090816  (owner pid 1400762 is gone)
+would reclaim  sprout-688906b8dcd5  (owner pid 1400897 is gone)
+kept           sprout-bec04a2ec8d4  (owner pid 1401139 is alive)
 kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
 Dry run: 2 planned, 2 kept.
 [exit code: 0]
 
 $ <venv>/bin/sprout reap --store <store>
-reclaimed      sprout-06c0490161b2  (owner pid 932866 is gone)
-reclaimed      sprout-7596d32357b9  (owner pid 933033 is gone)
-kept           sprout-a3042365ab3f  (owner pid 933268 is alive)
+reclaimed      sprout-27af04090816  (owner pid 1400762 is gone)
+reclaimed      sprout-688906b8dcd5  (owner pid 1400897 is gone)
+kept           sprout-bec04a2ec8d4  (owner pid 1401139 is alive)
 kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
 Reaped 2, failed 0, kept 2.
 [stderr]
-podman inspect: Error: no such container "sprout-7596d32357b9"
+podman inspect: Error: no such container "sprout-688906b8dcd5"
 [exit code: 0]
+
+# Explicit --store <store> with --older-than 1h keeps old orphan rootfs in <tmp>/other-store intact:
+$ <venv>/bin/sprout reap --store <store> --older-than 1h
+kept           sprout-bec04a2ec8d4  (owner pid 1401139 is alive)
+kept           sprout-unkn00000001  (owner unknown (younger than cutoff))
+kept           sprout-otherlive001  (owner pid 1400761 is alive)
+Reaped 0, failed 0, kept 3.
+[exit code: 0]
+other_store_orphan_intact=True
+
+# Failing `network exists` on a dead-owner sandbox reports 1 failure and exits 1:
+$ <venv>/bin/sprout reap --store <store> --podman-bin <tmp>/podman-net-exists-fail
+failed         sprout-abbd55abd959  (owner pid 1402081 is gone)
+kept           sprout-bec04a2ec8d4  (owner pid 1401139 is alive)
+kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
+kept           sprout-otherlive001  (owner pid 1400761 is alive)
+Reaped 0, failed 1, kept 3.
+[stderr]
+podman network: lookup failed
+[exit code: 1]
+unremoved_network_still_present=True
 
 Post-reap verification:
   dead_owner_container_gone=True
   dead_owner_network_rootfs_gone=True
   live_owner_kept=True
   unknown_owner_kept=True
+  other_store_orphan_intact=True
   snapshots_unchanged=True
