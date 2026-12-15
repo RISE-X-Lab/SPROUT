@@ -31,13 +31,18 @@ LAYERS = {
     "harbor": {"sprout_sandbox", "_run", "gateway"},
     "api": {"sprout_sandbox", "_run", "gateway", "harbor"},
     "sprout": {"api"},
+    "cli": {"sprout", "_run"},
 }
 
 
 def package_files(package: str) -> list[Path]:
-    """The Python files of ``package``. For ``sprout``, only the modules directly in ``src/sprout``."""
+    """The Python files of ``package``. ``sprout`` holds ``__init__.py``; ``__main__.py`` joins ``cli``."""
     if package == "sprout":
-        return sorted((SRC / "sprout").glob("*.py"))
+        return [path for path in sorted((SRC / "sprout").glob("*.py")) if path.name != "__main__.py"]
+    if package == "cli":
+        files = sorted((SRC / "sprout" / "cli").rglob("*.py"))
+        entry = SRC / "sprout" / "__main__.py"
+        return [*files, entry] if entry.is_file() else files
     if package in OTHER_PACKAGES:
         root = SRC / package if (SRC / package).is_dir() else REPO / package
         return sorted(root.rglob("*.py"))
@@ -140,3 +145,53 @@ def test_removed_packages_are_absent_and_unimported():
     )
 
     assert (present, imports) == ([], [])
+
+
+def test_cli_imports_only_the_public_api():
+    """ADR-0016 C2: trial CLI modules import only ``sprout``; ``host.py`` imports only doctor/reap."""
+    import sprout
+
+    public_names = set(sprout.__all__)
+    host_file = SRC / "sprout" / "cli" / "host.py"
+    host_allowed = ("sprout._run.doctor", "sprout._run.reap", "sprout.cli")
+    forbidden_roots = ("harbor", "sprout_sandbox")
+
+    offenders: list[str] = []
+    cli_files = package_files("cli")
+    assert cli_files != []
+    for path in cli_files:
+        for module in sorted(imported_modules(path)):
+            if any(module == root or module.startswith(root + ".") for root in forbidden_roots):
+                offenders.append(f"{path.relative_to(REPO)} imports {module}")
+                continue
+            if module != "sprout" and not module.startswith("sprout."):
+                continue
+            if path == host_file:
+                if not any(module == allow or module.startswith(allow + ".") for allow in host_allowed):
+                    offenders.append(f"{path.relative_to(REPO)} imports {module}")
+            else:
+                if module == "sprout" or module == "sprout.cli" or module.startswith("sprout.cli."):
+                    continue
+                head = module.removeprefix("sprout.")
+                if "." not in head and head in public_names:
+                    continue
+                offenders.append(f"{path.relative_to(REPO)} imports {module}")
+
+    assert offenders == []
+
+    loaded = modules_loaded_by("import sprout.cli")
+    heavy = (
+        "harbor",
+        "httpx",
+        "pydantic",
+        "sprout.harbor",
+        "sprout.gateway",
+        "sprout._run",
+        "sprout_sandbox",
+    )
+    loaded_heavy = [
+        module
+        for module in loaded
+        if any(module == prefix or module.startswith(prefix + ".") for prefix in heavy)
+    ]
+    assert loaded_heavy == []
