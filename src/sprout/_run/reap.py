@@ -14,11 +14,12 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sprout_sandbox.btrfs_store import BtrfsStore
+from sprout_sandbox.btrfs_store import BtrfsStore, default_podman_store
 from sprout_sandbox.podman_cli import default_podman_bin
 from sprout_sandbox.podman_containers import MANAGED_LABEL, PID_LABEL, STORE_LABEL
 
@@ -72,6 +73,7 @@ class PodmanClient:
     def __init__(self, podman_bin: str | None = None, stores: Iterable[str] = ()) -> None:
         self.podman_bin = podman_bin or default_podman_bin()
         self.stores = sorted({str(Path(store).expanduser().resolve()) for store in stores})
+        self._discovered_stores: set[str] = set()
 
     def _podman(self, *args: str) -> str | None:
         """stdout of a podman command, or ``None`` (with stderr reported) when it failed."""
@@ -108,7 +110,7 @@ class PodmanClient:
                 )
         # A rootfs whose container and network are both gone has no label to find it by, so each
         # known store is searched.
-        for store in self.stores:
+        for store in sorted(set(self.stores) | self._discovered_stores):
             directory = Path(store) / "sandboxes"
             if not directory.is_dir():
                 continue
@@ -138,10 +140,13 @@ class PodmanClient:
             if not isinstance(item, dict) or not item.get("name"):
                 continue
             labels = item.get("labels") or {}
+            store = labels.get(STORE_LABEL)
+            if isinstance(store, str) and store:
+                self._discovered_stores.add(str(Path(store).expanduser().resolve()))
             result.append(
                 {
                     "name": item["name"],
-                    "store": labels.get(STORE_LABEL),
+                    "store": store,
                     "pid": _parse_pid(labels.get(PID_LABEL)),
                     "created": item.get("created"),
                 }
@@ -161,6 +166,9 @@ class PodmanClient:
                 continue
             created = item.get("Created")
             labels = item.get("Labels") or {}
+            store = labels.get(STORE_LABEL)
+            if isinstance(store, str) and store:
+                self._discovered_stores.add(str(Path(store).expanduser().resolve()))
             result.append(
                 {
                     "id": names[0],
@@ -214,6 +222,7 @@ class PodmanClient:
             # network's label names, and the run directory is under <store>/run/<sandbox_id>.
             known = sorted(
                 set(self.stores)
+                | self._discovered_stores
                 | {
                     network["store"]
                     for network in self._networks()
@@ -267,3 +276,79 @@ def _parse_ts(text: object) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class ReapEntry:
+    """One sandbox considered by ``reap_sandboxes``: planned for deletion or kept, with its reason."""
+
+    sandbox_id: str
+    reason: str
+    pid: int | None = None
+
+
+@dataclass(frozen=True)
+class ReapResult:
+    """Outcome of planning and optionally deleting orphaned Podman sandboxes."""
+
+    planned: tuple[ReapEntry, ...]
+    kept: tuple[ReapEntry, ...]
+    deleted: tuple[str, ...]
+    failed: tuple[str, ...]
+    dry_run: bool
+
+
+def reap_sandboxes(
+    *,
+    store: str | Path | None = None,
+    podman_bin: str | None = None,
+    older_than: timedelta | None = None,
+    dry_run: bool = False,
+    now: datetime | None = None,
+) -> ReapResult:
+    """Reclaim sandboxes whose owner process has exited, keeping live and unknown-owner ones.
+
+    Unknown-owner sandboxes are reclaimed only when ``older_than`` is set and their timestamp is at
+    or before ``now - older_than``. Snapshots are never deleted.
+    """
+    stores = [str(Path(store).expanduser())] if store is not None else [default_podman_store()]
+    client = PodmanClient(podman_bin=podman_bin, stores=stores)
+    current = now if now is not None else datetime.now(UTC)
+    cutoff = current - older_than if older_than is not None else None
+
+    planned: list[ReapEntry] = []
+    kept: list[ReapEntry] = []
+    for sandbox in client.list_sandboxes():
+        sandbox_id = str(sandbox["id"])
+        pid = sandbox.get("pid")
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            if _pid_alive(pid):
+                kept.append(ReapEntry(sandbox_id, f"owner pid {pid} is alive", pid=pid))
+            else:
+                planned.append(ReapEntry(sandbox_id, f"owner pid {pid} is gone", pid=pid))
+            continue
+        if cutoff is None:
+            kept.append(ReapEntry(sandbox_id, "owner unknown (pass --older-than to reclaim)"))
+            continue
+        created = _parse_ts(sandbox.get("created_at"))
+        if created is not None and created <= cutoff:
+            planned.append(ReapEntry(sandbox_id, f"owner unknown, created {sandbox.get('created_at')}"))
+        else:
+            kept.append(ReapEntry(sandbox_id, "owner unknown (younger than cutoff)"))
+
+    deleted: list[str] = []
+    failed: list[str] = []
+    if not dry_run:
+        for entry in planned:
+            if client.delete_sandbox(entry.sandbox_id):
+                deleted.append(entry.sandbox_id)
+            else:
+                failed.append(entry.sandbox_id)
+
+    return ReapResult(
+        planned=tuple(planned),
+        kept=tuple(kept),
+        deleted=tuple(deleted),
+        failed=tuple(failed),
+        dry_run=dry_run,
+    )
