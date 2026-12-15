@@ -19,10 +19,10 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from sprout._run.control import RunControl
+from sprout._run.events import CHECKPOINT_CAPTURED
+from sprout._run.journal import JournalWriter
 from sprout.gateway.server import GATEWAY_EVENT, LocalReply
-from sprout.run.control import RunControl
-from sprout.run.events import CHECKPOINT_CAPTURED
-from sprout.run.journal import JournalWriter
 
 #: Seconds that ``close`` waits for the record of a cancelled request. An agent that does not read the
 #: gateway's answer can delay it.
@@ -36,7 +36,7 @@ class StepCheckpointPolicy:
         self,
         *,
         journal: JournalWriter,
-        take_snapshot: Callable[[str], str | None],
+        take_snapshot: Callable[[str], str | None] | None,
         session_ckpt: str,
         first_step: int = 1,
         inserted_message: dict[str, Any] | None = None,
@@ -109,6 +109,8 @@ class StepCheckpointPolicy:
 
     def _capture(self, *, final: bool) -> None:
         self._step += 1
+        if self._take_snapshot is None:
+            return
         snapshot_id = self._take_snapshot(f"step-{self._step}")
         self._journal.emit(
             CHECKPOINT_CAPTURED,

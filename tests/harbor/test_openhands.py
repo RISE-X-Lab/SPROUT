@@ -41,12 +41,12 @@ from harbor.models.trial.config import TrialConfig  # noqa: E402
 from harbor.models.trial.result import TrialResult  # noqa: E402
 from harbor.trial.trial import Trial  # noqa: E402
 
+from sprout._run.events import Usage  # noqa: E402
+from sprout._run.journal import JournalWriter, read_journal  # noqa: E402
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable  # noqa: E402
 from sprout.gateway.server import GatewayServer  # noqa: E402
 from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK, openhands  # noqa: E402
 from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
-from sprout.run.events import Usage  # noqa: E402
-from sprout.run.journal import JournalWriter, read_journal  # noqa: E402
 from tests.harbor.conftest import commands  # noqa: E402
 from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
 from tests.support.http import chat_server, silent_endpoint  # noqa: E402
@@ -214,6 +214,60 @@ async def test_a_run_that_fails_ends_its_journal_as_failed(agent, environment, m
     records = read_journal(tmp_path / "trajectory.jsonl")
     assert [record["type"] for record in records] == ["sandbox.created", "run.started", "run.finished"]
     assert records[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize("bad", ["no", "false", 0, 1, None], ids=repr)
+def test_snapshots_option_rejects_non_bool(tmp_path, bad):
+    """ADR-0012 UC-7: typos such as ``--agent-kwarg snapshots=no`` fail fast."""
+    with pytest.raises(ValueError, match="snapshots must be a bool"):
+        SproutOpenHandsSDK(logs_dir=tmp_path, model_name="openai/m", snapshots=bad)
+
+
+async def test_snapshots_false_takes_no_btrfs_snapshots_and_writes_no_checkpoints(
+    tmp_path, monkeypatch, environment, fake_btrfs
+):
+    """ADR-0012 UC-7: ``snapshots=False`` passes ``take_snapshot=None`` and emits no checkpoints."""
+    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    seen_take_snapshot: list[Any] = []
+    real_policy = StepCheckpointPolicy
+
+    def capture_policy(*args, **kwargs):
+        seen_take_snapshot.append(kwargs.get("take_snapshot"))
+        return real_policy(*args, **kwargs)
+
+    async def fake_agent_run(self, instruction, env, context):
+        variables = env._merge_env(None)
+        async with httpx.AsyncClient(
+            base_url=variables["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+            headers={"Authorization": "Bearer " + variables["LLM_API_KEY"]},
+        ) as client:
+            for step in range(2):
+                response = await client.post(
+                    "/chat/completions",
+                    json={"model": "m", "messages": [{"role": "user", "content": f"turn-{step}"}]},
+                )
+                assert response.status_code == 200
+
+    monkeypatch.setattr(openhands, "StepCheckpointPolicy", capture_policy)
+    monkeypatch.setattr(OpenHandsSDK, "run", fake_agent_run)
+    before_calls = len(fake_btrfs.calls())
+
+    with chat_server([terminal_reply("echo hi"), last_reply()]) as upstream:
+        agent = SproutOpenHandsSDK(
+            logs_dir=tmp_path,
+            model_name="openai/m",
+            snapshots=False,
+            extra_env={"LLM_API_KEY": "provider-key", "LLM_BASE_URL": upstream.url + "/v1"},
+        )
+        await agent.run("Solve the task.", environment, AgentContext())
+
+    records = read_journal(tmp_path / "trajectory.jsonl")
+    new_btrfs_calls = fake_btrfs.calls()[before_calls:]
+    assert seen_take_snapshot == [None]
+    assert [r for r in records if r["type"] == "checkpoint.captured"] == []
+    assert [r["status"] for r in records if r["type"] == "gateway.request"] == ["ok", "ok"]
+    assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "completed"
+    assert [c for c in new_btrfs_calls if c[:2] == ["subvolume", "snapshot"]] == []
 
 
 async def test_an_agent_that_times_out_leaves_no_open_request_and_a_complete_journal(

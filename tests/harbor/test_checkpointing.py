@@ -13,11 +13,11 @@ from typing import Any
 import httpx
 import pytest
 
+from sprout._run.events import Usage
+from sprout._run.journal import JournalWriter, read_journal
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable
 from sprout.gateway.server import GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
-from sprout.run.events import Usage
-from sprout.run.journal import JournalWriter, read_journal
 from tests.harbor.model import last_reply, terminal_reply
 from tests.support.http import chat_server, silent_endpoint
 from tests.support.waiting import wait_until
@@ -109,7 +109,7 @@ def running(
 def running_against(
     url: str,
     path: Path,
-    sandbox: Sandbox,
+    sandbox: Sandbox | None,
     *,
     first_step: int = 1,
     inserted_message: dict[str, Any] | None = None,
@@ -121,13 +121,13 @@ def running_against(
         token = table.mint("agent", run_id="run-1").token
         policy = StepCheckpointPolicy(
             journal=journal,
-            take_snapshot=sandbox.take_snapshot,
+            take_snapshot=sandbox.take_snapshot if sandbox is not None else None,
             session_ckpt="/conversation",
             first_step=first_step,
             inserted_message=inserted_message,
         )
         with GatewayServer(table, journal=journal, request_policy=policy) as server:
-            yield Run(Agent(server.base_url, token, sandbox), policy, path, requests)
+            yield Run(Agent(server.base_url, token, sandbox or Sandbox()), policy, path, requests)
 
 
 def test_each_reply_is_one_step_captured_after_its_tool_calls(tmp_path):
@@ -409,3 +409,38 @@ def test_an_inserted_answer_is_journaled_with_zero_usage_and_close_does_not_wait
     assert elapsed < 1.0
     [record] = [r for r in read_journal(tmp_path / "trajectory.jsonl") if r["type"] == "gateway.request"]
     assert (record["status"], record["usage"], record["spent_usd"]) == ("inserted", Usage().as_dict(), 0.0)
+
+
+def test_disabling_snapshots_skips_captures_but_keeps_step_counts_and_close_semantics(tmp_path):
+    """ADR-0012 UC-7: ``take_snapshot=None`` skips checkpoints while advancing ``_step`` and keeping close."""
+    path = tmp_path / "trajectory.jsonl"
+    with chat_server([terminal_reply("a"), terminal_reply("b"), last_reply()]) as provider:
+        with running_against(provider.url, path, None, requests=provider.requests) as run:
+            for _ in range(3):
+                run.agent.turn()
+            run.policy.capture_final()
+            run.policy.close()
+            assert run.policy._step == 3
+            assert run.agent.request().status_code == 400
+            assert run.checkpoints("step") == []
+
+    # Open requests are still cancelled and waited for when snapshots are off.
+    cancel_path = tmp_path / "cancel.jsonl"
+    with silent_endpoint(1) as (url, opened), ThreadPoolExecutor(max_workers=1) as pool:
+        with running_against(url, cancel_path, None) as run:
+            pending = pool.submit(run.agent.request)
+            assert opened.wait(5)
+            run.policy.close()
+            assert pending.result(timeout=5).status_code == 502
+            assert run.checkpoints("step") == []
+    assert [r["status"] for r in read_journal(cancel_path) if r["type"] == "gateway.request"] == [
+        "upstream_error"
+    ]
+
+    # Pending assistant message at final step still raises when snapshots are off.
+    ended_path = tmp_path / "ended.jsonl"
+    with running_against(
+        "http://127.0.0.1:1", ended_path, None, inserted_message={"role": "assistant"}
+    ) as run:
+        with pytest.raises(ValueError, match="not inserted"):
+            run.policy.capture_final()

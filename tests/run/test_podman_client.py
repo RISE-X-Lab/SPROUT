@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from sprout.run.reap import PodmanClient
+from sprout._run.reap import PodmanClient
 from tests.support.tools import FakeBtrfs, FakePodman, ManagedContainer, ManagedNetwork, recorded_sequence
 
 NAME = "sprout-000000000001"

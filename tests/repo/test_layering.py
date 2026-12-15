@@ -21,17 +21,16 @@ from tests.support.paths import REPO
 SRC = REPO / "src"
 #: The top-level packages of this repository other than ``sprout``.
 OTHER_PACKAGES = ("sprout_sandbox", "ops", "tests")
-#: The packages below every layer.
-LEAVES = {"sprout_sandbox", "sprout"}
 #: Packages moved out of ``refactor`` (ADR-0012 C2): preserved on ``main``, absent and unimported here.
 REMOVED_PACKAGES = ("worker", "runstore", "services", "search", "eval", "rl_driver")
 #: Each package, and the packages of this repository that it may import besides itself.
 LAYERS = {
     "sprout_sandbox": set(),
-    "sprout": set(),
-    "run": LEAVES,
-    "gateway": LEAVES | {"run"},
-    "harbor": LEAVES | {"run", "gateway"},
+    "_run": {"sprout_sandbox"},
+    "gateway": {"sprout_sandbox", "_run"},
+    "harbor": {"sprout_sandbox", "_run", "gateway"},
+    "api": {"sprout_sandbox", "_run", "gateway", "harbor"},
+    "sprout": {"api"},
 }
 
 
@@ -121,10 +120,12 @@ def test_each_package_under_src_sprout_has_a_row_in_the_layering_table():
 
 
 def test_importing_the_run_package_loads_no_other_module():
-    """Importing ``sprout.run`` loads only the package root, not ``control`` or ``httpx``."""
-    loaded = modules_loaded_by("import sprout.run")
+    """Importing ``sprout._run`` loads no submodule of ``_run``, ``harbor``, or ``httpx``."""
+    loaded = modules_loaded_by("import sprout._run")
 
-    assert loaded == ["sprout", "sprout.run"]
+    assert {"sprout", "sprout._run"} <= set(loaded)
+    assert [m for m in loaded if m.startswith("sprout._run.")] == []
+    assert not ({"httpx", "harbor", "sprout.harbor", "sprout.gateway", "sprout_sandbox"} & set(loaded))
 
 
 def test_removed_packages_are_absent_and_unimported():

@@ -6,8 +6,8 @@ from collections.abc import Callable
 
 import pytest
 
+from sprout._run.events import Usage
 from sprout.gateway.routing import ModelRoute, RoutingTable, SlotToken, endpoint
-from sprout.run.events import Usage
 
 #: USD per million tokens. Each class of token has its own rate.
 PRICING = {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75}

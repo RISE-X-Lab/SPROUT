@@ -14,9 +14,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from sprout.run.events import CHECKPOINT_CAPTURED, SANDBOX_CREATED
-from sprout.run.journal import journal_events
+from sprout._run.events import CHECKPOINT_CAPTURED, SANDBOX_CREATED
+from sprout._run.journal import journal_events
 from sprout_sandbox import BtrfsStore
+from sprout_sandbox.btrfs_store import config_path
 
 
 @dataclass(frozen=True)
@@ -76,10 +77,10 @@ def snapshot_deleter(backend: str, store: str | None) -> Callable[[str], bool] |
         return "a podman run: %s" % error
 
     def delete(snapshot_id: str) -> bool:
-        if not (btrfs.snapshots / snapshot_id).is_dir():
-            return True
         try:
-            asyncio.run(btrfs.delete_snapshot(snapshot_id))
+            path = btrfs.snapshots / snapshot_id
+            if path.is_dir() or config_path(path).exists():
+                asyncio.run(btrfs.delete_snapshot(snapshot_id))
         except Exception as error:  # noqa: BLE001 - reported per snapshot, never raised
             print("%s: %s" % (snapshot_id, error), file=sys.stderr)
             return False
@@ -88,18 +89,8 @@ def snapshot_deleter(backend: str, store: str | None) -> Callable[[str], bool] |
     return delete
 
 
-def sweep(snapshots: JournalSnapshots, delete: Callable[[str], bool]) -> tuple[int, int]:
-    """Delete each of ``snapshots`` with ``delete``, mark the journal swept, and return the counts.
-
-    The counts are the deleted and the failed snapshots. A torn last line of the journal moves into
-    the mark, as ``torn_tail``, so that the journal stays a file of whole lines.
-    """
-    deleted = failed = 0
-    for snapshot_id in snapshots.ids:
-        if delete(snapshot_id):
-            deleted += 1
-        else:
-            failed += 1
+def _mark_swept(snapshots: JournalSnapshots, deleted: int, failed: int) -> None:
+    """Append the ``snapshots.swept`` marker, folding any torn last line into ``torn_tail``."""
     marker = {
         "v": 2,
         "type": "snapshots.swept",
@@ -119,4 +110,38 @@ def sweep(snapshots: JournalSnapshots, delete: Callable[[str], bool]) -> tuple[i
             stream.truncate(whole_lines_end)
     with snapshots.path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(marker) + "\n")
+
+
+def sweep(snapshots: JournalSnapshots, delete: Callable[[str], bool]) -> tuple[int, int]:
+    """Delete each of ``snapshots`` with ``delete``, mark the journal swept, and return the counts.
+
+    The counts are the deleted and the failed snapshots. A torn last line of the journal moves into
+    the mark, as ``torn_tail``, so that the journal stays a file of whole lines.
+    """
+    deleted = failed = 0
+    for snapshot_id in snapshots.ids:
+        if delete(snapshot_id):
+            deleted += 1
+        else:
+            failed += 1
+    _mark_swept(snapshots, deleted, failed)
+    return deleted, failed
+
+
+async def sweep_async(snapshots: JournalSnapshots, store: Path | str) -> tuple[int, int]:
+    """Delete each of ``snapshots`` from ``store`` on the running event loop; mark when all succeed."""
+    btrfs = BtrfsStore(store)
+    deleted = failed = 0
+    for snapshot_id in snapshots.ids:
+        try:
+            path = btrfs.snapshots / snapshot_id
+            if path.is_dir() or config_path(path).exists():
+                await btrfs.delete_snapshot(snapshot_id)
+        except Exception as error:  # noqa: BLE001 - reported per snapshot, never raised
+            print("%s: %s" % (snapshot_id, error), file=sys.stderr)
+            failed += 1
+        else:
+            deleted += 1
+    if failed == 0:
+        _mark_swept(snapshots, deleted, failed)
     return deleted, failed

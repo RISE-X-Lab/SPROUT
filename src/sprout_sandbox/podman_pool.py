@@ -9,9 +9,9 @@ Snapshots are disk-only. A sandbox started from one has the files and none of th
 ``disk_only=False`` raises ``NotImplementedError``.
 
 The pool deletes no snapshot. :meth:`BtrfsStore.delete_snapshot` deletes one, and
-``sprout.run.sweep`` calls it for the ids that a run's journal records. A killed process
+``sprout._run.sweep`` calls it for the ids that a run's journal records. A killed process
 leaves its container running on a subvolume that nothing else references, and
-``sprout.run.reap.PodmanClient`` removes it.
+``sprout._run.reap.PodmanClient`` removes it.
 """
 
 from __future__ import annotations
@@ -229,7 +229,7 @@ class PodmanPool:
         """Remove the container, network, rootfs and run directory of each sandbox that the pool holds.
 
         The pool drops a sandbox even if its teardown fails half-way, and the ``PodmanError`` names what
-        is left. A retry cannot finish teardown; ``sprout.run.reap.PodmanClient(stores=...)`` can."""
+        is left. A retry cannot finish teardown; ``sprout._run.reap.PodmanClient(stores=...)`` can."""
         for sb in sandboxes:
             sandbox_id = sb._container_id
             if not sandbox_id or sandbox_id not in self._sandboxes:
@@ -252,7 +252,7 @@ class PodmanPool:
         """Drop the handles on ``sandboxes`` and leave them running. Closing the pool then leaves them alone.
 
         This is for a sandbox that must outlive its pool, such as one whose final snapshot failed and that
-        so holds the only copy of the rollout. ``sprout.run.reap.PodmanClient`` or a person removes it."""
+        so holds the only copy of the rollout. ``sprout._run.reap.PodmanClient`` or a person removes it."""
         for sb in sandboxes:
             sandbox_id = sb._container_id
             if sandbox_id and sandbox_id in self._sandboxes:

@@ -21,11 +21,11 @@ from typing import Any
 import httpx
 import pytest
 
+from sprout._run.control import RunControl
+from sprout._run.events import Usage
+from sprout._run.journal import JournalWriter, read_journal
 from sprout.gateway import GatewayServer, LocalReply, ModelRoute, RoutingTable
 from sprout.gateway.routing import SlotToken
-from sprout.run.control import RunControl
-from sprout.run.events import Usage
-from sprout.run.journal import JournalWriter, read_journal
 from tests.support.waiting import wait_until
 
 CHAT = "/v1/chat/completions"

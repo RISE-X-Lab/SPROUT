@@ -1,0 +1,77 @@
+Code commit: d9674f92e2351b14ab4566b1f731d3425c8cfffc (branch: feat/0016-public-async-python-api-part1)
+Constraint: ADR-0016 UC-3 (C5, D5) + ADR-0017 C3/C6 (invalid steps, swept/missing/incomplete/corrupt-config/no-snapshot trials, missing trial files, overlapping or occupied target directories, `resume_message_file` on fresh `sprout.run`, and all invalid `message_file` cases raise `SproutError` subclasses before any `podman` call, trial directory creation, or model call, leaving source and occupied trial files unchanged; availability check shares `read_config` with restore; assistant message at ended final step fails after start as `TrialRun(ok=False, exception_type='ValueError', rewards=None)`)
+
+1. Real run invoking `await sprout.resume(...)`, `await sprout.list_snapshots(...)`, and `await sprout.run(...)` across pre-flight error cases and the D5 post-start final-step check:
+
+$ PYTHONPATH=src:. python3 /path/to/ev_round2_fixes.py  # UC-3 section
+=== UC-3 (C5, D5) & ADR-0017 C3: Pre-flight errors and D5 post-start check ===
+--- 1. Pre-flight invalid step / trial state / snapshot / destination cases ---
+  case=step-zero exc=InvalidResumeError podman_calls=0 new_trials=0 source_unchanged=True
+  case=step-bool exc=InvalidResumeError podman_calls=0 new_trials=0 source_unchanged=True
+  case=snapshots-non-bool exc=InvalidResumeError podman_calls=0 new_trials=0 source_unchanged=True
+  case=non-existent-step-99 exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=uncaptured-empty-snapshot-id exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=swept-trial exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=snapshot-missing-from-store exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=source-trial-snapshots-off exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=missing-config exc=TrialNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=missing-journal exc=TrialNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=incomplete-snapshot-missing-json list_resumable=False store_status='missing' exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=truncated-image-json list_resumable=False store_status='missing' exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=non-object-image-json list_resumable=False store_status='missing' exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=non-object-image-config list_resumable=False store_status='missing' exc=SnapshotNotFoundError podman_calls=0 new_trials=0 source_unchanged=True
+  case=same-name-inherited-dir exc=InvalidResumeError podman_calls=0 source_unchanged=True
+  case=target-inside-source-dir exc=InvalidResumeError podman_calls=0 source_unchanged=True
+  case=occupied-destination-outside-source exc=InvalidResumeError podman_calls=0 source_unchanged=True occupied_unchanged=True
+  case=fresh-run-with-resume-message-file exc=InvalidResumeError msg='resume_message_file needs a resume; use sprout.resume() instead' podman_calls=0 new_trials=0
+
+--- 2. Pre-flight ADR-0017 C3 invalid message_file cases ---
+  case=missing-file exc=InvalidResumeError msg="cannot read resume_message_file: [Errno 2] No such file or directory: '<tmp>/msg-missing-file.json'" podman_calls=0 new_trials=0 source_unchanged=True
+  case=invalid-utf8 exc=InvalidResumeError msg="resume_message_file is not valid UTF-8: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte" podman_calls=0 new_trials=0 source_unchanged=True
+  case=invalid-json exc=InvalidResumeError msg='resume_message_file is not valid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)' podman_calls=0 new_trials=0 source_unchanged=True
+  case=json-nan exc=InvalidResumeError msg="resume_message_file is not valid JSON: unexpected non-standard JSON constant 'NaN'" podman_calls=0 new_trials=0 source_unchanged=True
+  case=json-array exc=InvalidResumeError msg='resume_message_file must hold one JSON object' podman_calls=0 new_trials=0 source_unchanged=True
+  case=plain-text exc=InvalidResumeError msg='resume_message_file is not valid JSON: Expecting value: line 1 column 1 (char 0)' podman_calls=0 new_trials=0 source_unchanged=True
+  case=missing-role exc=InvalidResumeError msg="resume_message_file role must be 'user' or 'assistant'" podman_calls=0 new_trials=0 source_unchanged=True
+  case=role-system exc=InvalidResumeError msg="resume_message_file role must be 'user' or 'assistant'" podman_calls=0 new_trials=0 source_unchanged=True
+  case=user-null-content exc=InvalidResumeError msg='resume_message_file user message must have a string content' podman_calls=0 new_trials=0 source_unchanged=True
+  case=user-lone-surrogate exc=InvalidResumeError msg="resume_message_file is not valid UTF-8: 'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed" podman_calls=0 new_trials=0 source_unchanged=True
+  case=assistant-bad-tool-calls exc=InvalidResumeError msg='resume_message_file tool_calls must be a list' podman_calls=0 new_trials=0 source_unchanged=True
+
+--- 3. D5 post-start check: assistant message at ended final step ---
+  d5_result: ok=False exception_type='ValueError' rewards=None upstream_requests=0 exception_message='the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)'
+[exit code: 0]
+
+2. C5 + ADR-0017 C3 + D5 + review regression pytest suite (51 cases, zero podman calls, zero new trial dirs, source SHA-256 unchanged):
+
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/api/test_resume_errors.py
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-step-zero] PASSED [  1%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-step-negative] PASSED [  3%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-step-bool] PASSED [  5%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-snapshots-non-bool] PASSED [  7%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-non-existent-step-99] PASSED [  9%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-uncaptured-empty-snapshot-id] PASSED [ 11%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-swept-trial] PASSED [ 13%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-snapshot-missing-from-store] PASSED [ 15%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-source-trial-with-snapshots-off] PASSED [ 17%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-missing-config] PASSED [ 19%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-corrupt-config] PASSED [ 21%]
+tests/api/test_resume_errors.py::test_invalid_step_or_trial_state_raises_before_podman_trial_dir_or_model[asyncio-missing-journal] PASSED [ 23%]
+tests/api/test_resume_errors.py::test_missing_source_trial_directory_raises_before_podman_or_trial_dir[asyncio] PASSED [ 25%]
+tests/api/test_resume_errors.py::test_invalid_message_file_raises_invalid_resume_error_before_start[asyncio-missing-file] PASSED [ 27%]
+[...] (all 25 ADR-0017 C3 invalid message_file cases PASSED)
+tests/api/test_resume_errors.py::test_final_step_resume_with_assistant_message_returns_failed_trial_run[asyncio] PASSED [ 76%]
+tests/api/test_resume_errors.py::test_resume_refuses_target_directory_overlapping_source_trial[asyncio-same-name-inherited-trials-dir] PASSED [ 78%]
+tests/api/test_resume_errors.py::test_resume_refuses_target_directory_overlapping_source_trial[asyncio-same-name-explicit-parent-dir] PASSED [ 80%]
+tests/api/test_resume_errors.py::test_resume_refuses_target_directory_overlapping_source_trial[asyncio-target-inside-source-dir] PASSED [ 82%]
+tests/api/test_resume_errors.py::test_resume_refuses_target_directory_overlapping_source_trial[asyncio-target-inside-source-dir-auto-name] PASSED [ 84%]
+tests/api/test_resume_errors.py::test_resume_refuses_target_directory_overlapping_source_trial[asyncio-target-dot-overlaps-source-dir] PASSED [ 86%]
+tests/api/test_resume_errors.py::test_resume_refuses_target_directory_overlapping_source_trial[asyncio-target-traversal-to-source-dir] PASSED [ 88%]
+tests/api/test_resume_errors.py::test_resume_and_run_refuse_occupied_trial_destination_outside_source[asyncio] PASSED [ 90%]
+tests/api/test_resume_errors.py::test_incomplete_snapshot_without_image_config_is_unresumable_and_refused_preflight[asyncio] PASSED [ 92%]
+tests/api/test_resume_errors.py::test_corrupt_snapshot_image_config_is_unresumable_and_refused_preflight[asyncio-truncated-json] PASSED [ 94%]
+tests/api/test_resume_errors.py::test_corrupt_snapshot_image_config_is_unresumable_and_refused_preflight[asyncio-non-object-json] PASSED [ 96%]
+tests/api/test_resume_errors.py::test_corrupt_snapshot_image_config_is_unresumable_and_refused_preflight[asyncio-non-object-config] PASSED [ 98%]
+tests/api/test_resume_errors.py::test_fresh_run_with_resume_message_file_raises_invalid_resume_error_before_start[asyncio] PASSED [100%]
+============================= 51 passed in 26.35s ==============================
+[exit code: 0]

@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
-from sprout.run.control import RunAborted, RunControl, post
+from sprout._run.control import RunAborted, RunControl, post
 
 
 def test_only_the_first_stop_request_counts():

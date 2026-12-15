@@ -32,12 +32,12 @@ from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import NetworkMode
 from harbor.models.task.paths import TaskPaths
 
+from sprout._run.events import RUN_FINISHED, RUN_STARTED, SANDBOX_CREATED
+from sprout._run.journal import JournalWriter
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable, endpoint
 from sprout.gateway.server import GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
 from sprout.harbor.environment import PERSISTENCE_DIR, PodmanEnvironment
-from sprout.run.events import RUN_FINISHED, RUN_STARTED, SANDBOX_CREATED
-from sprout.run.journal import JournalWriter
 
 #: The variables of the provider connection. Only the gateway reads their values.
 _KEY, _BASE_URL = "LLM_API_KEY", "LLM_BASE_URL"
@@ -54,11 +54,15 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
         self,
         *args: Any,
         resume_message_file: str | Path | None = None,
+        snapshots: bool = True,
         **kwargs: Any,
     ) -> None:
         """``resume_message_file`` holds one Chat Completions user or assistant JSON object on this host."""
         super().__init__(*args, **kwargs)
+        if not isinstance(snapshots, bool):
+            raise ValueError(f"snapshots must be a bool, got {snapshots!r}")
         self._resume_message_file = resume_message_file
+        self._snapshots = snapshots
 
     @property
     def extra_env(self) -> dict[str, str]:
@@ -139,7 +143,7 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
             token = table.mint(self.name(), run_id=journal.run_id)
             policy = StepCheckpointPolicy(
                 journal=journal,
-                take_snapshot=_snapshots_of(sandbox),
+                take_snapshot=_snapshots_of(sandbox) if self._snapshots else None,
                 session_ckpt=PERSISTENCE_DIR,
                 first_step=(sandbox.source_step or 0) + 1,
                 inserted_message=message if isinstance(message, dict) else None,

@@ -115,6 +115,19 @@ async def test_a_deleted_snapshot_takes_its_image_config_with_it(fake_btrfs_stor
     assert sorted(store.snapshots.iterdir()) == []
 
 
+async def test_deleting_a_snapshot_with_only_its_image_config_left_removes_the_config(
+    fake_btrfs_store, fake_btrfs
+):
+    store = BtrfsStore(fake_btrfs_store)
+    snapshot = store.snapshots / "sprout-000000000001-0001"
+    config_path(snapshot).write_text(json.dumps({"config": {"User": ""}}))
+
+    await store.delete_snapshot("sprout-000000000001-0001")
+
+    assert sorted(store.snapshots.iterdir()) == []
+    assert fake_btrfs.calls() == []
+
+
 @pytest.mark.parametrize("snapshot_id", ["", ".", "..", "../sandboxes/sprout-000000000001"])
 async def test_a_snapshot_id_must_be_one_path_component(fake_btrfs_store, fake_btrfs, snapshot_id):
     store = BtrfsStore(fake_btrfs_store)

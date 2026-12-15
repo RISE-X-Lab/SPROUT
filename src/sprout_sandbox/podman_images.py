@@ -98,9 +98,9 @@ async def ensure_base(
     info = await image_info(image, podman_bin=podman_bin, timeout=bulk_timeout, cwd=store.path)
     digest = _image_digest(info.get("Id") or "")
     base = store.bases / digest
-    if base.is_dir() and _extraction_format(base) == EXTRACTION_FORMAT:
+    if base.is_dir() and config_path(base).is_file() and _extraction_format(base) == EXTRACTION_FORMAT:
         return base
-    if base.is_dir() or config_path(base).exists():
+    if base.is_dir():
         await store.discard(base)
     # The extraction lands in a .partial- subvolume, and a rename publishes it, so a base that
     # exists is complete.
@@ -223,7 +223,14 @@ def _write_config(subvolume: Path, payload: dict[str, Any]) -> None:
 
 def read_config(subvolume: Path) -> dict[str, Any]:
     """The OCI config subset saved beside a subvolume (``CONFIG_KEYS``)."""
-    config: dict[str, Any] = json.loads(config_path(subvolume).read_text()).get("config") or {}
+    data = json.loads(config_path(subvolume).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object in %s" % config_path(subvolume))
+    config = data.get("config")
+    if config is None:
+        return {}
+    if not isinstance(config, dict):
+        raise ValueError("expected 'config' to be a JSON object in %s" % config_path(subvolume))
     return config
 
 

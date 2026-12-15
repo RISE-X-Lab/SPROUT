@@ -28,6 +28,25 @@ classes:
   - module: harbor.models.trial.config
     cls: TrialConfig
     methods: [model_validate]
+    fields: [task, trial_name, trials_dir, timeout_multiplier, agent, environment, job_id]
+  - module: harbor.models.trial.config
+    cls: TaskConfig
+    fields: [path]
+  - module: harbor.models.trial.config
+    cls: AgentConfig
+    fields: [name, import_path, model_name, kwargs, env]
+  - module: harbor.models.trial.config
+    cls: EnvironmentConfig
+    fields: [type, import_path, delete, kwargs]
+  - module: harbor.models.trial.result
+    cls: TrialResult
+    fields: [trial_name, task_name, verifier_result, exception_info, started_at, finished_at]
+  - module: harbor.models.trial.result
+    cls: ExceptionInfo
+    fields: [exception_type, exception_message]
+  - module: harbor.models.verifier.result
+    cls: VerifierResult
+    fields: [rewards]
   - module: harbor.models.task.task
     cls: Task
   - module: harbor.models.task.paths

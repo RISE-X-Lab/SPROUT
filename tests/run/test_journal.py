@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from sprout.run.events import Usage
-from sprout.run.journal import JournalWriter, journal_events, read_journal
+from sprout._run.events import Usage
+from sprout._run.journal import JournalWriter, journal_events, read_journal
 
 #: RFC 3339 UTC with milliseconds. Journals on disk have this precision, so it cannot change.
 MILLISECOND_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
