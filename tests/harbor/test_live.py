@@ -519,7 +519,9 @@ def test_sprout_resume_cli_with_assistant_message_runs_tool_call_as_step_3(trial
     records = read_journal(resumed_dir / "agent" / "trajectory.jsonl")
     gateway_reqs = [r for r in records if r["type"] == "gateway.request"]
     assert gateway_reqs[0]["status"] == "inserted"
-    assert gateway_reqs[0]["usage"] == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    assert gateway_reqs[0]["usage"]["input_tokens"] == 0
+    assert gateway_reqs[0]["usage"]["output_tokens"] == 0
+    assert all(value == 0 for value in gateway_reqs[0]["usage"].values())
     step3_id = [r["snapshot_id"] for r in records if r["type"] == "checkpoint.captured" and r["step"] == 3][0]
     assert "inserted" in (trial.store / "snapshots" / step3_id / "log.txt").read_text(encoding="utf-8")
 
