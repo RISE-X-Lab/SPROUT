@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -49,17 +48,12 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _read_recorded_task_identity(source_dir: Path) -> tuple[str | None, str | None]:
-    """Return ``(lock_digest, result_checksum)`` recorded by Harbor in ``source_dir``, if present."""
+def _read_recorded_task_digest(source_dir: Path) -> str | None:
+    """Return ``task.digest`` recorded by Harbor in ``source_dir/lock.json``, if present."""
     lock_data = _read_json_dict(source_dir / "lock.json")
     lock_task = lock_data.get("task") if lock_data is not None else None
     raw_digest = lock_task.get("digest") if isinstance(lock_task, dict) else None
-    expected_digest = raw_digest if isinstance(raw_digest, str) and raw_digest.startswith("sha256:") else None
-
-    result_data = _read_json_dict(source_dir / "result.json")
-    raw_checksum = result_data.get("task_checksum") if result_data is not None else None
-    expected_checksum = raw_checksum if isinstance(raw_checksum, str) and raw_checksum else None
-    return expected_digest, expected_checksum
+    return raw_digest if isinstance(raw_digest, str) and raw_digest.startswith("sha256:") else None
 
 
 def _origin_cwd_from_trials_dir(source_dir: Path, raw_trials_dir: object) -> Path | None:
@@ -78,12 +72,7 @@ def _origin_cwd_from_trials_dir(source_dir: Path, raw_trials_dir: object) -> Pat
     return None
 
 
-def _matches_recorded_task(
-    candidate: Path,
-    *,
-    expected_digest: str | None,
-    expected_checksum: str | None,
-) -> bool:
+def _matches_recorded_task(candidate: Path, *, expected_digest: str | None) -> bool:
     if not candidate.is_dir():
         return False
     if expected_digest is not None:
@@ -91,17 +80,6 @@ def _matches_recorded_task(
 
         content_hash, _ = Packager.compute_content_hash(candidate)
         if f"sha256:{content_hash}" != expected_digest:
-            return False
-    if expected_checksum is not None:
-        from harbor.models.task.task import Task
-
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)
-                actual_checksum = str(Task(task_dir=candidate).checksum)
-        except (OSError, ValueError):
-            return False
-        if actual_checksum != expected_checksum:
             return False
     return True
 
@@ -120,25 +98,20 @@ def _resolve_local_task_path(source_dir: Path, raw_config: dict[str, Any], data:
     if task_path.is_absolute():
         return
 
-    expected_digest, expected_checksum = _read_recorded_task_identity(source_dir)
-    has_identity = expected_digest is not None or expected_checksum is not None
+    expected_digest = _read_recorded_task_digest(source_dir)
     origin_cwd = _origin_cwd_from_trials_dir(source_dir, raw_config.get("trials_dir"))
 
     candidates: list[Path] = []
     if origin_cwd is not None:
         candidates.append((origin_cwd / task_path).resolve())
-    if has_identity:
+    if expected_digest is not None:
         for base in (source_dir.parent.parent, Path.cwd()):
             candidate = (base / task_path).resolve()
             if candidate not in candidates:
                 candidates.append(candidate)
 
     for candidate in candidates:
-        if _matches_recorded_task(
-            candidate,
-            expected_digest=expected_digest,
-            expected_checksum=expected_checksum,
-        ):
+        if _matches_recorded_task(candidate, expected_digest=expected_digest):
             task_data = dict(raw_task)
             task_data["path"] = str(candidate)
             data["task"] = task_data

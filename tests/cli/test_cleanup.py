@@ -382,7 +382,54 @@ def test_reap_explicit_store_limits_orphan_rootfs_scan_to_that_store(
     out = capsys.readouterr().out
 
     assert code == 0
-    assert "Reaped 1, failed 0, kept 1." in out
+    assert "Reaped 1, failed 0, kept 0." in out
+    assert live_b not in out
     assert not (store_a / "sandboxes" / orphan_a).exists()
     assert (store_b / "sandboxes" / orphan_b).is_dir()
     assert ["rm", "-f", live_b] not in fake_podman.calls()
+
+
+def test_reap_explicit_store_skips_other_store_dead_containers_and_networks_in_preview_and_run(
+    tmp_path, fake_podman: FakePodman, fake_btrfs_store, capsys
+):
+    """UC-5 / UC-5a regression (F): explicit ``--store A`` leaves store B's dead sandboxes untouched."""
+    store_a = fake_btrfs_store
+    store_b = tmp_path / "store-b"
+    dead_ctr_b = "sprout-000000000014"
+    dead_net_b = "sprout-000000000015"
+    old_ts = 1_700_000_000
+    for sid in (dead_ctr_b, dead_net_b):
+        _seed_sandbox_traces(store_b, sid, mtime=old_ts)
+    fake_podman.containers_exist(
+        ManagedContainer(name=dead_ctr_b, store=store_b, created=old_ts, pid=DEAD_PID),
+    )
+    fake_podman.networks_exist(
+        ManagedNetwork(name=dead_ctr_b, store=store_b, created="2023-11-14T22:13:20Z", pid=DEAD_PID),
+        ManagedNetwork(name=dead_net_b, store=store_b, created="2023-11-14T22:13:20Z", pid=DEAD_PID),
+    )
+
+    # Empty store A: neither dry-run nor execution plans or deletes store B's sandboxes.
+    for argv in (["reap", "--store", str(store_a), "--dry-run"], ["reap", "--store", str(store_a)]):
+        code = main(argv)
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "No managed sandboxes found." in out
+        assert dead_ctr_b not in out and dead_net_b not in out
+        assert (store_b / "sandboxes" / dead_ctr_b).is_dir()
+        assert (store_b / "sandboxes" / dead_net_b).is_dir()
+        assert ["rm", "-f", dead_ctr_b] not in fake_podman.calls()
+        assert ["network", "rm", dead_ctr_b] not in fake_podman.calls()
+        assert ["network", "rm", dead_net_b] not in fake_podman.calls()
+
+    # Verify via PodmanClient.leftovers that B's container, both networks, and both rootfs still exist.
+    client_b = PodmanClient(stores=[str(store_b)])
+    assert client_b.leftovers(dead_ctr_b) == ["container", "network", f"rootfs in {store_b.resolve()}"]
+    assert client_b.leftovers(dead_net_b) == ["network", f"rootfs in {store_b.resolve()}"]
+
+    # When store B itself is selected, both dead sandboxes in B are reclaimed cleanly.
+    reap_b_code = main(["reap", "--store", str(store_b)])
+    reap_b_out = capsys.readouterr().out
+    assert reap_b_code == 0
+    assert "Reaped 2, failed 0, kept 0." in reap_b_out
+    assert client_b.leftovers(dead_ctr_b) == []
+    assert client_b.leftovers(dead_net_b) == []

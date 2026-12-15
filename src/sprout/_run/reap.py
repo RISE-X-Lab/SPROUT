@@ -63,6 +63,13 @@ def _parse_pid(value: object) -> int | None:
     return None
 
 
+def _normalize_store(value: object) -> str | None:
+    """Canonicalize a non-empty store path label, or return ``None``."""
+    if isinstance(value, str) and value:
+        return str(Path(value).expanduser().resolve())
+    return None
+
+
 @dataclass(frozen=True)
 class _PodmanResult:
     returncode: int | None
@@ -111,6 +118,9 @@ class PodmanClient:
             return None
         return result.stdout
 
+    def _matches_store(self, store: str | None) -> bool:
+        return self._discover_stores or (store is not None and store in self.stores)
+
     def list_sandboxes(self) -> list[dict[str, Any]]:
         """Every managed container, every sandbox network, and every rootfs in a known store.
 
@@ -119,13 +129,19 @@ class PodmanClient:
         containers = self._containers()
         networks = self._networks()
         self.inventory_failed = containers is None or networks is None
-        result = list(containers or [])
-        seen = {item["id"] for item in result}
+        result: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for container in containers or []:
+            seen.add(container["id"])
+            if self._matches_store(container["store"]):
+                result.append({k: v for k, v in container.items() if k != "store"})
         # A network left without its container keeps the pool's labels (including ``sprout.pid``
         # and ``sprout.store``), so list networks before unlabeled rootfs directories.
         for network in networks or []:
             if network["name"] not in seen:
                 seen.add(network["name"])
+                if not self._matches_store(network["store"]):
+                    continue
                 created = _parse_ts(network["created"])
                 result.append(
                     {
@@ -172,9 +188,9 @@ class PodmanClient:
             if not isinstance(item, dict) or not item.get("name"):
                 continue
             labels = item.get("labels") or {}
-            store = labels.get(STORE_LABEL)
-            if self._discover_stores and isinstance(store, str) and store:
-                self._discovered_stores.add(str(Path(store).expanduser().resolve()))
+            store = _normalize_store(labels.get(STORE_LABEL))
+            if self._discover_stores and store:
+                self._discovered_stores.add(store)
             result.append(
                 {
                     "name": item["name"],
@@ -202,9 +218,9 @@ class PodmanClient:
                 continue
             created = item.get("Created")
             labels = item.get("Labels") or {}
-            store = labels.get(STORE_LABEL)
-            if self._discover_stores and isinstance(store, str) and store:
-                self._discovered_stores.add(str(Path(store).expanduser().resolve()))
+            store = _normalize_store(labels.get(STORE_LABEL))
+            if self._discover_stores and store:
+                self._discovered_stores.add(store)
             result.append(
                 {
                     "id": names[0],
@@ -217,6 +233,7 @@ class PodmanClient:
                     # deliberately named artifact.
                     "names": [],
                     "pid": _parse_pid(labels.get(PID_LABEL)),
+                    "store": store,
                 }
             )
         return result
@@ -280,15 +297,16 @@ class PodmanClient:
                         return False, pid
             # No container is left. The rootfs can be in a known store or in the store that the
             # network's label names, and the run directory is under <store>/run/<sandbox_id>.
-            known = sorted(
-                set(self.stores)
-                | self._discovered_stores
-                | {
+            network_stores = (
+                {
                     network["store"]
                     for network in networks
                     if network["name"] == sandbox_id and network["store"]
                 }
+                if self._discover_stores
+                else set()
             )
+            known = sorted(set(self.stores) | self._discovered_stores | network_stores)
             stores = [store for store in known if (Path(store) / "sandboxes" / sandbox_id).is_dir()]
             return (
                 self._discard_traces(
@@ -304,7 +322,7 @@ class PodmanClient:
             observed_pid = _parse_pid(labels.get(PID_LABEL))
             if observed_pid is not None and _pid_alive(observed_pid):
                 return False, observed_pid
-        store = labels.get(STORE_LABEL)
+        store = _normalize_store(labels.get(STORE_LABEL))
         if self._podman("rm", "-f", sandbox_id) is None:
             return False, None
         run_dirs = [str(Path(store) / "run" / sandbox_id)] if store else []
