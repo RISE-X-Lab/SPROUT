@@ -1,0 +1,61 @@
+Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-2 (C8) — sprout snapshots lists SPROUT step numbers, snapshot IDs, resumability, and Harbor step-numbering note without ops.report
+
+$ <venv>/bin/sprout snapshots <tmp>/trials/baseline
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
+1     sprout-fa656c4a7f9b-0001-step-1  yes        no     present  captured
+2     sprout-fa656c4a7f9b-0002-step-2  yes        no     present  captured
+3     sprout-fa656c4a7f9b-0003-step-3  yes        no     present  captured
+4     sprout-fa656c4a7f9b-0004-step-4  yes        yes    present  captured
+
+4/4 resumable (store: <store>)
+[exit code: 0]
+
+$ <venv>/bin/sprout snapshots <tmp>/trials/baseline --json
+{
+  "trial_dir": "<tmp>/trials/baseline",
+  "journal_path": "<tmp>/trials/baseline/agent/trajectory.jsonl",
+  "store": "<store>",
+  "swept": false,
+  "step_numbering_note": "SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.",
+  "snapshots": [
+    {
+      "step": 1,
+      "snapshot_id": "sprout-fa656c4a7f9b-0001-step-1",
+      "resumable": true,
+      "captured": true,
+      "final": false,
+      "store_status": "present",
+      "reason": "captured"
+    },
+    {
+      "step": 2,
+      "snapshot_id": "sprout-fa656c4a7f9b-0002-step-2",
+      "resumable": true,
+      "captured": true,
+      "final": false,
+      "store_status": "present",
+      "reason": "captured"
+    },
+    {
+      "step": 3,
+      "snapshot_id": "sprout-fa656c4a7f9b-0003-step-3",
+      "resumable": true,
+      "captured": true,
+      "final": false,
+      "store_status": "present",
+      "reason": "captured"
+    },
+    {
+      "step": 4,
+      "snapshot_id": "sprout-fa656c4a7f9b-0004-step-4",
+      "resumable": true,
+      "captured": true,
+      "final": true,
+      "store_status": "present",
+      "reason": "captured"
+    }
+  ]
+}
+[exit code: 0]

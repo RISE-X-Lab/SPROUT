@@ -1,0 +1,34 @@
+Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-5a & PR #8 — sprout reap reclaims only dead-owner sandboxes (including network+rootfs without container), keeps live and unknown-owner sandboxes, never deletes snapshots, exits 0
+
+Setup on real Podman + btrfs store:
+  dead_owner_container: sprout-06c0490161b2
+  dead_owner_network_and_rootfs_only (PR #8): sprout-7596d32357b9
+  live_owner_container: sprout-a3042365ab3f
+  unknown_owner_unlabeled_container: sprout-unkn00000001
+  existing_snapshots_before: ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
+
+$ <venv>/bin/sprout reap --dry-run --store <store>
+would reclaim  sprout-06c0490161b2  (owner pid 932866 is gone)
+would reclaim  sprout-7596d32357b9  (owner pid 933033 is gone)
+kept           sprout-a3042365ab3f  (owner pid 933268 is alive)
+kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
+Dry run: 2 planned, 2 kept.
+[exit code: 0]
+
+$ <venv>/bin/sprout reap --store <store>
+reclaimed      sprout-06c0490161b2  (owner pid 932866 is gone)
+reclaimed      sprout-7596d32357b9  (owner pid 933033 is gone)
+kept           sprout-a3042365ab3f  (owner pid 933268 is alive)
+kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
+Reaped 2, failed 0, kept 2.
+[stderr]
+podman inspect: Error: no such container "sprout-7596d32357b9"
+[exit code: 0]
+
+Post-reap verification:
+  dead_owner_container_gone=True
+  dead_owner_network_rootfs_gone=True
+  live_owner_kept=True
+  unknown_owner_kept=True
+  snapshots_unchanged=True

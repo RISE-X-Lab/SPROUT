@@ -1,0 +1,77 @@
+Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 D6 / C6 (pure-Python wheel with harbor==0.22.0 installs into an empty venv and runs sprout doctor without Go or a source checkout)
+
+Wheel built: sprout-0.2.0-py3-none-any.whl
+Requires-Dist:
+  Requires-Dist: harbor==0.22.0
+  Requires-Dist: httpx<1,>=0.27
+  Requires-Dist: hatchling; extra == 'dev'
+  Requires-Dist: mypy; extra == 'dev'
+  Requires-Dist: pytest>=8; extra == 'dev'
+  Requires-Dist: pyyaml>=6; extra == 'dev'
+  Requires-Dist: ruff; extra == 'dev'
+  Requires-Dist: types-pyyaml; extra == 'dev'
+  Requires-Dist: fonttools>=4; extra == 'docs'
+  Requires-Dist: uharfbuzz>=0.39; extra == 'docs'
+entry_points.txt:
+  [console_scripts]
+  sprout = sprout.cli:main
+runtime_files_in_wheel: []
+
+$ sh -c 'command -v go || echo "(go not found on PATH)"'
+(go not found on PATH)
+[exit code: 0]
+
+$ <venv>/bin/sprout --help
+usage: sprout [-h] {snapshots,resume,sweep,doctor,reap} ...
+
+Inspect, resume, and clean up checkpointed Harbor trials on Podman and btrfs.
+
+positional arguments:
+  {snapshots,resume,sweep,doctor,reap}
+    snapshots           list SPROUT steps and resumable snapshots of a trial
+    resume              resume a Harbor trial from a recorded SPROUT step
+    sweep               delete recorded snapshots of one or more trials (dry
+                        run without --yes)
+    doctor              check Podman, btrfs store, and keyring readiness on
+                        this host
+    reap                reclaim Podman sandboxes left by dead processes (never
+                        deletes snapshots)
+
+options:
+  -h, --help            show this help message and exit
+[exit code: 0]
+
+$ <venv>/bin/sprout doctor
+ok    podman    podman 6.1.3 (/path/to/home/.local/opt/podman/bin/podman)
+ok    store     <store>: btrfs, user_subvol_rm_allowed
+warn  keyring   kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000
+[exit code: 0]
+
+$ <venv>/bin/sprout doctor --json
+{
+  "podman_bin": "/path/to/home/.local/opt/podman/bin/podman",
+  "store": "<store>",
+  "checks": {
+    "podman": {
+      "status": "ok",
+      "detail": "podman 6.1.3 (/path/to/home/.local/opt/podman/bin/podman)"
+    },
+    "store": {
+      "status": "ok",
+      "detail": "<store>: btrfs, user_subvol_rm_allowed"
+    },
+    "keyring": {
+      "status": "warn",
+      "detail": "kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000"
+    }
+  }
+}
+[exit code: 0]
+
+$ <venv>/bin/python -c "import harbor, sprout, sprout.harbor; ..."
+harbor: 0.22.0
+sprout: <venv>/lib/python3.13/site-packages/sprout/__init__.py
+exports: ['InvalidResumeError', 'SnapshotInfo', 'SnapshotList', 'SnapshotNotFoundError', 'SproutError', 'SweepResult', 'TrialNotFoundError', 'TrialRun', 'list_snapshots', 'resume', 'run', 'sweep']
+harbor_classes: PodmanEnvironment SproutOpenHandsSDK
+[exit code: 0]

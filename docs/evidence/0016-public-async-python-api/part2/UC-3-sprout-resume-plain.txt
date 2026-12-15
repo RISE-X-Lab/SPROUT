@@ -1,0 +1,20 @@
+Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-3 (C9) & C5 — sprout resume from step 2 without manual IDs, steps 1-2 do not re-run, source snapshot stays ro=true and source trial files stay unchanged
+
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --trials-dir <tmp>/trials --trial-name uc3-plain
+trial_name: uc3-plain
+trial_dir: <tmp>/trials/uc3-plain
+rewards: {"reward": 1.0}
+[exit code: 0]
+upstream_model_requests=2 (steps 3..4 only; steps 1..2 skipped)
+source_step2_ro=ro=true
+source_trial_sha256_unchanged=True
+
+$ <venv>/bin/sprout snapshots <tmp>/trials/uc3-plain
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
+3     sprout-8f61801d7bc4-0001-step-3  yes        no     present  captured
+4     sprout-8f61801d7bc4-0002-step-4  yes        yes    present  captured
+
+2/2 resumable (store: <store>)
+[exit code: 0]
