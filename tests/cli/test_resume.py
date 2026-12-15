@@ -215,7 +215,7 @@ def test_resume_user_message_file_forwards_path_unchanged(tmp_path, fake_btrfs_s
         pytest.param('{"role": "assistant", "content": "Done."}', id="assistant-text-only"),
     ],
 )
-def test_resume_assistant_message_file_forwards_path_unchanged(
+def test_resume_assistant_role_message_forwards_path_unchanged(
     tmp_path, fake_btrfs_store, monkeypatch, capsys, payload
 ):
     """ADR-0012 UC-8 (C14) & ADR-0017 C6: ``--message-file`` with role=assistant reaches the agent."""
