@@ -1,6 +1,7 @@
-# Harbor loads the environment and the OpenHands agent in src/sprout/harbor/ (ADR-0010). Its own trials
-# there are the rewards that the worker's harbor grade must equal (ADR-0003). These are the surfaces
-# that the package and the slow tests call, pinned to the version they were validated against.
+# Harbor loads the environment and the OpenHands / mini-swe-agent agents in src/sprout/harbor/
+# (ADR-0010, ADR-0014). Its own trials there are the rewards that the worker's harbor grade must
+# equal (ADR-0003). These are the surfaces that the package and the slow tests call, pinned to the
+# version they were validated against.
 name: harbor
 upstream:
   package: harbor
@@ -25,6 +26,13 @@ classes:
   - module: harbor.agents.installed.openhands_sdk
     cls: OpenHandsSDK
     methods: [name, setup, install, run, version, extra_env, _get_env, populate_context_post_run]
+  - module: harbor.agents.installed.mini_swe_agent
+    cls: MiniSweAgent
+    methods: [name, setup, install, run, version, extra_env, model_connection, exec_as_agent,
+              _get_env, populate_context_post_run, get_version_command, parse_version]
+  - module: harbor.agents.model_connection
+    cls: ResolvedModelConnection
+    fields: [provider, api_key, base_url, configured_base_url, env]
   - module: harbor.models.trial.config
     cls: TrialConfig
     methods: [model_validate]

@@ -15,6 +15,7 @@ from sprout.api.types import TrialRun
 
 _AGENT_ALIASES: dict[str, str] = {
     "openhands": "sprout.harbor:SproutOpenHandsSDK",
+    "mini-swe-agent": "sprout.harbor:SproutMiniSweAgent",
 }
 _PODMAN_ENV_IMPORT = "sprout.harbor:PodmanEnvironment"
 _SENSITIVE_KEY_RE = re.compile(r"(KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|AUTH)", re.IGNORECASE)
