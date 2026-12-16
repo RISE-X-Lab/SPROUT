@@ -1,9 +1,49 @@
-Code commit: f52ec94da95821febd163de714837d7fdeb07659 (branch: feat/0016-public-async-python-api-part2)
-Constraint: ADR-0012 UC-3 (C9) & C5 — sprout resume from step 2 without manual IDs, resolves relative local task using lock.json task digest (including trials stored inside the task directory and across conflicting checkouts), rejects modified verifier or unverifiable relative task pre-flight, steps 1-2 do not re-run, source snapshot stays ro=true, source trial files stay unchanged
+Code commit: 69cdfb612b83360ba5c796cedf80786fdf5d0dc9 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-3 (C9) & C5 — sprout resume from step 2 without manual IDs, resolves relative task from origin launch dir on disk (using edited tests/test.sh in A from A or conflicting B, and supporting --path . with default trials/), falls back to lock.json digest only when launch dir cannot be derived (rejecting modified/mismatched task pre-flight with exit 2), steps 1-2 do not re-run, source snapshot stays ro=true, source trial files stay unchanged
 
-# 1) Source trial started inside the task directory (`cd <tmp>/task && harbor trial start --path .` with default `trials/`):
-lock_digest_matches=True task_checksum_changed_by_trials_dir=True
-$ (cd <tmp>/task && <venv>/bin/sprout resume <tmp>/task/trials/inside-task --step 2 --trials-dir <tmp>/trials --trial-name uc3-inside-task)
+# 1) (a) Source trial in <tmp>/checkout-a (`harbor trial start --path task`, default `trials/`)
+# Initial buggy tests/test.sh scored {"reward": 0.0}; config.json omits trials_dir (default 'trials').
+# After fixing <tmp>/checkout-a/task/tests/test.sh on disk (lock_digest_matches=False):
+$ (cd <tmp>/checkout-a && <venv>/bin/sprout resume <tmp>/checkout-a/trials/baseline --step 2 --trials-dir <tmp>/trials --trial-name uc3-edited-origin)
+trial_name: uc3-edited-origin
+trial_dir: <tmp>/trials/uc3-edited-origin
+rewards: {"reward": 1.0}
+[exit code: 0]
+upstream_model_requests=2 (steps 3..4 only; steps 1..2 skipped)
+source_step2_ro=ro=true
+source_trial_sha256_unchanged=True
+
+$ <venv>/bin/sprout snapshots <tmp>/trials/uc3-edited-origin
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
+3     sprout-2f3525072816-0001-step-3  yes        no     present  captured
+4     sprout-2f3525072816-0002-step-4  yes        yes    present  captured
+
+2/2 resumable (store: <store>)
+[exit code: 0]
+
+# 2) (b) Resumed from <tmp>/checkout-b holding a conflicting `task/tests/test.sh` (reward 0.0);
+# still uses checkout A's on-disk task and fixed verifier (reward 1.0):
+$ (cd <tmp>/checkout-b && <venv>/bin/sprout resume <tmp>/checkout-a/trials/baseline --step 2 --trials-dir <tmp>/trials --trial-name uc3-cross-checkout)
+trial_name: uc3-cross-checkout
+trial_dir: <tmp>/trials/uc3-cross-checkout
+rewards: {"reward": 1.0}
+[exit code: 0]
+upstream_model_requests=2 (steps 3..4 only; steps 1..2 skipped)
+source_step2_ro=ro=true
+source_trial_sha256_unchanged=True
+
+$ <venv>/bin/sprout snapshots <tmp>/trials/uc3-cross-checkout
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
+3     sprout-3294bad11e92-0001-step-3  yes        no     present  captured
+4     sprout-3294bad11e92-0002-step-4  yes        yes    present  captured
+
+2/2 resumable (store: <store>)
+[exit code: 0]
+
+# 3) (c) Source trial started inside the task directory (`cd <tmp>/dot-case/task && harbor trial start --path .` with default `trials/`):
+$ (cd <tmp>/dot-case/task && <venv>/bin/sprout resume <tmp>/dot-case/task/trials/inside-task --step 2 --trials-dir <tmp>/trials --trial-name uc3-inside-task)
 trial_name: uc3-inside-task
 trial_dir: <tmp>/trials/uc3-inside-task
 rewards: {"reward": 1.0}
@@ -12,44 +52,11 @@ upstream_model_requests=2 (steps 3..4 only; steps 1..2 skipped)
 source_step2_ro=ro=true
 source_trial_sha256_unchanged=True
 
-$ <venv>/bin/sprout snapshots <tmp>/trials/uc3-inside-task
-Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
-STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
-3     sprout-964dbbe7ac38-0001-step-3  yes        no     present  captured
-4     sprout-964dbbe7ac38-0002-step-4  yes        yes    present  captured
-
-2/2 resumable (store: <store>)
-[exit code: 0]
-
-# Modified verifier (<tmp>/task/tests/test.sh changed after source trial) fails pre-flight:
-$ (cd <tmp>/task && <venv>/bin/sprout resume <tmp>/task/trials/inside-task --step 2 --trials-dir <tmp>/mismatch-trials --trial-name uc3-mismatch)
+# 4) (d) Non-derivable launch dir (relative `--path task` + absolute `--trials-dir <tmp>/shared-trials`):
+# after editing <tmp>/checkout-a/task/tests/test.sh, digest mismatches and resume fails pre-flight:
+$ (cd <tmp>/checkout-a && <venv>/bin/sprout resume <tmp>/shared-trials/abs-trials-src --step 2 --trials-dir <tmp>/mismatch-trials --trial-name uc3-mismatch)
 [stderr]
-sprout resume: cannot identify local task '.' from source trial <tmp>/task/trials/inside-task; recorded relative task path cannot be verified against the source trial
+sprout resume: cannot identify local task 'task' from source trial <tmp>/shared-trials/abs-trials-src; recorded relative task path cannot be verified against the source trial
 [exit code: 2]
 mismatch_trial_dirs_created=0
-
-# 2) Source trial started in <tmp>/checkout-a with relative `--path task`;
-# resumed from <tmp>/checkout-b holding a conflicting `task/tests/test.sh` (reward 0.0):
-$ (cd <tmp>/checkout-b && <venv>/bin/sprout resume <tmp>/checkout-a/trials/baseline --step 2 --trials-dir <tmp>/trials --trial-name uc3-plain)
-trial_name: uc3-plain
-trial_dir: <tmp>/trials/uc3-plain
-rewards: {"reward": 1.0}
-[exit code: 0]
-upstream_model_requests=2 (steps 3..4 only; steps 1..2 skipped)
-source_step2_ro=ro=true
 source_trial_sha256_unchanged=True
-
-$ <venv>/bin/sprout snapshots <tmp>/trials/uc3-plain
-Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
-STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
-3     sprout-55c0019fd6a9-0001-step-3  yes        no     present  captured
-4     sprout-55c0019fd6a9-0002-step-4  yes        yes    present  captured
-
-2/2 resumable (store: <store>)
-[exit code: 0]
-
-# 3) Unverifiable relative task (absolute trials_dir, no lock.json) fails pre-flight:
-$ (cd <tmp>/checkout-b && <venv>/bin/sprout resume <tmp>/ambig-trial --step 2)
-[stderr]
-sprout resume: cannot identify local task 'task' from source trial <tmp>/ambig-trial; recorded relative task path cannot be verified against the source trial
-[exit code: 2]
