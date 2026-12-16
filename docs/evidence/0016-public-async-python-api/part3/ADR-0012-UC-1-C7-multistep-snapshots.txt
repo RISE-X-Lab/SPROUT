@@ -1,0 +1,165 @@
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0012 UC-1 (C7) — multi-step Harbor OpenHands trial on Podman + btrfs without Go runtime/sprout-runtime captures one read-only btrfs snapshot per model reply and produces standard Harbor verifier results.
+
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, networked `allow_internet = true`, >= 3 steps)
+  Repository: https://github.com/laude-institute/terminal-bench-2.git
+  Commit: 2fd12b88aafdd04a52c298e3940bcb189f9766d6
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+
+1. Confirm no `runtime/` directory exists in the checkout:
+
+$ ls -d <repo>/runtime
+ls: cannot access '<repo>/runtime': No such file or directory
+[exit code: 2]
+
+2. Run baseline Harbor OpenHands trial (`sprout.harbor:PodmanEnvironment` + `sprout.harbor:SproutOpenHandsSDK`):
+
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ harbor trial start \
+    --path <task_dir> \
+    --trials-dir <tmp>/adr0012/trials \
+    --trial-name uc1-baseline \
+    --env sprout.harbor:PodmanEnvironment \
+    --agent sprout.harbor:SproutOpenHandsSDK \
+    --model openai/<model>
+Starting trial: uc1-baseline
+Task: openssl-selfsigned-cert
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/adr0012/trials
+
+Trial completed!
+Trial name: uc1-baseline
+Task: terminal-bench/openssl-selfsigned-cert
+Started: 2026-12-16 08:19:47.534358+00:00
+Finished: 2026-12-16 08:21:15.772153+00:00
+Rewards: {'reward': 0.0}
+[exit code: 0]
+
+3. Inspect Podman environment receipt (`<trial_dir>/uc1-baseline__env.podman.json`):
+
+$ cat <tmp>/adr0012/trials/uc1-baseline/uc1-baseline__env.podman.json
+{
+  "backend": "podman",
+  "sandbox_id": "sprout-9fd990e3900e",
+  "store": "<store>",
+  "image": "alexgshaw/openssl-selfsigned-cert:20251031",
+  "overlay": null,
+  "snapshot": null,
+  "source_run_id": null,
+  "source_step": null,
+  "is_separate_verifier": false,
+  "ignored_snapshot": null
+}
+[exit code: 0]
+
+4. Inspect journal checkpoints, btrfs read-only flags, gateway requests, and Harbor verifier output:
+
+$ python3 <ext_pkg>/inspect_trials.py inspect <tmp>/adr0012/trials/uc1-baseline
+{
+  "trial_dir": "<tmp>/adr0012/trials/uc1-baseline",
+  "checkpoints_count": 30,
+  "checkpoints": [
+    {
+      "step": 1,
+      "run_id": "e27df3797727435b8cba1bffa72d9af7",
+      "snapshot_id": "sprout-9fd990e3900e-0001-step-1",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true"
+    },
+    {
+      "step": 2,
+      "run_id": "e27df3797727435b8cba1bffa72d9af7",
+      "snapshot_id": "sprout-9fd990e3900e-0002-step-2",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true"
+    },
+    {
+      "step": 3,
+      "run_id": "e27df3797727435b8cba1bffa72d9af7",
+      "snapshot_id": "sprout-9fd990e3900e-0003-step-3",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true"
+    },
+    [... steps 4..28 all captured=true, final=false, reason="captured", ro="ro=true" ...],
+    {
+      "step": 29,
+      "run_id": "e27df3797727435b8cba1bffa72d9af7",
+      "snapshot_id": "sprout-9fd990e3900e-0029-step-29",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true"
+    },
+    {
+      "step": 30,
+      "run_id": "e27df3797727435b8cba1bffa72d9af7",
+      "snapshot_id": "sprout-9fd990e3900e-0030-step-30",
+      "captured": true,
+      "final": true,
+      "reason": "captured",
+      "ro": "ro=true"
+    }
+  ],
+  "gateway_requests_count": 30,
+  "gateway_statuses": ["ok", ... (30 "ok" entries)],
+  "first_gateway_request": {
+    "v": 2,
+    "type": "gateway.request",
+    "seq": 3,
+    "run_id": "e27df3797727435b8cba1bffa72d9af7",
+    "agent_id": "openhands-sdk",
+    "sandbox_id": "sprout-9fd990e3900e",
+    "status": "ok",
+    "usage": {
+      "input_tokens": 6759,
+      "output_tokens": 242,
+      "cached_input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 0
+    }
+  },
+  "fork_origin": null,
+  "run_finished": {
+    "v": 2,
+    "type": "run.finished",
+    "seq": 63,
+    "run_id": "e27df3797727435b8cba1bffa72d9af7",
+    "agent_id": "openhands-sdk",
+    "sandbox_id": "sprout-9fd990e3900e",
+    "status": "completed"
+  },
+  "exception_info": null,
+  "verifier_result": {
+    "rewards": {
+      "reward": 0.0
+    }
+  },
+  "tool_calls_first_6": [
+    [3, ["call_ac8c577d755b418a86a68d55"]],
+    [4, ["call_8a8bafeb3e754d11842e8064"]],
+    [5, ["call_5e757739dd1c43dcbe0dd375"]],
+    [6, ["call_da305a2bd26f401ebdf7a1ef"]],
+    [7, ["call_c4dc35c10ff64a62802e89cf"]],
+    [8, ["call_8e4b2718af2543539a3f59a2"]]
+  ]
+}
+[exit code: 0]
+
+5. Harbor verifier pytest summary (`<trial_dir>/verifier/test-stdout.txt`):
+
+PASSED ../tests/test_outputs.py::test_directory_structure
+PASSED ../tests/test_outputs.py::test_key_file
+PASSED ../tests/test_outputs.py::test_certificate_file
+PASSED ../tests/test_outputs.py::test_combined_pem_file
+PASSED ../tests/test_outputs.py::test_verification_file
+FAILED ../tests/test_outputs.py::test_python_verification_script - AssertionError: ModuleNotFoundError: No module named 'cryptography'
+========================= 1 failed, 5 passed in 0.09s ==========================
+
+Summary: 30/30 model replies captured as 30 read-only (`ro=true`) btrfs snapshots with zero dependency on `runtime/` or `sprout-runtime`, and Harbor's verifier ran and wrote `result.json` (`rewards: {'reward': 0.0}`, 5/6 checks passed).

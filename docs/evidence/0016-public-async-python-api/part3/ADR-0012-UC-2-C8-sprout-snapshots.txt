@@ -1,0 +1,85 @@
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0012 UC-2 (C8) — `sprout snapshots <trial_dir>` lists SPROUT step numbers, snapshot IDs, resumability, store status, and the Harbor step-numbering note without `ops.report`.
+
+Target trial: `<tmp>/adr0012/trials/uc1-baseline` (30-step live hosted-model OpenHands trial from UC-1)
+
+1. Table output (`sprout snapshots <trial_dir>`):
+
+$ sprout snapshots <tmp>/adr0012/trials/uc1-baseline
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                       RESUMABLE  FINAL  STORE    REASON  
+1     sprout-9fd990e3900e-0001-step-1   yes        no     present  captured
+2     sprout-9fd990e3900e-0002-step-2   yes        no     present  captured
+3     sprout-9fd990e3900e-0003-step-3   yes        no     present  captured
+4     sprout-9fd990e3900e-0004-step-4   yes        no     present  captured
+5     sprout-9fd990e3900e-0005-step-5   yes        no     present  captured
+6     sprout-9fd990e3900e-0006-step-6   yes        no     present  captured
+7     sprout-9fd990e3900e-0007-step-7   yes        no     present  captured
+8     sprout-9fd990e3900e-0008-step-8   yes        no     present  captured
+9     sprout-9fd990e3900e-0009-step-9   yes        no     present  captured
+10    sprout-9fd990e3900e-0010-step-10  yes        no     present  captured
+11    sprout-9fd990e3900e-0011-step-11  yes        no     present  captured
+12    sprout-9fd990e3900e-0012-step-12  yes        no     present  captured
+13    sprout-9fd990e3900e-0013-step-13  yes        no     present  captured
+14    sprout-9fd990e3900e-0014-step-14  yes        no     present  captured
+15    sprout-9fd990e3900e-0015-step-15  yes        no     present  captured
+16    sprout-9fd990e3900e-0016-step-16  yes        no     present  captured
+17    sprout-9fd990e3900e-0017-step-17  yes        no     present  captured
+18    sprout-9fd990e3900e-0018-step-18  yes        no     present  captured
+19    sprout-9fd990e3900e-0019-step-19  yes        no     present  captured
+20    sprout-9fd990e3900e-0020-step-20  yes        no     present  captured
+21    sprout-9fd990e3900e-0021-step-21  yes        no     present  captured
+22    sprout-9fd990e3900e-0022-step-22  yes        no     present  captured
+23    sprout-9fd990e3900e-0023-step-23  yes        no     present  captured
+24    sprout-9fd990e3900e-0024-step-24  yes        no     present  captured
+25    sprout-9fd990e3900e-0025-step-25  yes        no     present  captured
+26    sprout-9fd990e3900e-0026-step-26  yes        no     present  captured
+27    sprout-9fd990e3900e-0027-step-27  yes        no     present  captured
+28    sprout-9fd990e3900e-0028-step-28  yes        no     present  captured
+29    sprout-9fd990e3900e-0029-step-29  yes        no     present  captured
+30    sprout-9fd990e3900e-0030-step-30  yes        yes    present  captured
+
+30/30 resumable (store: <store>)
+[exit code: 0]
+
+2. Structured JSON output (`sprout snapshots <trial_dir> --json`):
+
+$ sprout snapshots <tmp>/adr0012/trials/uc1-baseline --json
+{
+  "trial_dir": "<tmp>/adr0012/trials/uc1-baseline",
+  "journal_path": "<tmp>/adr0012/trials/uc1-baseline/agent/trajectory.jsonl",
+  "store": "<store>",
+  "swept": false,
+  "step_numbering_note": "SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.",
+  "snapshots": [
+    {
+      "step": 1,
+      "snapshot_id": "sprout-9fd990e3900e-0001-step-1",
+      "resumable": true,
+      "captured": true,
+      "final": false,
+      "store_status": "present",
+      "reason": "captured"
+    },
+    {
+      "step": 2,
+      "snapshot_id": "sprout-9fd990e3900e-0002-step-2",
+      "resumable": true,
+      "captured": true,
+      "final": false,
+      "store_status": "present",
+      "reason": "captured"
+    },
+    [... steps 3..29 omitted for brevity; all resumable=true, captured=true, final=false, store_status="present", reason="captured" ...],
+    {
+      "step": 30,
+      "snapshot_id": "sprout-9fd990e3900e-0030-step-30",
+      "resumable": true,
+      "captured": true,
+      "final": true,
+      "store_status": "present",
+      "reason": "captured"
+    }
+  ]
+}
+[exit code: 0]
