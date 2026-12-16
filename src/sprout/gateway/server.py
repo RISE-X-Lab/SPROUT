@@ -603,7 +603,7 @@ def _int_field(mapping: dict[str, Any], name: str) -> int:
         return 0
     try:
         return int(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -614,7 +614,7 @@ def _float_field(mapping: dict[str, Any], *names: str) -> float:
             continue
         try:
             number = float(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if math.isfinite(number):
             return number

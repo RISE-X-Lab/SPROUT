@@ -18,6 +18,8 @@ from sprout._run.journal import JournalWriter, read_journal
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable
 from sprout.gateway.server import GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
+from tests.gateway.test_server import Reply
+from tests.gateway.test_server import provider as raw_provider
 from tests.harbor.model import last_reply, terminal_reply
 from tests.support.http import chat_server, silent_endpoint
 from tests.support.waiting import wait_until
@@ -578,3 +580,26 @@ def test_steps_are_numbered_in_raw_records_when_snapshots_are_off(tmp_path):
         (4, "ok", 200),
     ]
     assert resumed_raws[0]["response"]["choices"][0]["message"] == inserted
+
+
+def test_out_of_range_usage_count_still_writes_summary_and_close_returns_immediately(tmp_path):
+    """ADR-0015 C3 & E20: an overflowing usage count keeps client bytes, summary, and fast ``close()``."""
+    body = b'{"choices":[],"usage":{"prompt_tokens":1e400}}'
+    journal_path = tmp_path / "overflow.jsonl"
+
+    with raw_provider(Reply(body=body)) as upstream:
+        with running_against(upstream.url, journal_path, None) as run:
+            response = run.agent.request()
+            started = time.monotonic()
+            run.policy.close()
+            elapsed = time.monotonic() - started
+
+    assert response.status_code == 200
+    assert response.content == body
+    assert elapsed < 1.0
+    records = read_journal(journal_path)
+    raws = [r for r in records if r["type"] == "gateway.raw"]
+    reqs = [r for r in records if r["type"] == "gateway.request"]
+    assert [(r["step"], r["status"], r["http_status"]) for r in raws] == [(1, "ok", 200)]
+    assert [r["status"] for r in reqs] == ["ok"]
+    assert reqs[0]["usage"]["input_tokens"] == 0
