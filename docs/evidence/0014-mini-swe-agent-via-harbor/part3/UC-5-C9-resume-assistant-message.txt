@@ -1,4 +1,4 @@
-Code commit: 70c337f9c1971956922eac32b7af0e1fdc488b1f (branch: feat/0014-mini-swe-agent-part3, base: refactor)
+Code commit: 2e320a90e6ddde332d125510832b7e16e48fc037 (hosted Parts A-C run at 70c337f9c1971956922eac32b7af0e1fdc488b1f; identical src/ and tests/ tree; branch: feat/0014-mini-swe-agent-part3, base: refactor)
 Use case / Constraint: ADR-0014 UC-5 (C9, D5, D7) + ADR-0017 — `sprout resume --message-file <json>` with `"role": "assistant"` and a `bash` tool call returns locally from the gateway with 0 tokens (`status="inserted"`), mini-swe-agent executes the command into step 3's read-only snapshot (`app/log.txt` contains `inserted\n`), step 4 continues upstream (`status="ok"`), and Harbor scores `result.json`; text-only assistant reply triggers mini-swe-agent's `FormatError` and continues upstream (D5); assistant message at the ended final step fails after the run with exit 1, `ValueError`, 0 requests, and no verifier score (D7).
 
 Source trial: `<tmp>/trials/uc1-baseline` (step 2 snapshot `sprout-64fd37ba3ee6-0002-step-2`, ended final step 14 snapshot `sprout-64fd37ba3ee6-0014-step-14`)
@@ -329,4 +329,66 @@ $ python3 <tmp>/inspect_mini.py hash-compare <tmp>/trials/uc1-baseline <tmp>/uc1
 source_trial_sha256_unchanged=True files_before=13 files_after=13
 [exit code: 0]
 
-Summary: At step 2 with a `bash` tool call, step 3 was answered locally (`status="inserted"`, 0 tokens), `echo inserted >> log.txt` ran and was captured in step 3's `ro=true` snapshot (`app/log.txt` = `'inserted\n'`), step 4 proceeded upstream (`status="ok"`), and Harbor scored `{'reward': 1.0}`. A text-only assistant reply (`"Done."`) triggered mini-swe-agent's `FormatError` (`n_consecutive_format_errors=1`) and continued upstream to `{'reward': 1.0}` (D5). At ended final step 14, the trial exited 1 with `ValueError`, 0 gateway requests, 0 new snapshots, and `verifier_result: null` (D7). Source snapshots remained `ro=true` and source trial files stayed SHA-256 unchanged.
+---
+Part D — Independent scripted-model re-test of new branch step-3 read-only snapshot (real Podman + btrfs):
+
+Note on hosted Part A gap: In Part A above, `sprout-612a4111963c-0001-step-3` was inspected for `app/log.txt` (`'inserted\n'`),
+and `btrfs property get ... ro` was only captured for source snapshots `sprout-64fd37ba3ee6-0002-step-2` and `sprout-64fd37ba3ee6-0014-step-14`
+before the hosted snapshots were swept. Because those hosted snapshots were already removed, the measurement is not fabricated;
+this section independently verifies the new branch step-3 `ro=true` property and `app/log.txt` at commit `2e320a90e6ddde332d125510832b7e16e48fc037`
+(identical `src/` and `tests/` tree to `70c337f9c1971956922eac32b7af0e1fdc488b1f`) using real Podman + btrfs and a local scripted model.
+
+1. Message file (`<tmp>/assistant_bash.json`):
+{"role": "assistant", "content": "Check the log first.", "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\": \"echo inserted >> /app/log.txt\"}"}}]}
+
+2. Baseline 4-step trial (`<task>`, scripted OpenAI-compatible model, real Podman + btrfs):
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutMiniSweAgent --model openai/scripted --trials-dir <tmp>/trials --trial-name uc5-retest-base
+Starting trial: uc5-retest-base
+Task: shell-task
+Agent: sprout.harbor:SproutMiniSweAgent
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: uc5-retest-base
+Task: shell-task
+Started: 2026-12-16 21:16:07.042588+00:00
+Finished: 2026-12-16 21:16:53.882521+00:00
+Rewards: {'reward': 1.0}
+[exit code: 0]
+
+3. Resume from step 2 with inserted assistant `bash` tool call:
+$ sprout resume <tmp>/trials/uc5-retest-base --step 2 --message-file <tmp>/assistant_bash.json --trials-dir <tmp>/trials --trial-name uc5-retest-assistant-bash
+trial_name: uc5-retest-assistant-bash
+trial_dir: <tmp>/trials/uc5-retest-assistant-bash
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+4. Measure step-3 snapshot contents (`app/log.txt`), `ro=true`, gateway statuses, and `sprout snapshots`:
+src_snap2=sprout-459760cdf70b-0002-step-2 app_log_exists=False
+snap3=sprout-12f092e25860-0001-step-3 app_log_exists=True content='inserted\n'
+$ btrfs property get <store>/snapshots/sprout-12f092e25860-0001-step-3 ro
+ro=true
+[exit code: 0]
+$ btrfs property get <store>/snapshots/sprout-459760cdf70b-0002-step-2 ro
+ro=true
+[exit code: 0]
+gateway_statuses=['inserted', 'ok', 'ok'] upstream_requests=2 first_usage={"input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cache_creation_tokens": 0, "reasoning_output_tokens": 0}
+$ sprout snapshots <tmp>/trials/uc5-retest-assistant-bash
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
+3     sprout-12f092e25860-0001-step-3  yes        no     present  captured
+4     sprout-12f092e25860-0002-step-4  yes        no     present  captured
+5     sprout-12f092e25860-0003-step-5  yes        yes    present  captured
+
+3/3 resumable (store: <store>)
+[exit code: 0]
+
+5. Sweep created snapshots and verify shared store cleanliness:
+$ sprout sweep <tmp>/trials/uc5-retest-base <tmp>/trials/uc5-retest-assistant-bash --yes
+<tmp>/trials/uc5-retest-base/agent/trajectory.jsonl: deleted 4, failed 0 (store: <store>)
+<tmp>/trials/uc5-retest-assistant-bash/agent/trajectory.jsonl: deleted 3, failed 0 (store: <store>)
+[exit code: 0]
+Store snapshots before == after (4 protected entries only): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
+
+Summary: In hosted Part A at step 2 with a `bash` tool call, step 3 was answered locally (`status="inserted"`, 0 tokens), `echo inserted >> log.txt` ran and was captured in step 3's snapshot (`sprout-612a4111963c-0001-step-3`, `app/log.txt` = `'inserted\n'`), step 4 proceeded upstream (`status="ok"`), and Harbor scored `{'reward': 1.0}`; hosted Part A did not record `btrfs property get ... ro` on `sprout-612a4111963c-0001-step-3` before cleanup. In Part D (real Podman + btrfs, scripted model), resuming step 2 with the inserted `bash` tool call measured `ro=true` directly on the new branch's step-3 snapshot (`sprout-12f092e25860-0001-step-3`, `app/log.txt` = `'inserted\n'`) with `status="inserted"` (0 tokens), upstream continuation (`status="ok"`), `{'reward': 1.0}`, and full cleanup via `sprout sweep --yes`. A text-only assistant reply (`"Done."`) triggered mini-swe-agent's `FormatError` (`n_consecutive_format_errors=1`) and continued upstream to `{'reward': 1.0}` (D5). At ended final step 14, the trial exited 1 with `ValueError`, 0 gateway requests, 0 new snapshots, and `verifier_result: null` (D7). Source snapshots remained `ro=true` and source trial files stayed SHA-256 unchanged.
