@@ -231,6 +231,7 @@ def test_resume_plain_uses_documented_harbor_config_and_leaves_source_unchanged(
         "snapshot": "sprout-0123456789ab-0002-step-2",
         "source_run_id": "run-src",
         "source_step": 2,
+        "source_trial": str(source_dir.resolve()),
         "store": str(fake_btrfs_store.resolve()),
     }
     assert "runtime_bin" not in cfg.environment.kwargs

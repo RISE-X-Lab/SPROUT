@@ -21,7 +21,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.task.config import NetworkMode
 from harbor.models.task.paths import TaskPaths
 
-from sprout._run.events import RUN_FINISHED, RUN_STARTED, SANDBOX_CREATED
+from sprout._run.events import FORK_ORIGIN, RUN_FINISHED, RUN_STARTED, SANDBOX_CREATED
 from sprout._run.journal import JournalWriter
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable, endpoint
 from sprout.gateway.server import GATEWAY_EVENT, GatewayServer
@@ -108,11 +108,12 @@ async def run_with_gateway(
     with JournalWriter(logs_dir / "trajectory.jsonl", agent_id=slot, sandbox_id=sandbox_id) as journal:
         if sandbox.snapshot:
             journal.emit(
-                "fork.origin",
+                FORK_ORIGIN,
                 snapshot_id=sandbox.snapshot,
                 source_run_id=sandbox.source_run_id,
                 source_step=sandbox.source_step,
                 branch_step=sandbox.source_step,
+                source_trial=sandbox.source_trial,
             )
         journal.emit(
             SANDBOX_CREATED,

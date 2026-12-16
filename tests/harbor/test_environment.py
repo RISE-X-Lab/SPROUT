@@ -365,6 +365,7 @@ async def test_the_receipt_names_the_sandbox_its_store_and_its_image(
         "snapshot": None,
         "source_run_id": None,
         "source_step": None,
+        "source_trial": None,
         "is_separate_verifier": False,
         "ignored_snapshot": None,
     }
