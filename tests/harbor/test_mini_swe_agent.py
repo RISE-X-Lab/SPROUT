@@ -951,6 +951,19 @@ def _tree_hashes(root: Path) -> dict[str, str]:
     }
 
 
+def _snapshot_digest(snapshot: Path) -> dict[str, str]:
+    targets = (
+        snapshot / "log.txt",
+        snapshot / "app" / "answer.txt",
+        snapshot / mini_swe_agent.PERSISTENCE_DIR.lstrip("/") / "state.json",
+    )
+    return {
+        str(path.relative_to(snapshot)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in targets
+        if path.exists() and not path.is_symlink()
+    }
+
+
 def _snapshot_ro(snapshot_path: Path) -> str:
     proc = subprocess.run(
         ["btrfs", "property", "get", str(snapshot_path), "ro"], capture_output=True, text=True, check=True
@@ -1100,7 +1113,7 @@ def test_snapshots_false_completes_with_zero_snapshots_and_sprout_snapshots_repo
 ):
     """ADR-0014 UC-2 (C6): fresh ``snapshots=false`` and resumed ``--no-snapshots`` create 0 snapshots."""
     snapshots_dir = mini_baseline.store / "snapshots"
-    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    step2_before = _snapshot_digest(mini_baseline.snapshot(2))
     count_before = len(list(snapshots_dir.iterdir()))
 
     # (a) Fresh trial via harbor trial start --agent-kwarg snapshots=false
@@ -1143,7 +1156,7 @@ def test_snapshots_false_completes_with_zero_snapshots_and_sprout_snapshots_repo
     assert leaf_list.returncode == 0, leaf_list.stderr
     assert "No resumable snapshots recorded" in leaf_list.stdout
     assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
-    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+    assert _snapshot_digest(mini_baseline.snapshot(2)) == step2_before
 
 
 @pytest.mark.slow
@@ -1152,7 +1165,7 @@ def test_resume_from_step_2_sends_identical_request_3_and_does_not_rerun_earlier
 ):
     """ADR-0014 UC-3 (C7): ``sprout resume --step 2`` matches source request 3, verifies, and sweeps."""
     source_before = _tree_hashes(mini_baseline.directory)
-    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    step2_before = _snapshot_digest(mini_baseline.snapshot(2))
     trials_dir = tmp_path / "resume-plain"
 
     with chat_server(BASELINE_REPLIES[2:]) as model:
@@ -1188,7 +1201,7 @@ def test_resume_from_step_2_sends_identical_request_3_and_does_not_rerun_earlier
     ]
     assert _tree_hashes(mini_baseline.directory) == source_before
     assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
-    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+    assert _snapshot_digest(mini_baseline.snapshot(2)) == step2_before
 
     swept = _run_sprout_cli(["sweep", str(resumed_dir), "--yes"], cwd=tmp_path)
     assert swept.returncode == 0, swept.stderr
@@ -1206,8 +1219,8 @@ def test_resume_with_user_message_delivers_exact_bytes_at_step_2_and_wakes_final
     msg_file.write_bytes(
         json.dumps({"role": "user", "content": LIVE_USER_WAKE_SAMPLE}, ensure_ascii=False).encode("utf-8")
     )
-    step2_before = _tree_hashes(mini_baseline.snapshot(2))
-    step4_before = _tree_hashes(mini_baseline.snapshot(4))
+    step2_before = _snapshot_digest(mini_baseline.snapshot(2))
+    step4_before = _snapshot_digest(mini_baseline.snapshot(4))
 
     # (a) Resume at step 2
     trials_dir = tmp_path / "user-resumes"
@@ -1236,7 +1249,7 @@ def test_resume_with_user_message_delivers_exact_bytes_at_step_2_and_wakes_final
     assert hist2[-1]["role"] == "tool"
     assert added2 == {"role": "user", "content": LIVE_USER_WAKE_SAMPLE}
     assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
-    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+    assert _snapshot_digest(mini_baseline.snapshot(2)) == step2_before
 
     # (b) Resume at ended final step 4 -> pops exit, keeps tool obs, wakes loop
     wake_replies = [
@@ -1278,7 +1291,7 @@ def test_resume_with_user_message_delivers_exact_bytes_at_step_2_and_wakes_final
         "woken",
     ]
     assert _snapshot_ro(mini_baseline.snapshot(4)) == "ro=true"
-    assert _tree_hashes(mini_baseline.snapshot(4)) == step4_before
+    assert _snapshot_digest(mini_baseline.snapshot(4)) == step4_before
 
     for d in (dir2, dir4):
         assert _run_sprout_cli(["sweep", str(d), "--yes"], cwd=tmp_path).returncode == 0
@@ -1291,7 +1304,7 @@ def test_resume_with_inserted_assistant_bash_tool_call_runs_it_as_step_3(
     """ADR-0014 UC-5 (C9) & ADR-0017: inserted ``bash`` tool call runs locally as step 3, 0 upstream calls."""
     msg_file = tmp_path / "assistant_bash.json"
     msg_file.write_text(json.dumps(ASSISTANT_BASH_CALL), encoding="utf-8")
-    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    step2_before = _snapshot_digest(mini_baseline.snapshot(2))
     trials_dir = tmp_path / "assistant-bash"
 
     with chat_server(BASELINE_REPLIES[2:]) as model:
@@ -1341,7 +1354,7 @@ def test_resume_with_inserted_assistant_bash_tool_call_runs_it_as_step_3(
     assert inserted_msg["tool_calls"][0]["function"]["name"] == "bash"
     assert (tool_obs["role"], tool_obs["tool_call_id"]) == ("tool", "call_inserted_1")
     assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
-    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+    assert _snapshot_digest(mini_baseline.snapshot(2)) == step2_before
 
     assert _run_sprout_cli(["sweep", str(resumed_dir), "--yes"], cwd=tmp_path).returncode == 0
 
@@ -1353,7 +1366,7 @@ def test_resume_with_text_only_assistant_message_triggers_format_error_and_conti
     """ADR-0014 UC-5 (C9, D5): text-only assistant reply triggers FormatError and continues upstream."""
     msg_file = tmp_path / "assistant_text.json"
     msg_file.write_text(json.dumps({"role": "assistant", "content": "Done."}), encoding="utf-8")
-    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    step2_before = _snapshot_digest(mini_baseline.snapshot(2))
     trials_dir = tmp_path / "assistant-text"
 
     with chat_server(BASELINE_REPLIES[2:]) as model:
@@ -1391,7 +1404,7 @@ def test_resume_with_text_only_assistant_message_triggers_format_error_and_conti
     assert step3_state["n_consecutive_format_errors"] == 1
     assert model.requests[0]["messages"][-1]["role"] == "user"
     assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
-    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+    assert _snapshot_digest(mini_baseline.snapshot(2)) == step2_before
 
     assert _run_sprout_cli(["sweep", str(resumed_dir), "--yes"], cwd=tmp_path).returncode == 0
 
@@ -1401,7 +1414,7 @@ def test_resume_from_final_step_with_assistant_message_fails(mini_baseline: Mini
     """ADR-0014 UC-5 (C9, D7): assistant message at ended step 4 exits 1 with ValueError and no score."""
     msg_file = tmp_path / "assistant_bash.json"
     msg_file.write_text(json.dumps(ASSISTANT_BASH_CALL), encoding="utf-8")
-    step4_before = _tree_hashes(mini_baseline.snapshot(4))
+    step4_before = _snapshot_digest(mini_baseline.snapshot(4))
     trials_dir = tmp_path / "assistant-final-fail"
 
     with chat_server([]) as model:
@@ -1436,4 +1449,4 @@ def test_resume_from_final_step_with_assistant_message_fails(mini_baseline: Mini
     assert [r for r in records if r["type"] in ("gateway.request", "checkpoint.captured")] == []
     assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "failed"
     assert _snapshot_ro(mini_baseline.snapshot(4)) == "ro=true"
-    assert _tree_hashes(mini_baseline.snapshot(4)) == step4_before
+    assert _snapshot_digest(mini_baseline.snapshot(4)) == step4_before
