@@ -13,8 +13,6 @@ journal has the gateway's record of it.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -22,7 +20,7 @@ from typing import Any
 from sprout._run.control import RunControl
 from sprout._run.events import CHECKPOINT_CAPTURED
 from sprout._run.journal import JournalWriter
-from sprout.gateway.server import GATEWAY_EVENT, LocalReply
+from sprout.gateway.server import GATEWAY_EVENT, LocalReply, messages_digest
 
 #: Seconds that ``close`` waits for the record of a cancelled request. An agent that does not read the
 #: gateway's answer can delay it.
@@ -47,6 +45,7 @@ class StepCheckpointPolicy:
         request locally without calling the provider."""
         #: Its stop cancels the request that the gateway forwards. Only ``close`` requests it.
         self.control = RunControl()
+        self.first_step = first_step
         self._journal = journal
         self._take_snapshot = take_snapshot
         self._session_ckpt = session_ckpt
@@ -65,8 +64,7 @@ class StepCheckpointPolicy:
 
         Other messages than in the latest request prove that the model replied to it. The same messages
         are a retry, and capture nothing. Raises ``ValueError`` after ``close``."""
-        messages = json.dumps(payload.get("messages"), sort_keys=True)
-        digest = hashlib.sha256(messages.encode()).hexdigest()
+        digest = messages_digest(payload)
         with self._lock:
             if self.control.reason is not None:
                 raise ValueError(self.control.reason)

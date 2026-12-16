@@ -16,6 +16,7 @@ before it relays it, so it does not stream.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -23,9 +24,9 @@ import time
 import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, Protocol, cast
 
-from sprout._run.events import Usage
+from sprout._run.events import GATEWAY_RAW, Usage
 from sprout.gateway.completions import choice_error_status
 from sprout.gateway.routing import ModelRoute, RoutingTable, SlotToken
 
@@ -60,6 +61,27 @@ _STRIP_RESPONSE_HEADERS = {
 }
 
 GATEWAY_EVENT = "gateway.request"  # wire-level tap event type
+
+
+def messages_digest(payload: dict[str, Any]) -> str:
+    """Return the SHA-256 hex digest of ``payload['messages']`` for step-boundary detection."""
+    return hashlib.sha256(json.dumps(payload.get("messages"), sort_keys=True).encode()).hexdigest()
+
+
+def _reject_json_constant(token: str) -> NoReturn:
+    raise ValueError(f"unexpected non-standard JSON constant {token!r}")
+
+
+def _decode_body(content: bytes) -> Any:
+    """Decode ``content`` as strict JSON preserving key order, else UTF-8 text."""
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return content.decode("utf-8", errors="replace")
+    try:
+        return json.loads(text, parse_constant=_reject_json_constant)
+    except ValueError:
+        return text
 
 
 @dataclass(frozen=True)
@@ -97,6 +119,7 @@ class GatewayServer:
         port: int = 0,
         timeout_s: float = 900.0,
         request_policy: RequestPolicy | None = None,
+        first_step: int | None = None,
     ) -> None:
         self.table = table
         self.journal = journal
@@ -106,6 +129,10 @@ class GatewayServer:
         self._httpd.daemon_threads = True
         self._thread: threading.Thread | None = None
         self._warned_unpriced = False
+        start = first_step if first_step is not None else int(getattr(request_policy, "first_step", 1))
+        self._step_lock = threading.Lock()
+        self._current_step = start - 1
+        self._latest_digest: str | None = None
 
     # --- lifecycle ---------------------------------------------------------
     @property
@@ -139,6 +166,18 @@ class GatewayServer:
         return {"OPENAI_BASE_URL": self.base_url + "/v1", "OPENAI_API_KEY": token.token}
 
     # --- tap ---------------------------------------------------------------
+    def _assign_step_unlocked(self, payload: dict[str, Any]) -> int:
+        digest = messages_digest(payload)
+        if self._latest_digest is None or digest != self._latest_digest:
+            self._current_step += 1
+            self._latest_digest = digest
+        return self._current_step
+
+    def record_raw(self, **payload: object) -> None:
+        """Write one ``gateway.raw`` event with ``payload`` to the journal, if there is one."""
+        if self.journal is not None:
+            self.journal.emit(GATEWAY_RAW, **payload)
+
     def record(self, **payload: object) -> None:
         """Write one ``gateway.request`` event with ``payload`` to the journal, if there is one."""
         if self.journal is not None:
@@ -202,15 +241,24 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         prepared = self._prepare_upstream_request(payload)
         if prepared is None:
             return
-        route, outcome = prepared
+        route, request_payload, outcome, step = prepared
         if isinstance(outcome, LocalReply):
-            self._answer_locally(outcome, route=route, token=token, requested_model=requested_model)
+            self._answer_locally(
+                outcome,
+                route=route,
+                request_payload=request_payload,
+                token=token,
+                requested_model=requested_model,
+                step=step,
+            )
             return
         self._forward_or_report(
             route=route,
-            body=json.dumps(outcome).encode(),
+            request_payload=request_payload,
+            body=json.dumps(request_payload).encode(),
             token=token,
             requested_model=requested_model,
+            step=step,
         )
 
     # --- admission --------------------------------------------------
@@ -255,8 +303,8 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 
     def _prepare_upstream_request(
         self, payload: dict[str, Any]
-    ) -> tuple[ModelRoute, dict[str, Any] | LocalReply] | None:
-        """The route and payload or local reply, or None after the gateway answers an error."""
+    ) -> tuple[ModelRoute, dict[str, Any], dict[str, Any] | LocalReply, int] | None:
+        """The route, forwarded request, outcome, and step, or None after answering an error."""
         try:
             route = self._gateway.table.route_for(payload.get("model"))
         except KeyError as error:
@@ -264,22 +312,33 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             return None
         if route.upstream_model:
             payload["model"] = route.upstream_model
+        refusal: str | None = None
         outcome: dict[str, Any] | LocalReply = payload
-        if self._gateway.request_policy is not None:
-            try:
-                outcome = self._gateway.request_policy.prepare_model_request(payload)
-            except ValueError as error:
-                self._error(400, str(error), "invalid_request_error")
-                return None
-        return route, outcome
+        request_payload = payload
+        step = 0
+        with self._gateway._step_lock:
+            if self._gateway.request_policy is not None:
+                try:
+                    outcome = self._gateway.request_policy.prepare_model_request(payload)
+                except ValueError as error:
+                    refusal = str(error)
+            if refusal is None:
+                request_payload = outcome if isinstance(outcome, dict) else payload
+                step = self._gateway._assign_step_unlocked(request_payload)
+        if refusal is not None:
+            self._error(400, refusal, "invalid_request_error")
+            return None
+        return route, request_payload, outcome, step
 
     def _answer_locally(
         self,
         reply: LocalReply,
         *,
         route: ModelRoute,
+        request_payload: dict[str, Any],
         token: SlotToken,
         requested_model: object,
+        step: int,
     ) -> None:
         """Answer with ``reply`` locally, record zero usage, and send no upstream request."""
         model = str(route.upstream_model or requested_model or "")
@@ -298,6 +357,14 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         }
         # Record before writing the reply so an open-request counter drops to zero before the client returns.
+        self._gateway.record_raw(
+            agent_id=token.agent_id,
+            step=step,
+            status="inserted",
+            http_status=200,
+            request=request_payload,
+            response=body,
+        )
         self._gateway.record(
             agent_id=token.agent_id,
             status="inserted",
@@ -311,15 +378,31 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 
     # --- forwarding -------------------------------------------------
     def _forward_or_report(
-        self, *, route: ModelRoute, body: bytes, token: SlotToken, requested_model: object
+        self,
+        *,
+        route: ModelRoute,
+        request_payload: dict[str, Any],
+        body: bytes,
+        token: SlotToken,
+        requested_model: object,
+        step: int,
     ) -> None:
         """Forward ``body`` on ``route``. An upstream failure gets a tap event and a 502."""
         key: str | None = None
         try:
             key = route.resolve_key()
-            self._forward(route, body, token, requested_model, key)
+            self._forward(route, request_payload, body, token, requested_model, key, step)
         except Exception as exc:  # noqa: BLE001 - report, never crash the server
             reason = _redacted(str(exc), key)
+            error_body = {"error": {"type": "api_error", "message": "upstream failure: %s" % reason}}
+            self._gateway.record_raw(
+                agent_id=token.agent_id,
+                step=step,
+                status="upstream_error",
+                http_status=502,
+                request=request_payload,
+                response=error_body,
+            )
             self._gateway.record(
                 agent_id=token.agent_id,
                 status="upstream_error",
@@ -327,7 +410,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 error="%s: %s" % (type(exc).__name__, reason),
             )
             try:
-                self._error(502, "upstream failure: %s" % reason, "api_error")
+                self._json(502, error_body)
             except Exception:  # pragma: no cover - client already gone
                 pass
 
@@ -341,7 +424,14 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         return headers
 
     def _forward(
-        self, route: ModelRoute, body: bytes, token: SlotToken, requested_model: object, key: str | None
+        self,
+        route: ModelRoute,
+        request_payload: dict[str, Any],
+        body: bytes,
+        token: SlotToken,
+        requested_model: object,
+        key: str | None,
+        step: int,
     ) -> None:
         from sprout._run.control import post
 
@@ -367,6 +457,14 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
+        self._gateway.record_raw(
+            agent_id=token.agent_id,
+            step=step,
+            status="ok" if upstream.status_code < 400 else "upstream_%d" % upstream.status_code,
+            http_status=upstream.status_code,
+            request=request_payload,
+            response=_decode_body(content),
+        )
         usage, model = _usage_from_response(upstream)
         self._tap(
             token,
