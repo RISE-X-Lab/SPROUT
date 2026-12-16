@@ -1,0 +1,32 @@
+Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0012 UC-5a — `sprout reap` reclaims ONLY managed Podman sandboxes whose owner process (`sprout.pid`) has exited, leaves live-owner sandboxes running and untouched, and never deletes `<store>/snapshots/`.
+
+Setup on real Podman + btrfs store (`<store>`):
+- Two real managed sandboxes created via `PodmanPool` (`docker.io/library/alpine:3.20`):
+  - Dead-owner sandbox `sprout-7edb5b595fd8`: spawned by child PID `1598530`, which exited without tearing down the sandbox.
+  - Live-owner sandbox `sprout-bef7500d76eb`: spawned by child PID `1598531`, which stayed alive during dry-run and reap.
+
+1. Real run output:
+
+$ python3 <ext_pkg>/run_uc5_uc5a.py <tmp>/adr0012/uc5a
+snapshots_before_count=4
+setup_dead_owner: sandbox_id=sprout-7edb5b595fd8 owner_pid=1598530 exited=True
+setup_live_owner: sandbox_id=sprout-bef7500d76eb owner_pid=1598531 alive=True
+
+$ sprout reap --dry-run --store <store>
+would reclaim  sprout-7edb5b595fd8  (owner pid 1598530 is gone)
+kept           sprout-bef7500d76eb  (owner pid 1598531 is alive)
+Dry run: 1 planned, 1 kept.
+[exit code: 0]
+after_dry_run: dead_exists=True live_exists=True
+
+$ sprout reap --store <store>
+reclaimed      sprout-7edb5b595fd8  (owner pid 1598530 is gone)
+kept           sprout-bef7500d76eb  (owner pid 1598531 is alive)
+Reaped 1, failed 0, kept 1.
+[exit code: 0]
+post_reap: dead_owner_completely_removed=True live_owner_intact=True snapshots_unchanged=True
+cleanup_live_owner_removed=True
+[exit code: 0]
+
+Summary: `sprout reap --dry-run` planned only the dead-owner sandbox (`owner pid 1598530 is gone`) and left both sandboxes intact. `sprout reap` removed only the dead-owner sandbox's container, network, btrfs rootfs, and run directory (`Reaped 1, failed 0, kept 1`), kept the live-owner sandbox (`owner pid 1598531 is alive`) completely intact, and left all 4 entries in `<store>/snapshots/` untouched.

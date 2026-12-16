@@ -1,0 +1,93 @@
+Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0012 UC-5 (C11) — `sprout doctor` passes without `sprout-runtime`, `sprout sweep <trial_dir>` is a dry run by default and `--yes` deletes the trial's snapshots from `<store>/snapshots/` while leaving unrelated snapshots untouched, and `sprout reap --dry-run` exits 0.
+
+1. `sprout doctor` and `sprout doctor --json` (no Go runtime or `sprout-runtime` check):
+
+$ sprout doctor
+ok    podman    podman 6.1.3 (<podman_bin>)
+ok    store     <store>: btrfs, user_subvol_rm_allowed
+warn  keyring   kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000
+[exit code: 0]
+
+$ sprout doctor --json
+{
+  "podman_bin": "<podman_bin>",
+  "store": "<store>",
+  "checks": {
+    "podman": {
+      "status": "ok",
+      "detail": "podman 6.1.3 (<podman_bin>)"
+    },
+    "store": {
+      "status": "ok",
+      "detail": "<store>: btrfs, user_subvol_rm_allowed"
+    },
+    "keyring": {
+      "status": "warn",
+      "detail": "kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000"
+    }
+  }
+}
+[exit code: 0]
+
+2. `sprout reap --dry-run` on clean host:
+
+$ sprout reap --dry-run --store <store>
+No managed sandboxes found.
+[exit code: 0]
+
+3. `sprout sweep <trial_dir>` default dry run (previews all 30 snapshots of `uc1-baseline`; store entry count stays `238 -> 238`):
+
+$ ls -1 <store>/snapshots | wc -l
+238
+$ sprout sweep <tmp>/adr0012/trials/uc1-baseline
+<tmp>/adr0012/trials/uc1-baseline/agent/trajectory.jsonl: would delete 30 snapshot(s) from <store> (pass --yes to delete):
+  sprout-9fd990e3900e-0001-step-1
+  sprout-9fd990e3900e-0002-step-2
+  [... steps 3..29 ...]
+  sprout-9fd990e3900e-0030-step-30
+[exit code: 0]
+$ ls -1 <store>/snapshots | wc -l
+238
+
+4. `sprout sweep <trial_dir> --yes` deletes all 30 snapshots of `uc1-baseline` and records `swept` in the journal; subsequent `sprout snapshots` shows `swept`:
+
+$ sprout sweep <tmp>/adr0012/trials/uc1-baseline --yes
+<tmp>/adr0012/trials/uc1-baseline/agent/trajectory.jsonl: deleted 30, failed 0 (store: <store>)
+[exit code: 0]
+
+$ sprout snapshots <tmp>/adr0012/trials/uc1-baseline
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                       RESUMABLE  FINAL  STORE  REASON  
+1     sprout-9fd990e3900e-0001-step-1   no         no     swept  captured
+2     sprout-9fd990e3900e-0002-step-2   no         no     swept  captured
+[... steps 3..29 all no / no / swept / captured ...]
+30    sprout-9fd990e3900e-0030-step-30  no         yes    swept  captured
+
+0/30 resumable (store: <store>) (swept)
+[exit code: 0]
+
+5. Sweep the remaining live ADR-0012 acceptance trials (`--yes`) and verify only pre-existing unrelated store snapshots remain untouched:
+
+$ sprout sweep \
+    <tmp>/adr0012/trials/uc3-resume-plain \
+    <tmp>/adr0012/trials/uc4-resume-user-step2 \
+    <tmp>/adr0012/trials/uc4-resume-wake-final \
+    <tmp>/adr0012/trials/uc8-assistant-toolcall \
+    <tmp>/adr0012/trials/uc8-assistant-textonly \
+    --yes
+<tmp>/adr0012/trials/uc3-resume-plain/agent/trajectory.jsonl: deleted 33, failed 0 (store: <store>)
+<tmp>/adr0012/trials/uc4-resume-user-step2/agent/trajectory.jsonl: deleted 23, failed 0 (store: <store>)
+<tmp>/adr0012/trials/uc4-resume-wake-final/agent/trajectory.jsonl: deleted 4, failed 0 (store: <store>)
+<tmp>/adr0012/trials/uc8-assistant-toolcall/agent/trajectory.jsonl: deleted 26, failed 0 (store: <store>)
+<tmp>/adr0012/trials/uc8-assistant-textonly/agent/trajectory.jsonl: deleted 1, failed 0 (store: <store>)
+[exit code: 0]
+
+$ ls -1 <store>/snapshots
+sprout-ac280c609e96-0001-step-1
+sprout-ac280c609e96-0001-step-1.json
+sprout-ac280c609e96-0002-step-2
+sprout-ac280c609e96-0002-step-2.json
+[exit code: 0]
+
+Summary: `sprout doctor` passed (exit 0) without `sprout-runtime`, `sprout reap --dry-run` exited 0, `sprout sweep` dry run left store entries untouched (`238 -> 238`), and `sprout sweep --yes` deleted all 117 trial snapshots (`failed 0`) while keeping unrelated pre-existing store snapshots intact.
