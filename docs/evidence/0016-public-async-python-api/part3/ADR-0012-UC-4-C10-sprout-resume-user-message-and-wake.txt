@@ -1,0 +1,68 @@
+Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0012 UC-4 (C10) + ADR-0017 — `sprout resume --message-file <json>` delivers `"role": "user"` `content` 100% unchanged (including leading/trailing whitespace, `\r\n`, non-ASCII, and JSON-like text) once after step 2's tool result, and wakes an already-ended final step; Harbor's verifier scores both resumed trials, and source snapshots stay read-only and unchanged.
+
+Source trial: `<tmp>/adr0012/trials/uc1-baseline` (30 steps; baseline verifier reward `0.0` due to missing `cryptography` in `/app/check_cert.py`)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+
+---
+Part A — Resume from step 2 (`sprout-9fd990e3900e-0002-step-2`) with UTF-8 JSON user message containing leading/trailing spaces, `\r\n`, non-ASCII, and JSON-like text:
+
+1. Message file (`<tmp>/adr0012/user_step2.json`):
+{"role": "user", "content": "  第一行：请检查 /app/ssl。\r\nSecond line: avoid third-party cryptography module in /app/check_cert.py (use stdlib subprocess + openssl) and create /app/uc4_note.txt with content ok.\r\n{\"hint\": true, \"step\": 2}  "}
+
+2. Resume from step 2:
+
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ sprout resume <tmp>/adr0012/trials/uc1-baseline --step 2 \
+    --message-file <tmp>/adr0012/user_step2.json \
+    --trials-dir <tmp>/adr0012/trials \
+    --trial-name uc4-resume-user-step2
+trial_name: uc4-resume-user-step2
+trial_dir: <tmp>/adr0012/trials/uc4-resume-user-step2
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+3. Verify verbatim byte-for-byte delivery once after step 2's tool result (Harbor `step_id: 5`, directly between saved step 2 `step_id: 4` and new step 3 `step_id: 6`), agent action, verifier score (`0.0 -> 1.0`), and read-only source snapshot:
+
+checkpoints_count: 23 first_step: 3 last_step: 25
+fork_origin: {"v": 2, "type": "fork.origin", "seq": 1, "run_id": "70eb9ce7db804ba1ab8baed35fa3901a", "agent_id": "openhands-sdk", "sandbox_id": "sprout-34053361a54d", "snapshot_id": "sprout-9fd990e3900e-0002-step-2", "source_run_id": "e27df3797727435b8cba1bffa72d9af7", "source_step": 2, "branch_step": 2}
+verifier_result: {'rewards': {'reward': 1.0}}
+tool_calls_first_4: [[3, ['call_ac8c577d755b418a86a68d55']], [4, ['call_8a8bafeb3e754d11842e8064']], [6, ['call_5e49214865274b89a8144669']], [7, ['call_9cea408a0e824be3b2e1a060']]]
+exact_user_message_matches: 1
+  matched step_id: 5 repr: '  第一行：请检查 /app/ssl。\r\nSecond line: avoid third-party cryptography module in /app/check_cert.py (use stdlib subprocess + openssl) and create /app/uc4_note.txt with content ok.\r\n{"hint": true, "step": 2}  '
+  exact_bytes_equal: True
+  contains_crlf: True contains_non_ascii: True
+final_snap: sprout-34053361a54d-0023-step-25 uc4_note_exists: True uc4_note_content: 'ok\n'
+step2_ro: ro=true
+
+---
+Part B — Wake an already-ended final step (step 30, `sprout-9fd990e3900e-0030-step-30`) with a UTF-8 JSON user message containing `\r\n` and non-ASCII:
+
+1. Message file (`<tmp>/adr0012/user_wake_final.json`):
+{"role": "user", "content": "唤醒终态步骤：\r\nRewrite /app/check_cert.py using only Python stdlib (subprocess + openssl, no cryptography import), verify with `python /app/check_cert.py`, and write \"woken\" to /app/wake_final.txt."}
+
+2. Resume from ended final step 30:
+
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ sprout resume <tmp>/adr0012/trials/uc1-baseline --step 30 \
+    --message-file <tmp>/adr0012/user_wake_final.json \
+    --trials-dir <tmp>/adr0012/trials \
+    --trial-name uc4-resume-wake-final
+trial_name: uc4-resume-wake-final
+trial_dir: <tmp>/adr0012/trials/uc4-resume-wake-final
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+3. Verify woken steps (`31..34`), exact byte-for-byte delivery, created marker file, verifier score (`0.0 -> 1.0`), read-only step-30 snapshot, and source trial SHA-256 invariance:
+
+checkpoints_count: 4 steps: [31, 32, 33, 34]
+fork_origin: {"v": 2, "type": "fork.origin", "seq": 1, "run_id": "e43f847d30944f38aaa12c61d5059649", "agent_id": "openhands-sdk", "sandbox_id": "sprout-756f36a0977e", "snapshot_id": "sprout-9fd990e3900e-0030-step-30", "source_run_id": "e27df3797727435b8cba1bffa72d9af7", "source_step": 30, "branch_step": 30}
+gateway_requests_count: 4 statuses: ['ok', 'ok', 'ok', 'ok']
+verifier_result: {'rewards': {'reward': 1.0}}
+exact_user_message_matches: 1
+  matched step_id: 33 repr: '唤醒终态步骤：\r\nRewrite /app/check_cert.py using only Python stdlib (subprocess + openssl, no cryptography import), verify with `python /app/check_cert.py`, and write "woken" to /app/wake_final.txt.'
+  exact_bytes_equal: True
+  contains_crlf: True contains_non_ascii: True
+final_snap: sprout-756f36a0977e-0004-step-34 wake_final_exists: True wake_final_content: 'woken'
+src_step30_ro: ro=true
+source_trial_sha256_unchanged=True files_before=13 files_after=13

@@ -1,0 +1,91 @@
+Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0012 UC-3 (C9 & C5) — `sprout resume <trial_dir> --step 2` resumes from step 2's snapshot without manual copying of snapshot/source_run_id/source_step; steps 1–2 do not re-run; source snapshot stays read-only and reusable; source trial files stay unchanged; Harbor verifier scores `result.json`.
+
+Source trial: `<tmp>/adr0012/trials/uc1-baseline` (step 2 snapshot `sprout-9fd990e3900e-0002-step-2`, `source_run_id=e27df3797727435b8cba1bffa72d9af7`)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+
+1. Resume from step 2 without any inserted message:
+
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ sprout resume <tmp>/adr0012/trials/uc1-baseline --step 2 \
+    --trials-dir <tmp>/adr0012/trials \
+    --trial-name uc3-resume-plain
+trial_name: uc3-resume-plain
+trial_dir: <tmp>/adr0012/trials/uc3-resume-plain
+rewards: {"reward": 0.0}
+[exit code: 0]
+
+2. List resumed trial snapshots (starts at step 3; steps 1–2 did not re-run):
+
+$ sprout snapshots <tmp>/adr0012/trials/uc3-resume-plain
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                       RESUMABLE  FINAL  STORE    REASON  
+3     sprout-fbe475e0501a-0001-step-3   yes        no     present  captured
+4     sprout-fbe475e0501a-0002-step-4   yes        no     present  captured
+5     sprout-fbe475e0501a-0003-step-5   yes        no     present  captured
+[... steps 6..34 all yes / no / present / captured ...]
+35    sprout-fbe475e0501a-0033-step-35  yes        yes    present  captured
+
+33/33 resumable (store: <store>)
+[exit code: 0]
+
+3. Inspect Podman receipt, `fork.origin`, tool-call continuity, verifier result, source snapshot read-only state, and source trial SHA-256 invariance:
+
+$ cat <tmp>/adr0012/trials/uc3-resume-plain/uc3-resume-plain__env.podman.json
+{
+  "backend": "podman",
+  "sandbox_id": "sprout-fbe475e0501a",
+  "store": "<store>",
+  "image": "sprout-9fd990e3900e-0002-step-2",
+  "overlay": null,
+  "snapshot": "sprout-9fd990e3900e-0002-step-2",
+  "source_run_id": "e27df3797727435b8cba1bffa72d9af7",
+  "source_step": 2,
+  "is_separate_verifier": false,
+  "ignored_snapshot": null
+}
+[exit code: 0]
+
+$ python3 <ext_pkg>/inspect_trials.py inspect <tmp>/adr0012/trials/uc3-resume-plain
+{
+  "trial_dir": "<tmp>/adr0012/trials/uc3-resume-plain",
+  "checkpoints_count": 33,
+  "gateway_requests_count": 33,
+  "fork_origin": {
+    "v": 2,
+    "type": "fork.origin",
+    "seq": 1,
+    "run_id": "ca9811de30a04b4ca438ca02b2bc56dd",
+    "agent_id": "openhands-sdk",
+    "sandbox_id": "sprout-fbe475e0501a",
+    "snapshot_id": "sprout-9fd990e3900e-0002-step-2",
+    "source_run_id": "e27df3797727435b8cba1bffa72d9af7",
+    "source_step": 2,
+    "branch_step": 2
+  },
+  "exception_info": null,
+  "verifier_result": {
+    "rewards": {
+      "reward": 0.0
+    }
+  },
+  "tool_calls_first_6": [
+    [3, ["call_ac8c577d755b418a86a68d55"]],
+    [4, ["call_8a8bafeb3e754d11842e8064"]],
+    [5, ["call_f2c6cb6c135b4c2cab8739c4"]],
+    [6, ["call_ce8af7402fb84ace856f4c0d"]],
+    [7, ["call_50ca12416c72441f9beddbf7"]],
+    [8, ["call_fae3797bda9045f6a9e1a825"]]
+  ]
+}
+[exit code: 0]
+
+$ python3 <ext_pkg>/inspect_trials.py hash-compare <tmp>/adr0012/trials/uc1-baseline <tmp>/adr0012/uc1-hashes.json
+source_trial_sha256_unchanged=True files_before=13 files_after=13
+[exit code: 0]
+
+$ btrfs property get <store>/snapshots/sprout-9fd990e3900e-0002-step-2 ro
+ro=true
+[exit code: 0]
+
+Summary: Steps 1–2 preserved the exact saved tool-call IDs (`call_ac8c577d755b418a86a68d55`, `call_8a8bafeb3e754d11842e8064`) without re-running; step 3 diverged (`call_f2c6cb6c135b4c2cab8739c4` vs baseline `call_5e757739dd1c43dcbe0dd375`), 33 new snapshots (`step 3..35`) were captured, Harbor's verifier wrote `result.json`, step-2 snapshot remained `ro=true`, and all 13 files of `uc1-baseline` remained SHA-256 unchanged.
