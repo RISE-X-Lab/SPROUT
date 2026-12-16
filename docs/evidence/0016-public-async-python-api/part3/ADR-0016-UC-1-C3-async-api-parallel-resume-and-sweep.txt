@@ -1,0 +1,50 @@
+Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0016 UC-1 (C3) + ADR-0017 — external Python script outside `src/` importing ONLY top-level `sprout` (AST-verified zero `sprout.*` imports) runs a multi-step OpenHands baseline trial (`await sprout.run`), lists snapshots (`await sprout.list_snapshots`), forks two concurrent resume branches from step 2 in one `asyncio.gather` (one plain, one with a JSON user `message_file`), verifies typed `TrialRun` rewards and read-only step-2 snapshot integrity, and deletes all trial snapshots via `await sprout.sweep` inside the active event loop. (`export` excluded per ADR-0016 D3.)
+
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, networked, >= 3 steps)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+
+1. External script command (`<ext_pkg>/adr0016_external_acceptance.py` located strictly outside `src/`):
+
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ python3 <ext_pkg>/adr0016_external_acceptance.py <task_dir> <tmp>/adr0016 openai/<model>
+
+2. AST import check and public API surface:
+
+[AST] external_script_outside_src=True sprout_imports=['sprout']
+[API] sprout.__all__=['InvalidResumeError', 'SnapshotInfo', 'SnapshotList', 'SnapshotNotFoundError', 'SproutError', 'SweepResult', 'TrialNotFoundError', 'TrialRun', 'list_snapshots', 'resume', 'run', 'sweep']
+
+3. Baseline `await sprout.run(...)`, `await sprout.list_snapshots(...)`, and concurrent `asyncio.gather(sprout.resume(...), sprout.resume(..., message_file=...))` from step 2:
+
+=== ADR-0016 UC-1 (C3): run -> list_snapshots -> parallel resume ===
+baseline: type=TrialRun trial_name=api-uc1-baseline ok=True rewards={'reward': 0.0} reward=0.0
+list_snapshots: type=SnapshotList count=27 swept=False note='SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.'
+  step=1 id=sprout-5fc47dfeb3ac-0001-step-1 resumable=True captured=True final=False status=present
+  step=2 id=sprout-5fc47dfeb3ac-0002-step-2 resumable=True captured=True final=False status=present
+  step=3 id=sprout-5fc47dfeb3ac-0003-step-3 resumable=True captured=True final=False status=present
+  [... steps 4..26 all resumable=True captured=True final=False status=present ...]
+  step=27 id=sprout-5fc47dfeb3ac-0027-step-27 resumable=True captured=True final=True status=present
+source_before: files=13 step2_ro=ro=true final_ro=ro=true
+branch_plain: type=TrialRun trial_name=api-uc1-branch-plain ok=True rewards={'reward': 0.0} result_rewards={'reward': 0.0} steps=[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35] fork_origin_step=2
+branch_guided: type=TrialRun trial_name=api-uc1-branch-guided ok=True rewards={'reward': 0.0} result_rewards={'reward': 0.0} steps=[3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30] fork_origin_step=2
+branch_guided_exact_user_message_count=1 repr="补充指引：\r\nCreate /app/api_uc1_guided.txt with 'guided-ok' and verify all certificate files."
+uc1_integrity: step2_ro=ro=true source_trial_unchanged=True
+
+Observed live concurrent containers during the `asyncio.gather` call:
+$ <podman_bin> ps --format '{{.Names}} {{.Status}}'
+sprout-17924b74ddee Up 21 seconds
+sprout-0e6eb0477e39 Up 21 seconds
+
+Guided branch output file captured in final snapshot:
+branch_guided last_snap: sprout-17924b74ddee-0028-step-30 guided_file_exists: True content: 'guided-ok\n'
+
+4. Cleanup via `await sprout.sweep(...)` inside the running event loop:
+
+=== ADR-0016 UC-1 sweep (in active event loop) & UC-3 swept-source pre-flight ===
+  sweep[branch_plain]: type=SweepResult dry_run=False already_swept=False deleted=33 failed=0 snapshot_count=33
+  sweep[branch_guided]: type=SweepResult dry_run=False already_swept=False deleted=28 failed=0 snapshot_count=28
+  sweep[baseline]: type=SweepResult dry_run=False already_swept=False deleted=27 failed=0 snapshot_count=27
+remaining_created_snapshots_in_store=[]
+[exit code: 0]
+
+Summary: An external script importing only top-level `sprout` completed `run -> list_snapshots -> asyncio.gather(resume, resume+user_message) -> sweep` against a hosted model on live Podman + btrfs; both parallel branches started from step 2's read-only snapshot at step 3, produced typed `TrialRun` verifier rewards, delivered the guided user message verbatim, preserved source snapshot and trial integrity, and swept all 88 snapshots (`failed=0`) inside the active event loop.

@@ -1,0 +1,37 @@
+Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0016 UC-3 (C5, D5) + ADR-0017 — external Python script outside `src/` importing ONLY top-level `sprout` verifies that invalid `sprout.resume(...)` inputs (non-existent/invalid steps, invalid ADR-0017 JSON message files, `snapshots=False` source trial, missing source trial, and swept source trial) raise typed `SproutError` subclasses BEFORE any Podman container starts, before any trial directory is created, and without modifying source trial files; and verifies D5 (assistant message at the final step of an ended trial fails after the run with `TrialRun(ok=False, exception_type="ValueError", rewards=None)`).
+
+1. External script command (importing only `sprout`, AST-verified):
+
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ python3 <ext_pkg>/adr0016_external_acceptance.py <task_dir> <tmp>/adr0016 openai/<model>
+
+[AST] external_script_outside_src=True sprout_imports=['sprout']
+
+2. Pre-flight error cases (11 before sweep + 1 after sweep = 12 cases, all raised BEFORE starting any container):
+
+=== ADR-0016 UC-3 (C5 + D5): pre-flight errors & final-step assistant ===
+  preflight[non_existent_step_99]: raised SnapshotNotFoundError (is_SproutError=True): step 99 has no checkpoint in <tmp>/adr0016/trials/api-uc1-baseline
+  preflight[invalid_step_0]: raised InvalidResumeError (is_SproutError=True): step must be an integer >= 1, got 0
+  preflight[invalid_snapshots_type]: raised InvalidResumeError (is_SproutError=True): snapshots must be a bool, got 'no'
+  preflight[missing_message_file]: raised InvalidResumeError (is_SproutError=True): cannot read resume_message_file: [Errno 2] No such file or directory: '<tmp>/adr0016/messages/missing.json'
+  preflight[plain_text_message_file]: raised InvalidResumeError (is_SproutError=True): resume_message_file is not valid JSON: Expecting value: line 1 column 1 (char 0)
+  preflight[json_array_message_file]: raised InvalidResumeError (is_SproutError=True): resume_message_file must hold one JSON object
+  preflight[unsupported_role_system]: raised InvalidResumeError (is_SproutError=True): resume_message_file role must be 'user' or 'assistant'
+  preflight[non_string_user_content]: raised InvalidResumeError (is_SproutError=True): resume_message_file user message must have a string content
+  preflight[malformed_assistant_tool_calls]: raised InvalidResumeError (is_SproutError=True): resume_message_file tool_calls[0] must have a non-empty id
+  preflight[nosnap_source_trial]: raised SnapshotNotFoundError (is_SproutError=True): step 1 has no checkpoint in <tmp>/adr0016/trials/api-uc2-run-1
+  preflight[missing_source_trial]: raised TrialNotFoundError (is_SproutError=True): source trial directory not found: <tmp>/adr0016/trials/does-not-exist
+preflight_guards: containers_unchanged=True new_trial_dirs=[] source_trial_unchanged=True
+
+After sweeping `api-uc1-baseline`:
+  preflight[swept_source_trial]: raised SnapshotNotFoundError (is_SproutError=True): snapshots for <tmp>/adr0016/trials/api-uc1-baseline were already swept
+
+3. D5 ended final step check (`step=27`, assistant JSON message with `tool_calls`):
+
+d5_final_step_assistant: step=27 ok=False exception_type=ValueError rewards=None result_verifier=None exception_message='the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)'
+
+ALL ADR-0016 UC-1, UC-2, UC-3 CHECKS PASSED!
+[exit code: 0]
+
+Summary: All 12 invalid pre-flight cases raised the expected `SproutError` subclass (`InvalidResumeError`, `SnapshotNotFoundError`, or `TrialNotFoundError`) with zero containers started, zero trial directories created, and zero source-trial file changes. Passing an assistant message at the final step of an ended trial returned `TrialRun(ok=False, exception_type="ValueError", rewards=None)` with `verifier_result: null` (matching ADR-0013 and ADR-0016 D5).

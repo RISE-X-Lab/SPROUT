@@ -1,0 +1,33 @@
+Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0016 UC-2 (C4) — external Python script outside `src/` importing ONLY top-level `sprout` concurrently awaits two `sprout.run(..., snapshots=False)` calls and one `sprout.resume(..., step=2, snapshots=False)` call in a single `asyncio.gather`, returning typed `TrialRun` results with `trial_dir` and verifier `rewards` (zero stdout parsing), while adding zero entries to `<store>/snapshots/` and keeping the step-2 source snapshot read-only and unchanged. (`export` excluded per ADR-0016 D3.)
+
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert`
+Source trial (for the concurrent resume): `<tmp>/adr0016/trials/api-uc1-baseline` (step 2 snapshot `sprout-5fc47dfeb3ac-0002-step-2`)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+
+1. External script command (same external run importing only `sprout`):
+
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ python3 <ext_pkg>/adr0016_external_acceptance.py <task_dir> <tmp>/adr0016 openai/<model>
+
+[AST] external_script_outside_src=True sprout_imports=['sprout']
+
+2. Observed live concurrent Podman containers during the 3-way `asyncio.gather` (`2 x run + 1 x resume`, all `snapshots=False`):
+
+$ <podman_bin> ps --format '{{.Names}} {{.Status}}'
+sprout-9f1e57de370b Up 21 seconds
+sprout-26ad6e3cba1c Up 21 seconds
+sprout-0ec68f1971b4 Up 21 seconds
+
+3. Snapshot count before/after, typed `TrialRun` results, zero recorded checkpoints, and read-only source snapshot integrity:
+
+=== ADR-0016 UC-2 (C4): parallel snapshots=False (2 runs + 1 resume) ===
+store_snapshots_before_uc2: count=180
+store_snapshots_after_uc2: count=180 delta=0 added=[]
+uc2_run1: type=TrialRun trial_name=api-uc2-run-1 ok=True rewards={'reward': 0.0} result_rewards={'reward': 0.0} checkpoints=0 listed_snapshots=0 gateway_requests=35
+uc2_run2: type=TrialRun trial_name=api-uc2-run-2 ok=True rewards={'reward': 0.0} result_rewards={'reward': 0.0} checkpoints=0 listed_snapshots=0 gateway_requests=29
+uc2_resume1: type=TrialRun trial_name=api-uc2-resume-1 ok=True rewards={'reward': 1.0} result_rewards={'reward': 1.0} checkpoints=0 listed_snapshots=0 gateway_requests=23
+uc2_integrity: step2_ro=ro=true source_trial_unchanged=True
+[exit code: 0]
+
+Summary: Two concurrent `sprout.run(..., snapshots=False)` calls (35 and 29 model requests) and one concurrent `sprout.resume(..., step=2, snapshots=False)` call (23 model requests, verifier reward `1.0`) completed in one `asyncio.gather` with typed `TrialRun` results matching `result.json`, zero new snapshot entries in `<store>/snapshots/` (`180 -> 180`, `delta=0`), zero `checkpoint.captured` records across all three trials, and an unchanged `ro=true` step-2 source snapshot.
