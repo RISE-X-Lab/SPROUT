@@ -240,7 +240,7 @@ async def resume(
 
     resolved_message_file: Path | None = None
     if message_file is not None:
-        from sprout.harbor.openhands import load_resume_message
+        from sprout.harbor.agent import load_resume_message
 
         resolved_message_file = Path(message_file).expanduser().resolve()
         try:
