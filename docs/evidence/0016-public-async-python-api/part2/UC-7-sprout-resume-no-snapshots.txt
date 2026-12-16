@@ -1,0 +1,20 @@
+Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-7 (C13) — sprout resume --no-snapshots finishes with reward, creates 0 new snapshots, sprout snapshots exits 0 reporting none, and leaf cannot be resumed
+
+store_snapshots_entries_before=20
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --no-snapshots --trials-dir <tmp>/trials --trial-name uc7-leaf
+trial_name: uc7-leaf
+trial_dir: <tmp>/trials/uc7-leaf
+rewards: {"reward": 1.0}
+[exit code: 0]
+store_snapshots_entries_after=20 (delta=0)
+
+$ <venv>/bin/sprout snapshots <tmp>/trials/uc7-leaf
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+No resumable snapshots recorded (<tmp>/trials/uc7-leaf/agent/trajectory.jsonl).
+[exit code: 0]
+
+$ <venv>/bin/sprout resume <tmp>/trials/uc7-leaf --step 1
+[stderr]
+sprout resume: step 1 has no checkpoint in <tmp>/trials/uc7-leaf
+[exit code: 2]

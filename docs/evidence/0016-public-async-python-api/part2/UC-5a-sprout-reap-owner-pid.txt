@@ -1,0 +1,86 @@
+Code commit: f52ec94da95821febd163de714837d7fdeb07659 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-5 (C11) & UC-5a — sprout reap reclaims only dead-owner sandboxes (including network+rootfs without container), keeps live and unknown-owner sandboxes even if podman listing fails, scopes labeled containers, networks, and orphan rootfs scans strictly to explicit --store (leaving other stores untouched in preview and execution), reports failed network probe with exit 1, and never deletes snapshots
+
+Setup on real Podman + btrfs store (<store>) and second store (<tmp>/store-b):
+  store_a_dead_owner_container: sprout-4ca891bd216f (owner pid 2050158)
+  store_a_dead_owner_network_and_rootfs_only: sprout-356a472cf2df (owner pid 2050338)
+  store_a_live_owner_container: sprout-44a7cc0a7ac2 (owner pid 2050552)
+  store_a_unknown_owner_container: sprout-unkn00000001
+  store_b_dead_owner_container_network_rootfs: sprout-otherb000001 (label sprout.store=<tmp>/store-b, pid 999999999)
+  store_b_dead_owner_network_rootfs_only: sprout-otherb000002 (label sprout.store=<tmp>/store-b, pid 999999999)
+  store_b_old_orphan_rootfs: sprout-otherb000003 (mtime > 1h ago)
+  existing_snapshots_before: ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
+
+# 1) Failed podman ps / network ls with --older-than 0s keeps live sandbox intact and exits 1:
+$ <venv>/bin/sprout reap --store <store> --older-than 0s --podman-bin <tmp>/podman-list-fail
+[stderr]
+podman ps: lookup failed
+podman network: lookup failed
+sprout reap: podman inventory failed; orphan rootfs scan skipped
+[exit code: 1]
+live_owner_container_network_rootfs_preserved=True
+
+# 2) Explicit empty store (--store <tmp>/store-empty) preview and execution leave <tmp>/store-b untouched:
+$ <venv>/bin/sprout reap --store <tmp>/store-empty --dry-run
+No managed sandboxes found.
+[exit code: 0]
+
+$ <venv>/bin/sprout reap --store <tmp>/store-empty
+No managed sandboxes found.
+[exit code: 0]
+store_b_container_networks_rootfs_intact=True
+
+# 3) Explicit --store <store> preview and execution reclaim only <store> and skip <tmp>/store-b:
+$ <venv>/bin/sprout reap --dry-run --store <store>
+would reclaim  sprout-4ca891bd216f  (owner pid 2050158 is gone)
+would reclaim  sprout-356a472cf2df  (owner pid 2050338 is gone)
+kept           sprout-44a7cc0a7ac2  (owner pid 2050552 is alive)
+kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
+Dry run: 2 planned, 2 kept.
+[exit code: 0]
+
+$ <venv>/bin/sprout reap --store <store>
+reclaimed      sprout-4ca891bd216f  (owner pid 2050158 is gone)
+reclaimed      sprout-356a472cf2df  (owner pid 2050338 is gone)
+kept           sprout-44a7cc0a7ac2  (owner pid 2050552 is alive)
+kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
+Reaped 2, failed 0, kept 2.
+[stderr]
+podman inspect: Error: no such container "sprout-356a472cf2df"
+[exit code: 0]
+
+# 4) Explicit --store <store> --older-than 1h keeps <tmp>/store-b orphan rootfs and dead sandboxes intact:
+$ <venv>/bin/sprout reap --store <store> --older-than 1h
+kept           sprout-44a7cc0a7ac2  (owner pid 2050552 is alive)
+kept           sprout-unkn00000001  (owner unknown (younger than cutoff))
+Reaped 0, failed 0, kept 2.
+[exit code: 0]
+store_b_all_resources_intact=True
+
+# 5) Failing `network exists` on a dead-owner sandbox reports 1 failure and exits 1; retry cleans up:
+$ <venv>/bin/sprout reap --store <store> --podman-bin <tmp>/podman-net-exists-fail
+failed         sprout-287488460bcc  (owner pid 2051472 is gone)
+kept           sprout-44a7cc0a7ac2  (owner pid 2050552 is alive)
+kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
+Reaped 0, failed 1, kept 2.
+[stderr]
+podman network: lookup failed
+[exit code: 1]
+unremoved_network_still_present=True
+
+$ <venv>/bin/sprout reap --store <store>
+reclaimed      sprout-287488460bcc  (owner pid 2051472 is gone)
+kept           sprout-44a7cc0a7ac2  (owner pid 2050552 is alive)
+kept           sprout-unkn00000001  (owner unknown (pass --older-than to reclaim))
+Reaped 1, failed 0, kept 2.
+[stderr]
+podman inspect: Error: no such container "sprout-287488460bcc"
+[exit code: 0]
+
+Post-reap verification:
+  store_a_dead_owner_container_gone=True
+  store_a_dead_owner_network_rootfs_gone=True
+  store_a_live_owner_kept=True
+  store_a_unknown_owner_kept=True
+  store_b_container_networks_rootfs_intact=True
+  snapshots_unchanged=True

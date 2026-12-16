@@ -1,0 +1,38 @@
+Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-4 (C10) & ADR-0017 C1/C3 — sprout resume --message-file (role=user) delivers exact content unchanged; invalid files/steps fail pre-flight with exit 2
+
+Input <tmp>/user_msg.json: {"role": "user", "content": "  Keep leading spaces\r\nWrite /app/answer.txt with ready.  "}
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --message-file <tmp>/user_msg.json --trials-dir <tmp>/trials --trial-name uc4-user
+trial_name: uc4-user
+trial_dir: <tmp>/trials/uc4-user
+rewards: {"reward": 1.0}
+[exit code: 0]
+delivered_last_message={"content": [{"type": "text", "text": "  Keep leading spaces\r\nWrite /app/answer.txt with ready.  "}], "role": "user"}
+source_trial_sha256_unchanged=True
+
+Pre-flight error checks (ADR-0017 C3, all exit 2, zero trial directories created):
+
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --message-file <tmp>/bad-plain-text.json
+[stderr]
+sprout resume: resume_message_file is not valid JSON: Expecting value: line 1 column 1 (char 0)
+[exit code: 2]
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --message-file <tmp>/bad-json-array.json
+[stderr]
+sprout resume: resume_message_file must hold one JSON object
+[exit code: 2]
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --message-file <tmp>/bad-missing-role.json
+[stderr]
+sprout resume: resume_message_file role must be 'user' or 'assistant'
+[exit code: 2]
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --message-file <tmp>/bad-bad-user-content.json
+[stderr]
+sprout resume: resume_message_file user message must have a string content
+[exit code: 2]
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --message-file <tmp>/bad-missing-file.json
+[stderr]
+sprout resume: cannot read resume_message_file: [Errno 2] No such file or directory: '<tmp>/bad-missing-file.json'
+[exit code: 2]
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 99
+[stderr]
+sprout resume: step 99 has no checkpoint in <tmp>/trials/baseline
+[exit code: 2]

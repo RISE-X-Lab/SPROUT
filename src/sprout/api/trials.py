@@ -38,6 +38,82 @@ def _resolve_agent(agent: object) -> str:
     raise SproutError(f"unknown agent {agent!r}; expected {expected} or 'module:Class'")
 
 
+def _read_json_dict(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _read_recorded_task_digest(source_dir: Path) -> str | None:
+    """Return ``task.digest`` recorded by Harbor in ``source_dir/lock.json``, if present."""
+    lock_data = _read_json_dict(source_dir / "lock.json")
+    lock_task = lock_data.get("task") if lock_data is not None else None
+    raw_digest = lock_task.get("digest") if isinstance(lock_task, dict) else None
+    return raw_digest if isinstance(raw_digest, str) and raw_digest.startswith("sha256:") else None
+
+
+def _origin_cwd_from_trials_dir(source_dir: Path, raw_trials_dir: object) -> Path | None:
+    """Derive the launch directory from a relative ``trials_dir`` (or Harbor's omitted default ``trials``)."""
+    if not isinstance(raw_trials_dir, str) or not raw_trials_dir.strip():
+        return None
+    trials_path = Path(raw_trials_dir).expanduser()
+    if trials_path.is_absolute() or ".." in trials_path.parts:
+        return None
+    parts = trials_path.parts
+    parent = source_dir.parent
+    if not parts:
+        return parent
+    if len(parent.parts) > len(parts) and parent.parts[-len(parts) :] == parts:
+        return parent.parents[len(parts) - 1]
+    return None
+
+
+def _resolve_local_task_path(source_dir: Path, raw_config: dict[str, Any], data: dict[str, Any]) -> None:
+    """Resolve a relative local task path using source trial metadata, or raise ``InvalidResumeError``."""
+    raw_task = data.get("task")
+    if not isinstance(raw_task, dict):
+        return
+    if raw_task.get("name") is not None or raw_task.get("git_url") is not None:
+        return
+    raw_path = raw_task.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return
+    task_path = Path(raw_path).expanduser()
+    if task_path.is_absolute():
+        return
+
+    origin_cwd = _origin_cwd_from_trials_dir(source_dir, raw_config.get("trials_dir", "trials"))
+    if origin_cwd is not None:
+        candidate = (origin_cwd / task_path).resolve()
+        if candidate.is_dir():
+            data["task"] = {**raw_task, "path": str(candidate)}
+            return
+    else:
+        expected_digest = _read_recorded_task_digest(source_dir)
+        if expected_digest is not None:
+            from harbor.publisher.packager import Packager
+
+            candidates = dict.fromkeys(
+                (base / task_path).resolve() for base in (source_dir.parent.parent, Path.cwd())
+            )
+            for candidate in candidates:
+                if (
+                    candidate.is_dir()
+                    and f"sha256:{Packager.compute_content_hash(candidate)[0]}" == expected_digest
+                ):
+                    data["task"] = {**raw_task, "path": str(candidate)}
+                    return
+
+    raise InvalidResumeError(
+        f"cannot identify local task {raw_path!r} from source trial {source_dir}; "
+        "recorded relative task path cannot be verified against the source trial"
+    )
+
+
 def _clean_inherited_env(raw_env: object) -> dict[str, str]:
     """Drop Harbor's redacted ``****`` sensitive placeholders while keeping ``${VAR}`` templates."""
     if not isinstance(raw_env, dict):
@@ -207,6 +283,7 @@ async def resume(
         raise TrialNotFoundError(f"step {step} in {source_dir} has no run_id in its checkpoint record")
 
     data = copy.deepcopy(raw_config)
+    _resolve_local_task_path(source_dir, raw_config, data)
     data["trial_name"] = trial_name or ""
     data["job_id"] = None
     if trials_dir is not None:

@@ -26,11 +26,8 @@ async def sweep(
     except (OSError, ValueError) as error:
         raise TrialNotFoundError(f"cannot read trial journal {resolved_journal}: {error}") from error
 
-    resolved_store = (
-        Path(store).expanduser().resolve()
-        if store is not None
-        else (Path(found.store).expanduser().resolve() if found.store else None)
-    )
+    recorded_store = Path(found.store).expanduser().resolve() if found.store else None
+    resolved_store = Path(store).expanduser().resolve() if store is not None else recorded_store
     if found.swept:
         return SweepResult(
             journal_path=found.path,
@@ -41,6 +38,20 @@ async def sweep(
             deleted=0,
             failed=0,
         )
+    if recorded_store is not None and resolved_store != recorded_store:
+        from sprout_sandbox.btrfs_store import config_path
+
+        remaining = [
+            snapshot_id
+            for snapshot_id in found.ids
+            if (recorded_store / "snapshots" / snapshot_id).is_dir()
+            or config_path(recorded_store / "snapshots" / snapshot_id).exists()
+        ]
+        if remaining:
+            raise SproutError(
+                f"trial journal records store {recorded_store} which still holds {len(remaining)} "
+                f"snapshot(s); sweep {recorded_store} instead of {resolved_store}"
+            )
     if dry_run:
         return SweepResult(
             journal_path=found.path,

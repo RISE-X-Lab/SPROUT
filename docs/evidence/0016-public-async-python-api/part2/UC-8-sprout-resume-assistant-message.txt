@@ -1,0 +1,22 @@
+Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-8 (C14) & ADR-0017 C2 — sprout resume --message-file (role=assistant) inserts step 3 locally with zero usage, runs tool_calls, captures step 3 snapshot, scores with verifier; final step of ended trial exits 1
+
+Input <tmp>/assistant_msg.json: {"role": "assistant", "content": "Check the log first.", "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\": \"echo inserted >> log.txt\"}"}}]}
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 2 --message-file <tmp>/assistant_msg.json --trials-dir <tmp>/trials --trial-name uc8-assistant
+trial_name: uc8-assistant
+trial_dir: <tmp>/trials/uc8-assistant
+rewards: {"reward": 1.0}
+[exit code: 0]
+step3_gateway_record={status='inserted', input_tokens=0, output_tokens=0}
+step3_snapshot_log_txt='inserted'
+upstream_model_requests=2 (steps 4..5 only; step 3 answered locally)
+source_trial_sha256_unchanged=True
+
+Assistant message at final step (step 4) of ended trial:
+$ <venv>/bin/sprout resume <tmp>/trials/baseline --step 4 --message-file <tmp>/assistant_msg.json --no-snapshots --trials-dir <tmp>/trials --trial-name uc8-final-step-fail
+trial_name: uc8-final-step-fail
+trial_dir: <tmp>/trials/uc8-final-step-fail
+rewards: none
+[stderr]
+sprout resume: trial failed (ValueError): the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)
+[exit code: 1]

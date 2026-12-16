@@ -10,6 +10,7 @@ skip with a reason when the store or podman cannot be used. Run the file alone:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -341,3 +342,188 @@ async def test_the_network_policy_of_a_phase_applies_to_the_running_container(li
             seen.append(await output_of(environment, EGRESS))
 
     assert seen == ["offline", "online", "offline"]
+
+
+def _run_sprout_cli(
+    args: list[str], *, cwd: Path, extra_env: dict[str, str] | None = None, timeout: float = 900
+) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, **(extra_env or {})}
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "sprout", *args],
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    _OWNED_PIDS.add(proc.pid)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
+def _tree_hashes(root: Path) -> dict[str, str]:
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def test_sprout_snapshots_cli_lists_every_step_of_the_live_trial(trial, tmp_path):
+    """ADR-0012 UC-2 (C8): ``sprout snapshots <trial_dir>`` lists every step and the Harbor step note."""
+    text_run = _run_sprout_cli(["snapshots", str(trial.directory)], cwd=tmp_path)
+    assert text_run.returncode == 0, text_run.stderr
+    assert "SPROUT step != Harbor trajectory.json step_id" in text_run.stdout
+    for ckpt in trial.checkpoints:
+        assert ckpt["snapshot_id"] in text_run.stdout
+    assert "4/4 resumable" in text_run.stdout
+
+    json_run = _run_sprout_cli(["snapshots", str(trial.directory), "--json"], cwd=tmp_path)
+    assert json_run.returncode == 0, json_run.stderr
+    payload = json.loads(json_run.stdout)
+    assert [item["step"] for item in payload["snapshots"]] == [1, 2, 3, 4]
+    assert all(item["resumable"] for item in payload["snapshots"])
+
+
+def test_sprout_resume_and_sweep_cli_round_trip_on_live_podman(trial, tmp_path):
+    """ADR-0012 UC-3 (C9), C5, UC-5 (C11): ``sprout resume`` without manual IDs, then ``sprout sweep``."""
+    before = _tree_hashes(trial.directory)
+    trials_dir = tmp_path / "trials"
+    with chat_server(RESUMED_REPLIES) as model:
+        resumed = _run_sprout_cli(
+            [
+                "resume",
+                str(trial.directory),
+                "--step",
+                "2",
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "cli-plain",
+            ],
+            cwd=tmp_path,
+            extra_env={"LLM_API_KEY": PROVIDER_KEY, "LLM_BASE_URL": model.url + "/v1"},
+        )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    resumed_dir = trials_dir / "cli-plain"
+    assert harbor_reward(resumed_dir) == 1.0
+    assert len(model.requests) == len(RESUMED_REPLIES)
+    assert model.requests[0]["messages"] == trial.requests[2]["messages"]
+    assert _tree_hashes(trial.directory) == before
+
+    ro = subprocess.run(
+        ["btrfs", "property", "get", str(trial.snapshot(2)), "ro"], capture_output=True, text=True, check=True
+    )
+    assert ro.stdout.strip() == "ro=true"
+
+    resumed_sids = [
+        r["snapshot_id"]
+        for r in read_journal(resumed_dir / "agent" / "trajectory.jsonl")
+        if r["type"] == "checkpoint.captured"
+    ]
+    assert len(resumed_sids) == 2
+
+    dry = _run_sprout_cli(["sweep", str(resumed_dir)], cwd=tmp_path)
+    assert dry.returncode == 0, dry.stderr
+    assert "would delete 2 snapshot(s)" in dry.stdout
+    assert all((trial.store / "snapshots" / sid).is_dir() for sid in resumed_sids)
+
+    deleted = _run_sprout_cli(["sweep", str(resumed_dir), "--yes"], cwd=tmp_path)
+    assert deleted.returncode == 0, deleted.stderr
+    assert "deleted 2, failed 0" in deleted.stdout
+    assert all(not (trial.store / "snapshots" / sid).exists() for sid in resumed_sids)
+
+
+def test_sprout_resume_cli_with_user_message_and_no_snapshots_creates_zero_snapshots(trial, tmp_path):
+    """ADR-0012 UC-4 (C10) & UC-7 (C13): ``--message-file`` (role=user) + ``--no-snapshots`` live."""
+    msg = tmp_path / "user.json"
+    user_text = "Write /app/answer.txt with ready and finish."
+    msg.write_text(json.dumps({"role": "user", "content": user_text}), encoding="utf-8")
+    before_count = len(list((trial.store / "snapshots").iterdir()))
+    trials_dir = tmp_path / "trials"
+
+    with chat_server(RESUMED_REPLIES) as model:
+        resumed = _run_sprout_cli(
+            [
+                "resume",
+                str(trial.directory),
+                "--step",
+                "2",
+                "--message-file",
+                str(msg),
+                "--no-snapshots",
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "cli-user-nosnap",
+            ],
+            cwd=tmp_path,
+            extra_env={"LLM_API_KEY": PROVIDER_KEY, "LLM_BASE_URL": model.url + "/v1"},
+        )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    resumed_dir = trials_dir / "cli-user-nosnap"
+    assert harbor_reward(resumed_dir) == 1.0
+    assert len(list((trial.store / "snapshots").iterdir())) == before_count
+    last_msg = model.requests[0]["messages"][-1]
+    assert last_msg["role"] == "user" and user_text in json.dumps(last_msg["content"])
+
+    listed = _run_sprout_cli(["snapshots", str(resumed_dir)], cwd=tmp_path)
+    assert listed.returncode == 0, listed.stderr
+    assert "No resumable snapshots recorded" in listed.stdout
+
+
+def test_sprout_resume_cli_with_assistant_message_runs_tool_call_as_step_3(trial, tmp_path):
+    """ADR-0012 UC-8 (C14) & ADR-0017: ``--message-file`` (role=assistant) inserts step 3 locally."""
+    assistant_msg = {
+        "role": "assistant",
+        "content": "Check the log first.",
+        "tool_calls": [
+            {
+                "id": "call_inserted_1",
+                "type": "function",
+                "function": {"name": "terminal", "arguments": '{"command": "echo inserted >> log.txt"}'},
+            }
+        ],
+    }
+    msg = tmp_path / "assistant.json"
+    msg.write_text(json.dumps(assistant_msg), encoding="utf-8")
+    trials_dir = tmp_path / "trials"
+
+    with chat_server(RESUMED_REPLIES) as model:
+        resumed = _run_sprout_cli(
+            [
+                "resume",
+                str(trial.directory),
+                "--step",
+                "2",
+                "--message-file",
+                str(msg),
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "cli-assistant",
+            ],
+            cwd=tmp_path,
+            extra_env={"LLM_API_KEY": PROVIDER_KEY, "LLM_BASE_URL": model.url + "/v1"},
+        )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    resumed_dir = trials_dir / "cli-assistant"
+    assert harbor_reward(resumed_dir) == 1.0
+    assert len(model.requests) == len(RESUMED_REPLIES)
+
+    records = read_journal(resumed_dir / "agent" / "trajectory.jsonl")
+    gateway_reqs = [r for r in records if r["type"] == "gateway.request"]
+    assert gateway_reqs[0]["status"] == "inserted"
+    assert gateway_reqs[0]["usage"]["input_tokens"] == 0
+    assert gateway_reqs[0]["usage"]["output_tokens"] == 0
+    assert all(value == 0 for value in gateway_reqs[0]["usage"].values())
+    step3_id = [r["snapshot_id"] for r in records if r["type"] == "checkpoint.captured" and r["step"] == 3][0]
+    assert "inserted" in (trial.store / "snapshots" / step3_id / "log.txt").read_text(encoding="utf-8")
+
+    swept = _run_sprout_cli(["sweep", str(resumed_dir), "--yes"], cwd=tmp_path)
+    assert swept.returncode == 0, swept.stderr

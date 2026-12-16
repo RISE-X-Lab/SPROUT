@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sprout_sandbox.btrfs_store import REQUIRED_MOUNT_OPTION, store_problem
+from sprout_sandbox.btrfs_store import REQUIRED_MOUNT_OPTION, default_podman_store, store_problem
+from sprout_sandbox.podman_cli import default_podman_bin
 
 _OK = "ok"
 #: An advisory result: the doctor prints it, and the report still passes.
@@ -60,17 +61,20 @@ class HostReport:
         return {"podman_bin": self.podman_bin, "store": self.store, "checks": checks}
 
 
-def host_report(*, podman_bin: str, store: str) -> HostReport:
+def host_report(*, podman_bin: str | None = None, store: str | None = None) -> HostReport:
     """Run every check of this host, and return the report.
 
-    ``podman_bin`` is a path or a name on PATH. ``store`` is a directory.
+    ``podman_bin`` is a path or a name on PATH (default: ``default_podman_bin()``).
+    ``store`` is a directory (default: ``default_podman_store()``).
     """
+    resolved_podman = podman_bin if podman_bin is not None else default_podman_bin()
+    resolved_store = store if store is not None else default_podman_store()
     checks = {
-        "podman": _podman(podman_bin),
-        "store": _store(Path(store)),
+        "podman": _podman(resolved_podman),
+        "store": _store(Path(resolved_store).expanduser()),
         "keyring": _keyring(),
     }
-    return HostReport(podman_bin=podman_bin, store=store, checks=checks)
+    return HostReport(podman_bin=resolved_podman, store=resolved_store, checks=checks)
 
 
 def _podman(executable: str) -> Check:

@@ -1,0 +1,59 @@
+Code commit: 44f5a14e91e92d2a783aa3af57b4c931695a7210 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0016 C2 & ADR-0012 C4 (sprout --help lists exactly 5 commands; trial CLI modules import only sprout; host.py imports only sprout._run.doctor and sprout._run.reap; no heavy runtime imports)
+
+$ <venv>/bin/sprout --help
+usage: sprout [-h] {snapshots,resume,sweep,doctor,reap} ...
+
+Inspect, resume, and clean up checkpointed Harbor trials on Podman and btrfs.
+
+positional arguments:
+  {snapshots,resume,sweep,doctor,reap}
+    snapshots           list SPROUT steps and resumable snapshots of a trial
+    resume              resume a Harbor trial from a recorded SPROUT step
+    sweep               delete recorded snapshots of one or more trials (dry
+                        run without --yes)
+    doctor              check Podman, btrfs store, and keyring readiness on
+                        this host
+    reap                reclaim Podman sandboxes left by dead processes (never
+                        deletes snapshots)
+
+options:
+  -h, --help            show this help message and exit
+[exit code: 0]
+
+$ <venv>/bin/sprout resume --help
+usage: sprout resume [-h] --step STEP [--message-file MESSAGE_FILE]
+                     [--no-snapshots] [--trial-name TRIAL_NAME]
+                     [--trials-dir TRIALS_DIR] [--store STORE] [--model MODEL]
+                     [--podman-bin PODMAN_BIN]
+                     source_trial
+
+positional arguments:
+  source_trial          source Harbor trial directory
+
+options:
+  -h, --help            show this help message and exit
+  --step STEP           SPROUT step number to resume from (see 'sprout
+                        snapshots')
+  --message-file MESSAGE_FILE
+                        UTF-8 JSON file holding one user or assistant message
+                        object to insert
+  --no-snapshots        disable per-step btrfs snapshots for the resumed trial
+  --trial-name TRIAL_NAME
+                        name for the resumed trial
+  --trials-dir TRIALS_DIR
+                        directory for the resumed trial
+  --store STORE         btrfs store holding the source snapshot
+  --model MODEL         override the model name for the resumed trial
+  --podman-bin PODMAN_BIN
+                        path or name of the podman executable
+[exit code: 0]
+
+AST repo/harbor imports per CLI module:
+  src/sprout/cli/__init__.py: ['sprout.cli', 'sprout.cli.host', 'sprout.cli.resume', 'sprout.cli.snapshots', 'sprout.cli.sweep']
+  src/sprout/cli/host.py: ['sprout._run.doctor', 'sprout._run.doctor.host_report', 'sprout._run.reap', 'sprout._run.reap.parse_duration', 'sprout._run.reap.reap_sandboxes']
+  src/sprout/cli/resume.py: ['sprout']
+  src/sprout/cli/snapshots.py: ['sprout']
+  src/sprout/cli/sweep.py: ['sprout']
+  src/sprout/__main__.py: ['sprout.cli', 'sprout.cli.main']
+Forbidden modules loaded by `import sprout.cli`: []

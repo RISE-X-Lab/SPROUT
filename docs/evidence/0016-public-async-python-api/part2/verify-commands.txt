@@ -1,0 +1,92 @@
+Code commit: 69cdfb612b83360ba5c796cedf80786fdf5d0dc9 (branch: feat/0016-public-async-python-api-part2, base: refactor)
+All `slow` test files were executed one at a time on an exclusive store (ADR-0012 C16).
+
+=== 1. ./gate/run.sh ===
+$ ./gate/run.sh
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 39 source files
+gate: pass  gate/checks/type_hints.py
+[exit code: 0]
+
+=== 2. python3 -m pytest -q ===
+$ python3 -m pytest -q
+[...]
+717 passed, 54 warnings in 537.50s (0:08:57)
+[exit code: 0]
+
+=== 3. python3 ops/contracts/ci_check.py --slot harbor ===
+$ python3 ops/contracts/ci_check.py --slot harbor
+
+== harbor ==
+  ok      harbor == 0.22.0
+  ok      harbor.cli.utils exports parse_kwargs
+  ok      harbor.trial.trial.Trial
+  ok      harbor.trial.trial.Trial.create
+  ok      harbor.trial.trial.Trial.run
+  [...]
+  ok      harbor.models.task.config.VerifierConfig field collect
+
+81 checks, 0 failures, 0 skipped
+[exit code: 0]
+
+=== 4. python3 -m pytest tests/api tests/repo/test_layering.py -q -m "not slow" ===
+$ python3 -m pytest tests/api tests/repo/test_layering.py -q -m "not slow"
+........................................................................ [ 94%]
+....                                                                     [100%]
+76 passed, 3 deselected, 12 warnings in 40.49s
+[exit code: 0]
+
+=== 5. python3 -m pytest tests/cli tests/packaging/test_wheel.py -q -m "not slow" ===
+$ python3 -m pytest tests/cli tests/packaging/test_wheel.py -q -m "not slow"
+................................................................         [100%]
+64 passed, 1 deselected in 4.90s
+[exit code: 0]
+
+=== 6. python3 -m pytest tests/api/test_api_live.py -m slow ===
+$ python3 -m pytest tests/api/test_api_live.py -m slow -v
+tests/api/test_api_live.py::test_uc1_parallel_resume[asyncio] PASSED     [ 33%]
+tests/api/test_api_live.py::test_uc2_parallel_no_snapshots[asyncio] PASSED [ 66%]
+tests/api/test_api_live.py::test_c8_concurrent_cold_image_starts[asyncio] PASSED [100%]
+================== 3 passed, 9 warnings in 115.39s (0:01:55) ===================
+[exit code: 0]
+
+=== 7. python3 -m pytest tests/sprout_sandbox/test_podman_live.py -m slow ===
+$ python3 -m pytest tests/sprout_sandbox/test_podman_live.py -m slow -v
+[...]
+============================= 22 passed in 49.72s ==============================
+[exit code: 0]
+
+=== 8. python3 -m pytest tests/harbor/test_live.py -m slow ===
+$ python3 -m pytest tests/harbor/test_live.py -m slow -v
+[...]
+tests/harbor/test_live.py::test_sprout_snapshots_cli_lists_every_step_of_the_live_trial PASSED [ 82%]
+tests/harbor/test_live.py::test_sprout_resume_and_sweep_cli_round_trip_on_live_podman PASSED [ 88%]
+tests/harbor/test_live.py::test_sprout_resume_cli_with_user_message_and_no_snapshots_creates_zero_snapshots PASSED [ 94%]
+tests/harbor/test_live.py::test_sprout_resume_cli_with_assistant_message_runs_tool_call_as_step_3 PASSED [100%]
+================== 17 passed, 2 warnings in 109.55s (0:01:49) ==================
+[exit code: 0]
+
+=== 9. python3 -m pytest tests/harbor/test_openhands.py -m slow ===
+$ python3 -m pytest tests/harbor/test_openhands.py -m slow -v
+[...]
+================= 18 passed, 64 deselected in 97.46s (0:01:37) =================
+[exit code: 0]
+
+=== 10. python3 -m pytest tests/packaging/test_wheel.py -m slow ===
+$ python3 -m pytest tests/packaging/test_wheel.py -m slow -v
+tests/packaging/test_wheel.py::test_wheel_full_pip_install_with_dependencies_runs_sprout_doctor_without_go PASSED [100%]
+======================= 1 passed, 2 deselected in 17.81s =======================
+[exit code: 0]
+
+=== 11. ADR-0016 C6 guard: zero PRs targeting main ===
+$ gh pr list --state all --base main --search "ADR-0016 in:title"
+no pull requests match your search in RISE-X-Lab/SPROUT
+[exit code: 0]
+
+=== 12. GitHub CI ===
+PR #12 CI/Python Tests (push & pull_request) on code commit 69cdfb6: COMPLETED (SUCCESS)

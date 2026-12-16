@@ -1,0 +1,35 @@
+Code commit: 540e4defa31cb7d2c9865ceb6e1945af27101478 (branch: feat/0016-public-async-python-api-part2)
+Constraint: ADR-0012 UC-5 (C11) — sprout doctor passes without sprout-runtime, sprout sweep is dry-run by default, wrong --store keeps journal retryable, --yes deletes from recorded store, sprout reap --dry-run exits 0
+
+$ <venv>/bin/sprout doctor
+ok    podman    podman 6.1.3 (/path/to/home/.local/opt/podman/bin/podman)
+ok    store     <store>: btrfs, user_subvol_rm_allowed
+warn  keyring   kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000
+[exit code: 0]
+
+$ <venv>/bin/sprout sweep <tmp>/trials/uc3-plain
+<tmp>/trials/uc3-plain/agent/trajectory.jsonl: would delete 2 snapshot(s) from <store> (pass --yes to delete):
+  sprout-754dc3f127ea-0001-step-3
+  sprout-754dc3f127ea-0002-step-4
+[exit code: 0]
+snapshots_still_present_after_dry_run=True
+
+$ <venv>/bin/sprout sweep <tmp>/trials/uc3-plain --store <tmp>/other-store --yes
+[stderr]
+sprout sweep: trial journal records store <store> which still holds 2 snapshot(s); sweep <store> instead of <tmp>/other-store
+[exit code: 2]
+snapshots_still_present_after_wrong_store=True
+journal_still_retryable=True
+
+$ <venv>/bin/sprout sweep <tmp>/trials/uc3-plain --yes
+<tmp>/trials/uc3-plain/agent/trajectory.jsonl: deleted 2, failed 0 (store: <store>)
+[exit code: 0]
+snapshots_deleted_after_yes=True
+
+$ <venv>/bin/sprout sweep <tmp>/trials/uc3-plain --yes
+<tmp>/trials/uc3-plain/agent/trajectory.jsonl: already swept (2 recorded)
+[exit code: 0]
+
+$ <venv>/bin/sprout reap --dry-run
+No managed sandboxes found.
+[exit code: 0]
