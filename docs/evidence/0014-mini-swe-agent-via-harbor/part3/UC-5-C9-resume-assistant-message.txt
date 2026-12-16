@@ -1,0 +1,332 @@
+Code commit: 70c337f9c1971956922eac32b7af0e1fdc488b1f (branch: feat/0014-mini-swe-agent-part3, base: refactor)
+Use case / Constraint: ADR-0014 UC-5 (C9, D5, D7) + ADR-0017 — `sprout resume --message-file <json>` with `"role": "assistant"` and a `bash` tool call returns locally from the gateway with 0 tokens (`status="inserted"`), mini-swe-agent executes the command into step 3's read-only snapshot (`app/log.txt` contains `inserted\n`), step 4 continues upstream (`status="ok"`), and Harbor scores `result.json`; text-only assistant reply triggers mini-swe-agent's `FormatError` and continues upstream (D5); assistant message at the ended final step fails after the run with exit 1, `ValueError`, 0 requests, and no verifier score (D7).
+
+Source trial: `<tmp>/trials/uc1-baseline` (step 2 snapshot `sprout-64fd37ba3ee6-0002-step-2`, ended final step 14 snapshot `sprout-64fd37ba3ee6-0014-step-14`)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>` exported to `OPENAI_BASE_URL` / `OPENAI_API_KEY`)
+
+---
+Part A — Assistant message with `bash` tool call at step 2:
+
+1. Message file (`<tmp>/assistant_bash.json`):
+{"role": "assistant", "content": "Check the log first.", "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\": \"echo inserted >> log.txt\"}"}}]}
+
+2. Resume from step 2:
+
+$ export OPENAI_BASE_URL=<base_url> OPENAI_API_KEY=<key>
+$ sprout resume <tmp>/trials/uc1-baseline --step 2 \
+    --message-file <tmp>/assistant_bash.json \
+    --trials-dir <tmp>/trials \
+    --trial-name uc5-assistant-bash
+trial_name: uc5-assistant-bash
+trial_dir: <tmp>/trials/uc5-assistant-bash
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+3. Verify local zero-token reply (`status="inserted"`), real `bash` execution captured in step-3 snapshot (`app/log.txt`), upstream continuation at step 4 (`status="ok"`), verifier score, and read-only step-2 snapshot:
+
+$ python3 <tmp>/verify_uc_details.py uc5-bash <tmp>/trials/uc5-assistant-bash sprout-64fd37ba3ee6-0002-step-2
+src_snap2=sprout-64fd37ba3ee6-0002-step-2 app_log_exists=False
+snap3=sprout-612a4111963c-0001-step-3 app_log_exists=True content='inserted\n'
+snap3_state_msgs_count=8 tail_roles=['tool', 'assistant', 'tool']
+inserted_assistant_turns=[(6, 'Check the log first.', ['call_inserted_1'])]
+[exit code: 0]
+
+$ python3 <tmp>/inspect_mini.py inspect <tmp>/trials/uc5-assistant-bash
+{
+  "trial_dir": "<tmp>/trials/uc5-assistant-bash",
+  "agent_info": {
+    "name": "mini-swe-agent",
+    "version": "2.4.6"
+  },
+  "mini_version": "2.4.6",
+  "exit_status": "Submitted",
+  "fork_origin": {
+    "v": 2,
+    "type": "fork.origin",
+    "seq": 1,
+    "run_id": "b281adec39cc42cfa6a03e1e2887974f",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-612a4111963c",
+    "snapshot_id": "sprout-64fd37ba3ee6-0002-step-2",
+    "source_run_id": "96a05ab15ae54a04963832b7f0bec718",
+    "source_step": 2,
+    "branch_step": 2
+  },
+  "checkpoints_count": 11,
+  "gateway_requests_count": 11,
+  "gateway_statuses": [
+    "inserted",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+  ],
+  "first_gateway_request": {
+    "v": 2,
+    "type": "gateway.request",
+    "seq": 4,
+    "run_id": "b281adec39cc42cfa6a03e1e2887974f",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-612a4111963c",
+    "status": "inserted",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 0
+    }
+  },
+  "second_gateway_request": {
+    "v": 2,
+    "type": "gateway.request",
+    "seq": 6,
+    "run_id": "b281adec39cc42cfa6a03e1e2887974f",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-612a4111963c",
+    "status": "ok",
+    "usage": {
+      "input_tokens": 1546,
+      "output_tokens": 81,
+      "cached_input_tokens": 1456,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 0
+    }
+  },
+  "verifier_result": {
+    "rewards": {
+      "reward": 1.0
+    }
+  },
+  "exception_info": null,
+  "tool_calls_first_6": [
+    {
+      "msg_idx": 2,
+      "ids": [
+        "call_10bd97c2856549768ef768df"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 4,
+      "ids": [
+        "call_8210dd4d5082447bae7e5d50"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 6,
+      "ids": [
+        "call_inserted_1"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 8,
+      "ids": [
+        "call_2d702692691442da98d0c086"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 10,
+      "ids": [
+        "call_0051d784995541b6a2382fbe"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 12,
+      "ids": [
+        "call_41f8d883364f46dd8cb2a034"
+      ],
+      "names": [
+        "bash"
+      ]
+    }
+  ]
+}
+[exit code: 0]
+
+$ btrfs property get <store>/snapshots/sprout-64fd37ba3ee6-0002-step-2 ro
+ro=true
+[exit code: 0]
+
+---
+Part B — Text-only assistant message at step 2 (D5: `FormatError` retry prompt, run continues upstream):
+
+1. Message file (`<tmp>/assistant_text_only.json`):
+{"role": "assistant", "content": "Done."}
+
+2. Resume from step 2:
+
+$ sprout resume <tmp>/trials/uc1-baseline --step 2 \
+    --message-file <tmp>/assistant_text_only.json \
+    --trials-dir <tmp>/trials \
+    --trial-name uc5-assistant-text-only
+trial_name: uc5-assistant-text-only
+trial_dir: <tmp>/trials/uc5-assistant-text-only
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+3. Verify local `status="inserted"`, `n_consecutive_format_errors=1` in step-3 snapshot, upstream continuation at step 4, and verifier score:
+
+$ python3 <tmp>/verify_uc_details.py uc5-text <tmp>/trials/uc5-assistant-text-only
+snap3=sprout-0cba75f16068-0001-step-3 n_consecutive_format_errors=1
+snap3_tail_roles=['assistant', 'tool', 'user']
+snap3_last_user_preview='Tool call error:\n\n<error>\nNo tool calls found in the response. Every response MUST include at least one tool call.\n</err'
+[exit code: 0]
+
+$ python3 <tmp>/inspect_mini.py inspect <tmp>/trials/uc5-assistant-text-only
+{
+  "trial_dir": "<tmp>/trials/uc5-assistant-text-only",
+  "agent_info": {
+    "name": "mini-swe-agent",
+    "version": "2.4.6"
+  },
+  "mini_version": "2.4.6",
+  "exit_status": "Submitted",
+  "fork_origin": {
+    "v": 2,
+    "type": "fork.origin",
+    "seq": 1,
+    "run_id": "90f9fcdca8464d3ebc9fd3b9839276ee",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-0cba75f16068",
+    "snapshot_id": "sprout-64fd37ba3ee6-0002-step-2",
+    "source_run_id": "96a05ab15ae54a04963832b7f0bec718",
+    "source_step": 2,
+    "branch_step": 2
+  },
+  "checkpoints_count": 15,
+  "gateway_requests_count": 15,
+  "gateway_statuses": [
+    "inserted",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+  ],
+  "first_gateway_request": {
+    "v": 2,
+    "type": "gateway.request",
+    "seq": 4,
+    "run_id": "90f9fcdca8464d3ebc9fd3b9839276ee",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-0cba75f16068",
+    "status": "inserted",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 0
+    }
+  },
+  "second_gateway_request": {
+    "v": 2,
+    "type": "gateway.request",
+    "seq": 6,
+    "run_id": "90f9fcdca8464d3ebc9fd3b9839276ee",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-0cba75f16068",
+    "status": "ok",
+    "usage": {
+      "input_tokens": 1605,
+      "output_tokens": 82,
+      "cached_input_tokens": 1456,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 0
+    }
+  },
+  "verifier_result": {
+    "rewards": {
+      "reward": 1.0
+    }
+  },
+  "exception_info": null
+}
+[exit code: 0]
+
+---
+Part C — Assistant message at ended final step 14 (D7: fails after the run with exit 1, `ValueError`, 0 requests, no verifier score):
+
+$ sprout resume <tmp>/trials/uc1-baseline --step 14 \
+    --message-file <tmp>/assistant_bash.json \
+    --trials-dir <tmp>/trials \
+    --trial-name uc5-assistant-final-fail
+sprout resume: trial failed (ValueError): the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)
+trial_name: uc5-assistant-final-fail
+trial_dir: <tmp>/trials/uc5-assistant-final-fail
+rewards: none
+[exit code: 1]
+
+Journal, verifier, and source snapshot integrity check:
+
+$ python3 <tmp>/inspect_mini.py inspect <tmp>/trials/uc5-assistant-final-fail
+{
+  "trial_dir": "<tmp>/trials/uc5-assistant-final-fail",
+  "agent_info": {
+    "name": "mini-swe-agent",
+    "version": "2.4.6"
+  },
+  "mini_version": "2.4.6",
+  "exit_status": "Submitted",
+  "fork_origin": {
+    "v": 2,
+    "type": "fork.origin",
+    "seq": 1,
+    "run_id": "e065a132598445458967f074d0a82767",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-9f4d630168a6",
+    "snapshot_id": "sprout-64fd37ba3ee6-0014-step-14",
+    "source_run_id": "96a05ab15ae54a04963832b7f0bec718",
+    "source_step": 14,
+    "branch_step": 14
+  },
+  "checkpoints_count": 0,
+  "gateway_requests_count": 0,
+  "gateway_statuses": [],
+  "verifier_result": null,
+  "exception_info": {
+    "exception_type": "ValueError",
+    "exception_message": "the assistant message was not inserted: the agent sent no model request (resuming from the final step of a finished conversation is not supported)"
+  }
+}
+[exit code: 0]
+
+$ btrfs property get <store>/snapshots/sprout-64fd37ba3ee6-0014-step-14 ro
+ro=true
+[exit code: 0]
+
+$ python3 <tmp>/inspect_mini.py hash-compare <tmp>/trials/uc1-baseline <tmp>/uc1-hashes.json
+source_trial_sha256_unchanged=True files_before=13 files_after=13
+[exit code: 0]
+
+Summary: At step 2 with a `bash` tool call, step 3 was answered locally (`status="inserted"`, 0 tokens), `echo inserted >> log.txt` ran and was captured in step 3's `ro=true` snapshot (`app/log.txt` = `'inserted\n'`), step 4 proceeded upstream (`status="ok"`), and Harbor scored `{'reward': 1.0}`. A text-only assistant reply (`"Done."`) triggered mini-swe-agent's `FormatError` (`n_consecutive_format_errors=1`) and continued upstream to `{'reward': 1.0}` (D5). At ended final step 14, the trial exited 1 with `ValueError`, 0 gateway requests, 0 new snapshots, and `verifier_result: null` (D7). Source snapshots remained `ro=true` and source trial files stayed SHA-256 unchanged.
