@@ -1,0 +1,26 @@
+Code commit: 85b55fd87dbb382ae0bbb0d3a174a1cef7931111 (branch: feat/0014-mini-swe-agent-part2)
+Use case: ADR-0014 UC-4 (C8) & ADR-0017 — JSON user message arrives 100% unchanged (preserving \r\n, spaces, JSON text, non-ASCII) at step 2 and wakes ended final step 4
+
+Input <tmp>/user_msg.json: {"role": "user", "content": "  Line one.\r\n检查 tests/test_app.py — {\"role\": \"assistant\", \"content\": \"café\"}\r\n  "}
+
+$ sprout resume <tmp>/trials/uc1-baseline --step 2 --message-file <tmp>/user_msg.json --trials-dir <tmp>/trials --trial-name uc4-user-step2
+trial_name: uc4-user-step2
+trial_dir: <tmp>/trials/uc4-user-step2
+rewards: {"reward": 1.0}
+[exit code: 0]
+step2_preceding_role='tool'
+step2_received_user_message={'role': 'user', 'content': '  Line one.\r\n检查 tests/test_app.py — {"role": "assistant", "content": "café"}\r\n  '}
+step2_exact_bytes_match=True
+source_step2_ro=ro=true
+source_step2_sha256_unchanged=True
+
+$ sprout resume <tmp>/trials/uc1-baseline --step 4 --message-file <tmp>/user_msg.json --trials-dir <tmp>/trials --trial-name uc4-user-step4-wake
+trial_name: uc4-user-step4-wake
+trial_dir: <tmp>/trials/uc4-user-step4-wake
+rewards: {"reward": 1.0}
+[exit code: 0]
+step4_tail_roles=['assistant', 'tool', 'user'] (trailing 'exit' popped)
+step4_exact_bytes_match=True
+step5_log_txt=['line-1', 'line-2', 'line-3', 'woken']
+source_step4_ro=ro=true
+source_step4_sha256_unchanged=True

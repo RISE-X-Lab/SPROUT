@@ -1,0 +1,28 @@
+Code commit: 85b55fd87dbb382ae0bbb0d3a174a1cef7931111 (branch: feat/0014-mini-swe-agent-part2)
+Use case: ADR-0014 UC-3 (C7) — sprout resume --step 2 continues with exact request 3 parity, leaves source trial & snapshot unchanged, and sprout sweep deletes snapshots
+
+$ sprout resume <tmp>/trials/uc1-baseline --step 2 --trials-dir <tmp>/trials --trial-name uc3-resume-step2
+trial_name: uc3-resume-step2
+trial_dir: <tmp>/trials/uc3-resume-step2
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+upstream_model_requests=2 (steps 3..4 only; steps 1..2 not re-run)
+resumed_request_3_equals_source_request_3=True
+resumed_request_4_equals_source_request_4=True
+captured_steps=[3, 4]
+step4_log_txt=['line-1', 'line-2', 'line-3']
+source_step2_ro=ro=true
+source_step2_sha256_unchanged=True
+source_trial_sha256_unchanged=True
+
+$ sprout sweep <tmp>/trials/uc3-resume-step2
+<tmp>/trials/uc3-resume-step2/agent/trajectory.jsonl: would delete 2 snapshot(s) from <store> (pass --yes to delete):
+  sprout-c3a22de210da-0001-step-3
+  sprout-c3a22de210da-0002-step-4
+[exit code: 0]
+
+$ sprout sweep <tmp>/trials/uc3-resume-step2 --yes
+<tmp>/trials/uc3-resume-step2/agent/trajectory.jsonl: deleted 2, failed 0 (store: <store>)
+[exit code: 0]
+snapshots_deleted_from_store=True

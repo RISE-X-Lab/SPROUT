@@ -1,0 +1,58 @@
+Code commit: 85b55fd87dbb382ae0bbb0d3a174a1cef7931111 (branch: feat/0014-mini-swe-agent-part2)
+Use case: ADR-0014 UC-2 (C6) — snapshots=false (fresh) and --no-snapshots (resumed leaf) finish with reward and add 0 entries to <store>/snapshots/
+
+store_snapshots_entries_before=12
+
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutMiniSweAgent --agent-kwarg snapshots=false --model openai/scripted --trials-dir <tmp>/trials --trial-name uc2-fresh-nosnap
+Starting trial: uc2-fresh-nosnap
+Task: shell-task
+Agent: sprout.harbor:SproutMiniSweAgent
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: uc2-fresh-nosnap
+Task: shell-task
+Started: 2026-12-16 08:58:04.679804+00:00
+Finished: 2026-12-16 08:58:50.867572+00:00
+Rewards: {'reward': 1.0}
+[exit code: 0]
+result.json (summary):
+{
+  "trial_name": "uc2-fresh-nosnap",
+  "agent_info": {
+    "name": "mini-swe-agent",
+    "version": "2.4.6",
+    "model_info": {
+      "name": "scripted",
+      "provider": "openai"
+    }
+  },
+  "verifier_result": {
+    "rewards": {
+      "reward": 1.0
+    }
+  },
+  "exception_info": null
+}
+store_snapshots_entries_after_fresh=12 (delta=0)
+
+$ sprout snapshots <tmp>/trials/uc2-fresh-nosnap
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+No resumable snapshots recorded (<tmp>/trials/uc2-fresh-nosnap/agent/trajectory.jsonl).
+[exit code: 0]
+
+$ sprout resume <tmp>/trials/uc1-baseline --step 2 --no-snapshots --trials-dir <tmp>/trials --trial-name uc2-leaf-nosnap
+trial_name: uc2-leaf-nosnap
+trial_dir: <tmp>/trials/uc2-leaf-nosnap
+rewards: {"reward": 1.0}
+[exit code: 0]
+store_snapshots_entries_after_leaf=12 (delta=0)
+
+$ sprout snapshots <tmp>/trials/uc2-leaf-nosnap
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+No resumable snapshots recorded (<tmp>/trials/uc2-leaf-nosnap/agent/trajectory.jsonl).
+[exit code: 0]
+
+source_step2_ro=ro=true
+source_step2_sha256_unchanged=True
