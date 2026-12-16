@@ -1,0 +1,48 @@
+Code commit: 89695774370c09ef89642c2b4cf832757800c055
+Constraint: ADR-0015 C7 (step numbering) — with snapshots=false / --no-snapshots, store snapshot count is unchanged and gateway.raw records are still numbered (including retries and inserted assistant replies)
+
+=== 1. Baseline trial with --agent-kwarg snapshots=false (4 steps + 1 retry on step 2) ===
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 --agent-kwarg snapshots=false --model openai/scripted --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name oh-nosnap-base
+Starting trial: oh-nosnap-base
+Task: shell-task
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: oh-nosnap-base
+Task: shell-task
+Started: 2026-12-16 21:01:53.041212+00:00
+Finished: 2026-12-16 21:02:28.311814+00:00
+Rewards: {'reward': 1.0}
+[exit code: 0]
+store snapshot count before=18, after=18 (delta=0)
+checkpoint.captured records: 0
+gateway.raw (step, status, http_status):
+[[1, "ok", 200], [2, "upstream_500", 500], [2, "ok", 200], [3, "ok", 200], [4, "ok", 200]]
+$ sprout snapshots <tmp>/trials/oh-nosnap-base
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+No resumable snapshots recorded (<tmp>/trials/oh-nosnap-base/agent/trajectory.jsonl).
+
+=== 2. Resumed leaf trial with --no-snapshots and inserted assistant message (first_step=3) ===
+$ sprout resume trials/oh-root --step 2 --no-snapshots --message-file <tmp>/assistant.json --trials-dir <tmp>/trials --trial-name oh-nosnap-leaf
+trial_name: oh-nosnap-leaf
+trial_dir: <tmp>/trials/oh-nosnap-leaf
+rewards: {"reward": 1.0}
+[exit code: 0]
+store snapshot count before=18, after=18 (delta=0)
+checkpoint.captured records: 0
+fork.origin:
+{
+  "v": 2,
+  "type": "fork.origin",
+  "seq": 1,
+  "agent_id": "openhands-sdk",
+  "snapshot_id": "sprout-700f53287def-0002-step-2",
+  "source_run_id": "52072da903b74353b2cf96384de8bda1",
+  "source_step": 2,
+  "branch_step": 2,
+  "source_trial": "<tmp>/trials/oh-root"
+}
+gateway.raw (step, status, http_status):
+[[3, "inserted", 200], [4, "ok", 200], [5, "ok", 200]]

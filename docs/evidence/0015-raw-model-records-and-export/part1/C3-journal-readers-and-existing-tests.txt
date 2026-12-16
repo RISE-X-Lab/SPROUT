@@ -1,0 +1,105 @@
+Code commit: 89695774370c09ef89642c2b4cf832757800c055
+Constraint: ADR-0015 C3 — journal readers unchanged (close() counts gateway.request, gateway.request unchanged, sprout snapshots and sprout sweep read normally, no deleted tests in tests/gateway or tests/harbor)
+
+=== 1. sprout snapshots on real Podman trial containing gateway.raw records ===
+$ sprout snapshots <tmp>/trials/oh-root
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
+1     sprout-700f53287def-0001-step-1  yes        no     present  captured
+2     sprout-700f53287def-0002-step-2  yes        no     present  captured
+3     sprout-700f53287def-0003-step-3  yes        no     present  captured
+4     sprout-700f53287def-0004-step-4  yes        yes    present  captured
+
+4/4 resumable (store: <store>)
+[exit code: 0]
+
+=== 2. sprout sweep dry-run and --yes on real Podman trial containing gateway.raw records ===
+$ sprout sweep <tmp>/trials/oh-root
+<tmp>/trials/oh-root/agent/trajectory.jsonl: would delete 4 snapshot(s) from <store> (pass --yes to delete):
+  sprout-700f53287def-0001-step-1
+  sprout-700f53287def-0002-step-2
+  sprout-700f53287def-0003-step-3
+  sprout-700f53287def-0004-step-4
+[exit code: 0]
+$ sprout sweep <tmp>/trials/oh-root --yes
+<tmp>/trials/oh-root/agent/trajectory.jsonl: deleted 4, failed 0 (store: <store>)
+[exit code: 0]
+
+=== 3. gateway.request records in oh-root (count matches gateway.raw; fields unchanged) ===
+gateway.raw count=5, gateway.request count=5
+[
+  {
+    "type": "gateway.request",
+    "agent_id": "openhands-sdk",
+    "status": "ok",
+    "requested_model": "scripted",
+    "upstream_model": "scripted",
+    "usage": {
+      "input_tokens": 11,
+      "output_tokens": 7,
+      "cached_input_tokens": 3,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 5
+    }
+  },
+  {
+    "type": "gateway.request",
+    "agent_id": "openhands-sdk",
+    "status": "upstream_500",
+    "requested_model": "scripted",
+    "upstream_model": "scripted",
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cached_input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "type": "gateway.request",
+    "agent_id": "openhands-sdk",
+    "status": "ok",
+    "requested_model": "scripted",
+    "upstream_model": "scripted",
+    "usage": {
+      "input_tokens": 11,
+      "output_tokens": 7,
+      "cached_input_tokens": 3,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 5
+    }
+  },
+  {
+    "type": "gateway.request",
+    "agent_id": "openhands-sdk",
+    "status": "ok",
+    "requested_model": "scripted",
+    "upstream_model": "scripted",
+    "usage": {
+      "input_tokens": 11,
+      "output_tokens": 7,
+      "cached_input_tokens": 3,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 5
+    }
+  },
+  {
+    "type": "gateway.request",
+    "agent_id": "openhands-sdk",
+    "status": "ok",
+    "requested_model": "scripted",
+    "upstream_model": "fixture",
+    "usage": {
+      "input_tokens": 11,
+      "output_tokens": 7,
+      "cached_input_tokens": 3,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 5
+    }
+  }
+]
+
+=== 4. C3 deleted-test diff check ===
+$ git diff origin/refactor...HEAD -- tests/gateway tests/harbor | grep '^-[[:space:]]*def test_'
+(no output; grep exit code: 1)
