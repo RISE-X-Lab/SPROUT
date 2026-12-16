@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import threading
 import time
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, Protocol, cast
 
@@ -72,14 +74,15 @@ def _reject_json_constant(token: str) -> NoReturn:
     raise ValueError(f"unexpected non-standard JSON constant {token!r}")
 
 
-def _decode_body(content: bytes) -> Any:
-    """Decode ``content`` as strict JSON preserving key order, else UTF-8 text."""
+def _decode_body(content: bytes, encoding: str | None = None) -> Any:
+    """Decode ``content`` as strict JSON keeping key order and exact decimals, else text."""
+    charset = encoding or "utf-8"
     try:
-        text = content.decode("utf-8")
-    except UnicodeDecodeError:
-        return content.decode("utf-8", errors="replace")
+        text = content.decode(charset)
+    except (LookupError, UnicodeDecodeError):
+        text = content.decode("utf-8", errors="replace")
     try:
-        return json.loads(text, parse_constant=_reject_json_constant)
+        return json.loads(text, parse_float=Decimal, parse_constant=_reject_json_constant)
     except ValueError:
         return text
 
@@ -356,20 +359,21 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             ],
             "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         }
+        secrets = _secrets(_optional_key(route), token.token)
         # Record before writing the reply so an open-request counter drops to zero before the client returns.
         self._gateway.record_raw(
             agent_id=token.agent_id,
             step=step,
             status="inserted",
             http_status=200,
-            request=request_payload,
-            response=body,
+            request=_redact_value(request_payload, secrets),
+            response=_redact_value(body, secrets),
         )
         self._gateway.record(
             agent_id=token.agent_id,
             status="inserted",
-            requested_model=requested_model,
-            upstream_model=model,
+            requested_model=_redact_value(requested_model, secrets),
+            upstream_model=_redact_value(model, secrets),
             base_url=route.base_url,
             usage=Usage().as_dict(),
             spent_usd=round(token.spent_usd, 6),
@@ -391,28 +395,31 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         key: str | None = None
         try:
             key = route.resolve_key()
-            self._forward(route, request_payload, body, token, requested_model, key, step)
+            upstream = self._send_upstream(route, body, key)
         except Exception as exc:  # noqa: BLE001 - report, never crash the server
-            reason = _redacted(str(exc), key)
+            secrets = _secrets(key, token.token)
+            reason = _redact_text(str(exc), secrets)
             error_body = {"error": {"type": "api_error", "message": "upstream failure: %s" % reason}}
             self._gateway.record_raw(
                 agent_id=token.agent_id,
                 step=step,
                 status="upstream_error",
                 http_status=502,
-                request=request_payload,
+                request=_redact_value(request_payload, secrets),
                 response=error_body,
             )
             self._gateway.record(
                 agent_id=token.agent_id,
                 status="upstream_error",
-                model=requested_model,
+                model=_redact_value(requested_model, secrets),
                 error="%s: %s" % (type(exc).__name__, reason),
             )
             try:
                 self._json(502, error_body)
             except Exception:  # pragma: no cover - client already gone
                 pass
+            return
+        self._relay_and_record(upstream, route, request_payload, token, requested_model, key, step)
 
     def _upstream_headers(self, key: str | None) -> dict[str, str]:
         headers = {
@@ -423,32 +430,34 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         headers["Content-Type"] = "application/json"
         return headers
 
-    def _forward(
-        self,
-        route: ModelRoute,
-        request_payload: dict[str, Any],
-        body: bytes,
-        token: SlotToken,
-        requested_model: object,
-        key: str | None,
-        step: int,
-    ) -> None:
+    def _send_upstream(self, route: ModelRoute, body: bytes, key: str | None) -> httpx.Response:
         from sprout._run.control import post
 
         url = route.base_url.rstrip("/") + CHAT_PATH
         policy = self._gateway.request_policy
         # With the run's control, a stop cancels the upstream request and releases the
         # provider's inference, also while the provider sends no bytes.
-        upstream = post(
+        return post(
             url,
             content=body,
             headers=self._upstream_headers(key),
             timeout_s=self._gateway.timeout_s,
             control=policy.control if policy is not None else None,
         )
+
+    def _relay_and_record(
+        self,
+        upstream: httpx.Response,
+        route: ModelRoute,
+        request_payload: dict[str, Any],
+        token: SlotToken,
+        requested_model: object,
+        key: str | None,
+        step: int,
+    ) -> None:
         content = upstream.content
         if key and _is_error_response(upstream):
-            content = _redacted(content.decode("latin-1"), key).encode("latin-1")
+            content = _redact_text(content.decode("latin-1"), _secrets(key)).encode("latin-1")
         self.send_response(upstream.status_code)
         for header, value in upstream.headers.items():
             if header.lower() in _STRIP_RESPONSE_HEADERS:
@@ -457,23 +466,24 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
+        secrets = _secrets(key, token.token)
         self._gateway.record_raw(
             agent_id=token.agent_id,
             step=step,
             status="ok" if upstream.status_code < 400 else "upstream_%d" % upstream.status_code,
             http_status=upstream.status_code,
-            request=request_payload,
-            response=_decode_body(content),
+            request=_redact_value(request_payload, secrets),
+            response=_redact_value(_decode_body(content, encoding=upstream.encoding), secrets),
         )
         usage, model = _usage_from_response(upstream)
         self._tap(
             token,
-            requested_model,
-            model,
+            _redact_value(requested_model, secrets),
+            _redact_value(model, secrets),
             route,
             upstream.status_code,
             usage,
-            _upstream_error(upstream, key) if upstream.status_code >= 400 else None,
+            _upstream_error(upstream, secrets) if upstream.status_code >= 400 else None,
         )
 
     def _tap(
@@ -516,13 +526,41 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         )
 
 
-def _redacted(text: str, key: str | None) -> str:
-    """``text`` with ``[redacted]`` in place of ``key``, also after ``Bearer ``."""
+def _optional_key(route: ModelRoute) -> str | None:
+    try:
+        return route.resolve_key()
+    except ValueError:
+        return None
+
+
+def _secrets(*values: str | None) -> tuple[str, ...]:
     # A key ending in a line break never leaves this host; httpx quotes the break as ``\n``.
-    secret = (key or "").rstrip("\r\n")
-    if not secret:
+    cleaned = {secret for value in values if (secret := (value or "").rstrip("\r\n"))}
+    return tuple(sorted(cleaned, key=len, reverse=True))
+
+
+def _redact_text(text: str, secrets: tuple[str, ...]) -> str:
+    """``text`` with ``[redacted]`` in place of each secret, also after ``Bearer ``."""
+    if not secrets:
         return text
-    return re.sub("(Bearer )?" + re.escape(secret), "[redacted]", text)
+    pattern = "(?:Bearer )?(?:" + "|".join(re.escape(secret) for secret in secrets) + ")"
+    return re.sub(pattern, "[redacted]", text)
+
+
+def _redact_value(value: Any, secrets: tuple[str, ...]) -> Any:
+    """Return a copy of ``value`` with ``secrets`` replaced by ``[redacted]`` in all strings."""
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        return _redact_text(value, secrets)
+    if isinstance(value, list):
+        return [_redact_value(item, secrets) for item in value]
+    if isinstance(value, dict):
+        return {
+            (_redact_text(k, secrets) if isinstance(k, str) else k): _redact_value(v, secrets)
+            for k, v in value.items()
+        }
+    return value
 
 
 def _is_error_response(response: httpx.Response) -> bool:
@@ -538,8 +576,8 @@ def _is_error_response(response: httpx.Response) -> bool:
     )
 
 
-def _upstream_error(response: httpx.Response, key: str | None) -> dict[str, str]:
-    """Enough provider detail to diagnose a failed request, with ``key`` redacted."""
+def _upstream_error(response: httpx.Response, secrets: tuple[str, ...]) -> dict[str, str]:
+    """Enough provider detail to diagnose a failed request, with ``secrets`` redacted."""
     try:
         payload = response.json()
     except ValueError:
@@ -553,12 +591,36 @@ def _upstream_error(response: httpx.Response, key: str | None) -> dict[str, str]
     for field in ("code", "type", "param", "message"):
         if value.get(field) is None:
             continue
-        text = _redacted(str(value[field]), key)
+        text = _redact_text(str(value[field]), secrets)
         result[field] = text[: 2000 if field == "message" else 200]
     return result
 
 
 # --- usage extraction ------------------------------------------------------
+def _int_field(mapping: dict[str, Any], name: str) -> int:
+    raw = mapping.get(name)
+    if raw is None or isinstance(raw, bool):
+        return 0
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _float_field(mapping: dict[str, Any], *names: str) -> float:
+    for name in names:
+        raw = mapping.get(name)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number):
+            return number
+    return 0.0
+
+
 def _usage_from_response(response: httpx.Response) -> tuple[Usage, str | None]:
     usage = Usage()
     model = None
@@ -580,14 +642,14 @@ def _absorb_usage(native: object, usage: Usage) -> None:
     """
     if not isinstance(native, dict):
         return
-    usage.input_tokens += int(native.get("prompt_tokens") or 0)
-    usage.output_tokens += int(native.get("completion_tokens") or 0)
+    usage.input_tokens += _int_field(native, "prompt_tokens")
+    usage.output_tokens += _int_field(native, "completion_tokens")
     details = native.get("prompt_tokens_details")
     if isinstance(details, dict):
-        usage.cached_input_tokens += int(details.get("cached_tokens") or 0)
+        usage.cached_input_tokens += _int_field(details, "cached_tokens")
     details = native.get("completion_tokens_details")
     if isinstance(details, dict):
-        usage.reasoning_output_tokens += int(details.get("reasoning_tokens") or 0)
+        usage.reasoning_output_tokens += _int_field(details, "reasoning_tokens")
     # OpenRouter reports the amount that it charged. That amount is authoritative, and a
     # route's ``pricing`` applies only without it (``_tap``).
-    usage.cost_usd += float(native.get("cost") or native.get("cost_usd") or 0)
+    usage.cost_usd += _float_field(native, "cost", "cost_usd")

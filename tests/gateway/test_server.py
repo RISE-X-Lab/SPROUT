@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -1028,3 +1029,155 @@ def test_no_raw_record_contains_the_provider_key_or_slot_token(tmp_path):
     assert "[redacted]" in json.dumps(raws[1]["response"])
     assert "[redacted]" in json.dumps(raws[2]["response"])
     assert "[redacted]" in json.dumps(raws[3]["response"])
+
+
+def test_c2_redacts_secrets_in_200_replies_requests_extensions_and_error_summaries(tmp_path):
+    """ADR-0015 C2: redact route key and slot token across 200 replies, requests, and errors."""
+    route_secret = "synth-route-secret-0123456789"
+    journal_path = tmp_path / "trajectory.jsonl"
+
+    class LocalEcho:
+        control = None
+
+        def prepare_model_request(self, payload: dict[str, Any]) -> dict[str, Any] | LocalReply:
+            if payload.get("local_only"):
+                return LocalReply(message={"role": "assistant", "content": f"local {route_secret}"})
+            return payload
+
+    table = RoutingTable({"down": ModelRoute(base_url=closed_port_url(), api_key=route_secret)})
+    token = table.mint("agent-1")
+    ok_200_body = {
+        "z_ext": {"first": f"ext {route_secret}", f"key_{token.token}": "kept"},
+        "id": "chatcmpl-c2-200",
+        "object": "chat.completion",
+        "model": f"m-{route_secret}",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": f"reply {route_secret} and {token.token}"},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+    ok_200_bytes = json.dumps(ok_200_body).encode()
+    err_400_echo_slot = {"error": {"message": f"rejected Bearer {token.token} and {route_secret}"}}
+
+    with provider(
+        Reply(status=200, body=ok_200_bytes),
+        Reply(status=400, body=err_400_echo_slot),
+    ) as upstream:
+        table._routes["default"] = ModelRoute(base_url=upstream.url, api_key=route_secret)
+        with gateway(table, journal_path, request_policy=LocalEcho()) as server:
+            r_200 = ask(
+                server,
+                token,
+                {
+                    "model": "m",
+                    "messages": [{"role": "user", "content": f"req {route_secret} {token.token}"}],
+                },
+            )
+            r_400 = ask(
+                server,
+                token,
+                {"model": "m", "messages": [{"role": "user", "content": f"slot {token.token}"}]},
+            )
+            r_502 = ask(
+                server,
+                token,
+                {"model": "down", "messages": [{"role": "user", "content": f"down {token.token}"}]},
+            )
+            r_local = ask(
+                server,
+                token,
+                {
+                    "model": "m",
+                    "local_only": True,
+                    "messages": [{"role": "user", "content": f"local {token.token}"}],
+                },
+            )
+            wait_until(lambda: len(gateway_records(journal_path)) == 4, what="four C2 records")
+
+    # Relayed 200 bytes to client remain unchanged.
+    assert r_200.status_code == 200 and r_200.content == ok_200_bytes
+    assert (r_400.status_code, r_502.status_code, r_local.status_code) == (400, 502, 200)
+    assert route_secret in r_local.json()["choices"][0]["message"]["content"]
+
+    journal_text = journal_path.read_text(encoding="utf-8")
+    assert route_secret not in journal_text
+    assert token.token not in journal_text
+
+    raws = raw_records(journal_path)
+    assert list(raws[0]["response"].keys()) == ["z_ext", "id", "object", "model", "choices"]
+    assert list(raws[0]["response"]["z_ext"].keys()) == ["first", "key_[redacted]"]
+    assert raws[0]["response"]["z_ext"]["first"] == "ext [redacted]"
+    assert raws[0]["response"]["choices"][0]["message"]["content"] == "reply [redacted] and [redacted]"
+    assert raws[0]["request"]["messages"][0]["content"] == "req [redacted] [redacted]"
+    assert raws[1]["request"]["messages"][0]["content"] == "slot [redacted]"
+    assert raws[2]["request"]["messages"][0]["content"] == "down [redacted]"
+    assert raws[3]["request"]["messages"][0]["content"] == "local [redacted]"
+    assert raws[3]["response"]["choices"][0]["message"]["content"] == "local [redacted]"
+
+    reqs = gateway_records(journal_path)
+    assert reqs[0]["upstream_model"] == "m-[redacted]"
+    assert reqs[1]["error"] == {"message": "rejected [redacted] and [redacted]"}
+
+
+def test_non_integer_usage_writes_one_raw_record_matching_client_status(tmp_path):
+    """ADR-0015 C1: bad usage counts do not emit a second 502 raw record after client delivery."""
+    ok_body = b'{"choices":[],"usage":{"prompt_tokens":"unknown"}}'
+    err_body = b'{"error":{"message":"busy"},"usage":{"prompt_tokens":"unknown"}}'
+    journal_path = tmp_path / "usage.jsonl"
+
+    with provider(Reply(status=200, body=ok_body), Reply(status=500, body=err_body)) as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url)})
+        token = table.mint("agent-1")
+        with gateway(table, journal_path) as server:
+            r_ok = ask(server, token, {"model": "m", "messages": [{"role": "user", "content": "a"}]})
+            r_err = ask(server, token, {"model": "m", "messages": [{"role": "user", "content": "b"}]})
+            wait_until(lambda: len(gateway_records(journal_path)) == 2, what="two usage records")
+
+    assert (r_ok.status_code, r_ok.content == ok_body) == (200, True)
+    assert (r_err.status_code, r_err.content == err_body) == (500, True)
+    assert [(r["step"], r["status"], r["http_status"]) for r in raw_records(journal_path)] == [
+        (1, "ok", 200),
+        (2, "upstream_500", 500),
+    ]
+    assert [r["status"] for r in gateway_records(journal_path)] == ["ok", "upstream_500"]
+
+
+def test_non_json_reply_is_decoded_using_declared_charset(tmp_path):
+    """ADR-0015 C1 & E20: non-JSON text is decoded using its declared charset; relay bytes stay intact."""
+    latin1_body = "café".encode("latin1")
+    journal_path = tmp_path / "charset.jsonl"
+
+    with provider(
+        Reply(status=502, body=latin1_body, headers={"Content-Type": "text/plain; charset=iso-8859-1"})
+    ) as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url)})
+        token = table.mint("agent-1")
+        with gateway(table, journal_path) as server:
+            r = ask(server, token, {"model": "m", "messages": [{"role": "user", "content": "hi"}]})
+            wait_until(lambda: gateway_records(journal_path), what="charset record")
+
+    assert (r.status_code, r.content, r.text) == (502, latin1_body, "café")
+    assert [raw["response"] for raw in raw_records(journal_path)] == ["café"]
+
+
+def test_numeric_extension_values_preserve_decimal_precision_as_json_numbers(tmp_path):
+    """ADR-0015 C1 & E20: high-precision and very small decimals survive on disk as JSON numbers."""
+    raw_bytes = b'{"z_ext":{"a":1,"scores":[0.1234567890123456789,1e-400]},"choices":[]}'
+    journal_path = tmp_path / "decimal.jsonl"
+
+    with provider(Reply(status=200, body=raw_bytes)) as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url)})
+        token = table.mint("agent-1")
+        with gateway(table, journal_path) as server:
+            r = ask(server, token, {"model": "m", "messages": [{"role": "user", "content": "hi"}]})
+            wait_until(lambda: gateway_records(journal_path), what="decimal record")
+
+    assert (r.status_code, r.content) == (200, raw_bytes)
+    rows = [json.loads(line, parse_float=Decimal) for line in journal_path.read_bytes().splitlines()]
+    [raw] = [row for row in rows if row["type"] == "gateway.raw"]
+    assert list(raw["response"].keys()) == ["z_ext", "choices"]
+    assert list(raw["response"]["z_ext"].keys()) == ["a", "scores"]
+    assert raw["response"]["z_ext"]["scores"] == [Decimal("0.1234567890123456789"), Decimal("1E-400")]
