@@ -57,7 +57,7 @@ def _read_recorded_task_digest(source_dir: Path) -> str | None:
 
 
 def _origin_cwd_from_trials_dir(source_dir: Path, raw_trials_dir: object) -> Path | None:
-    """Derive the launch directory when ``config.json`` recorded a relative ``trials_dir``."""
+    """Derive the launch directory from a relative ``trials_dir`` (or Harbor's omitted default ``trials``)."""
     if not isinstance(raw_trials_dir, str) or not raw_trials_dir.strip():
         return None
     trials_path = Path(raw_trials_dir).expanduser()
@@ -70,18 +70,6 @@ def _origin_cwd_from_trials_dir(source_dir: Path, raw_trials_dir: object) -> Pat
     if len(parent.parts) > len(parts) and parent.parts[-len(parts) :] == parts:
         return parent.parents[len(parts) - 1]
     return None
-
-
-def _matches_recorded_task(candidate: Path, *, expected_digest: str | None) -> bool:
-    if not candidate.is_dir():
-        return False
-    if expected_digest is not None:
-        from harbor.publisher.packager import Packager
-
-        content_hash, _ = Packager.compute_content_hash(candidate)
-        if f"sha256:{content_hash}" != expected_digest:
-            return False
-    return True
 
 
 def _resolve_local_task_path(source_dir: Path, raw_config: dict[str, Any], data: dict[str, Any]) -> None:
@@ -98,24 +86,27 @@ def _resolve_local_task_path(source_dir: Path, raw_config: dict[str, Any], data:
     if task_path.is_absolute():
         return
 
-    expected_digest = _read_recorded_task_digest(source_dir)
-    origin_cwd = _origin_cwd_from_trials_dir(source_dir, raw_config.get("trials_dir"))
-
-    candidates: list[Path] = []
+    origin_cwd = _origin_cwd_from_trials_dir(source_dir, raw_config.get("trials_dir", "trials"))
     if origin_cwd is not None:
-        candidates.append((origin_cwd / task_path).resolve())
-    if expected_digest is not None:
-        for base in (source_dir.parent.parent, Path.cwd()):
-            candidate = (base / task_path).resolve()
-            if candidate not in candidates:
-                candidates.append(candidate)
-
-    for candidate in candidates:
-        if _matches_recorded_task(candidate, expected_digest=expected_digest):
-            task_data = dict(raw_task)
-            task_data["path"] = str(candidate)
-            data["task"] = task_data
+        candidate = (origin_cwd / task_path).resolve()
+        if candidate.is_dir():
+            data["task"] = {**raw_task, "path": str(candidate)}
             return
+    else:
+        expected_digest = _read_recorded_task_digest(source_dir)
+        if expected_digest is not None:
+            from harbor.publisher.packager import Packager
+
+            candidates = dict.fromkeys(
+                (base / task_path).resolve() for base in (source_dir.parent.parent, Path.cwd())
+            )
+            for candidate in candidates:
+                if (
+                    candidate.is_dir()
+                    and f"sha256:{Packager.compute_content_hash(candidate)[0]}" == expected_digest
+                ):
+                    data["task"] = {**raw_task, "path": str(candidate)}
+                    return
 
     raise InvalidResumeError(
         f"cannot identify local task {raw_path!r} from source trial {source_dir}; "

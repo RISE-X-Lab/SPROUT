@@ -649,6 +649,28 @@ def test_resume_resolves_relative_local_task_and_refuses_wrong_or_unverifiable_t
     assert fake_podman.calls() == []
     assert _tree_hashes(unverifiable_src) == unverifiable_before
 
+    # 4) Modifying tracked tests/test.sh in checkout A: relative trials_dir keeps using checkout A
+    # (from A or B), while non-derivable absolute trials_dir rejects the mismatched digest pre-flight.
+    (checkout_a / "task" / "tests" / "test.sh").write_text("echo 0.5 > /logs/verifier/reward.txt\n")
+    assert f"sha256:{Packager.compute_content_hash(checkout_a / 'task')[0]}" != digest_a
+    selected.clear()
+    for cwd in (checkout_a, checkout_b):
+        monkeypatch.chdir(cwd)
+        with pytest.raises(_Observed):
+            asyncio.run(sprout.resume(rel_src, step=2, trials_dir=tmp_path / f"out-rel-mod-{cwd.name}"))
+    assert [p.parents[2].name for p in selected] == ["a", "a"]
+    assert _tree_hashes(rel_src) == rel_before
+
+    selected.clear()
+    monkeypatch.chdir(checkout_a)
+    with pytest.raises(sprout.InvalidResumeError, match="cannot identify local task"):
+        asyncio.run(sprout.resume(abs_src, step=2, trials_dir=tmp_path / "out-abs-a-mod"))
+    assert cli_main(["resume", str(abs_src), "--step", "2"]) == 2
+    assert "cannot identify local task" in capsys.readouterr().err
+    assert selected == []
+    assert fake_podman.calls() == []
+    assert _tree_hashes(abs_src) == abs_before
+
 
 @pytest.mark.parametrize(
     ("launch_in_task", "task_arg", "trials_arg"),
@@ -658,9 +680,9 @@ def test_resume_resolves_relative_local_task_and_refuses_wrong_or_unverifiable_t
     ],
 )
 def test_resume_from_trial_inside_task_dir_continues_at_step_3_and_rejects_modified_verifier(
-    tmp_path, monkeypatch, fake_podman, fake_btrfs_store, capsys, launch_in_task, task_arg, trials_arg
+    tmp_path, monkeypatch, fake_podman, fake_btrfs_store, launch_in_task, task_arg, trials_arg
 ):
-    """ADR-0012 UC-3 (C9) regression (C): trial output inside task dir resumes with original verifier."""
+    """ADR-0012 UC-3 (C9) regression (C): trial inside task dir resumes and uses on-disk verifier edits."""
     import asyncio
     from subprocess import run
     from urllib.parse import urlsplit
@@ -702,6 +724,8 @@ def test_resume_from_trial_inside_task_dir_continues_at_step_3_and_rejects_modif
         await orig_upload_dir(self, source_dir, target_dir)
 
     async def collect(self, source_dir, target_dir):
+        if str(source_dir) != "/logs/verifier":
+            return
         script = (uploaded_verifier_dirs[-1] / "test.sh").read_text(encoding="utf-8")
         rendered = script.replace("/app/", f"{tmp_path}/").replace(
             "/logs/verifier", str(self.trial_paths.verifier_dir)
@@ -712,6 +736,7 @@ def test_resume_from_trial_inside_task_dir_continues_at_step_3_and_rejects_modif
     monkeypatch.setattr(OpenHandsSDK, "run", play)
     monkeypatch.setattr(PodmanEnvironment, "upload_dir", record_upload)
     monkeypatch.setattr(PodmanEnvironment, "download_dir", collect)
+    monkeypatch.setenv("LLM_API_KEY", "provider-key")
 
     async def run_source(cfg: TrialConfig):
         trial = await Trial.create(cfg)
@@ -722,7 +747,7 @@ def test_resume_from_trial_inside_task_dir_continues_at_step_3_and_rejects_modif
         "delete": True,
         "kwargs": {"store": str(fake_btrfs_store)},
     }
-    with h.chat_server([h.last_reply(str(i)) for i in range(6)]) as local:
+    with h.chat_server([h.last_reply(str(i)) for i in range(10)]) as local:
         host = urlsplit(local.url).hostname or "127.0.0.1"
         monkeypatch.setattr(openhands, "_host_address", lambda: host)
         monkeypatch.setattr(openhands, "_HOST_NAME", host)
@@ -768,12 +793,176 @@ def test_resume_from_trial_inside_task_dir_continues_at_step_3_and_rejects_modif
         assert uploaded_verifier_dirs[-1] == (task / "tests").resolve()
         assert _tree_hashes(src) == source_before
 
-        # Changing the verifier invalidates the recorded task digest and is still rejected pre-flight.
-        (task / "tests" / "test.sh").write_text("echo 0 > /logs/verifier/reward.txt\n", encoding="utf-8")
-        podman_calls_before = len(fake_podman.calls())
-        with pytest.raises(sprout.InvalidResumeError, match="cannot identify local task"):
-            asyncio.run(sprout.resume(src, step=2, trials_dir=tmp_path / "out-mismatch"))
-        assert cli_main(["resume", str(src), "--step", "2", "--trials-dir", str(tmp_path / "out-cli")]) == 2
-        assert "cannot identify local task" in capsys.readouterr().err
-        assert len(fake_podman.calls()) == podman_calls_before
+        # Editing the tracked verifier on disk is used when scoring subsequent resumes.
+        (task / "tests" / "test.sh").write_text("echo 0.5 > /logs/verifier/reward.txt\n", encoding="utf-8")
+        assert digest != f"sha256:{Packager.compute_content_hash(task)[0]}"
+        answer_file.unlink()
+        resumed_updated = asyncio.run(
+            sprout.resume(
+                src,
+                step=2,
+                trials_dir=tmp_path / "out-updated",
+                trial_name="resumed-updated",
+                agent_env={openhands._BASE_URL: local.url, openhands._KEY: "provider-key"},
+            )
+        )
+        assert resumed_updated.ok is True
+        assert resumed_updated.rewards == {"reward": 0.5}
+        assert uploaded_verifier_dirs[-1] == (task / "tests").resolve()
+
+        answer_file.unlink()
+        cli_out = tmp_path / "out-cli"
+        assert (
+            cli_main(
+                [
+                    "resume",
+                    str(src),
+                    "--step",
+                    "2",
+                    "--trials-dir",
+                    str(cli_out),
+                    "--trial-name",
+                    "resumed-cli",
+                ]
+            )
+            == 0
+        )
+        cli_result = json.loads((cli_out / "resumed-cli" / "result.json").read_text(encoding="utf-8"))
+        assert cli_result["verifier_result"]["rewards"] == {"reward": 0.5}
+        assert ran_steps == [[1, 2, 3, 4], [3, 4], [3, 4], [3, 4]]
+        assert _tree_hashes(src) == source_before
+
+
+def test_resume_relative_task_default_trials_uses_modified_origin_verifier(
+    tmp_path, monkeypatch, fake_podman, fake_btrfs_store
+):
+    """ADR-0012 UC-3 (C9) regression: relative task + default trials/ uses edited origin verifier."""
+    import asyncio
+    from subprocess import run
+    from urllib.parse import urlsplit
+
+    from harbor.models.trial.config import TrialConfig
+    from harbor.publisher.packager import Packager
+    from harbor.trial.trial import Trial
+
+    from sprout.cli import main as cli_main
+    from sprout.harbor import PodmanEnvironment
+    from tests.harbor import test_openhands as h
+    from tests.harbor.test_checkpointing import Agent, Sandbox
+
+    checkout_a, checkout_b = tmp_path / "checkout-a", tmp_path / "checkout-b"
+    task_a = shutil.copytree(HARBOR_SHELL_TASK, checkout_a / "task")
+    task_b = shutil.copytree(HARBOR_SHELL_TASK, checkout_b / "task")
+    original_script = (task_a / "tests" / "test.sh").read_text(encoding="utf-8")
+    # Start with a buggy verifier in checkout A and a conflicting verifier in checkout B (both 0.0).
+    (task_a / "tests" / "test.sh").write_text("echo 0 > /logs/verifier/reward.txt\n", encoding="utf-8")
+    (task_b / "tests" / "test.sh").write_text("echo 0 > /logs/verifier/reward.txt\n", encoding="utf-8")
+
+    monkeypatch.chdir(checkout_a)
+    src = checkout_a / "trials" / "source-trial"
+    answer_file = tmp_path / "answer.txt"
+    ran_steps: list[list[int]] = []
+    uploaded_verifier_dirs: list[Path] = []
+    orig_upload_dir = PodmanEnvironment.upload_dir
+
+    async def skip_install(self, environment):
+        pass
+
+    async def play(self, instruction, environment, context):
+        env_vars = environment._merge_env(None)
+        agent = Agent(env_vars[openhands._BASE_URL].rsplit("/", 1)[0], env_vars[openhands._KEY], Sandbox())
+        steps = list(range((environment.source_step or 0) + 1, 5))
+        ran_steps.append(steps)
+        for step_num in steps:
+            await asyncio.to_thread(agent.turn)
+            if step_num == 3:
+                answer_file.write_text("ready\n", encoding="utf-8")
+
+    async def record_upload(self, source_dir, target_dir):
+        if str(target_dir) == "/tests":
+            uploaded_verifier_dirs.append(Path(source_dir).resolve())
+        await orig_upload_dir(self, source_dir, target_dir)
+
+    async def collect(self, source_dir, target_dir):
+        if str(source_dir) != "/logs/verifier":
+            return
+        script = (uploaded_verifier_dirs[-1] / "test.sh").read_text(encoding="utf-8")
+        rendered = script.replace("/app/", f"{tmp_path}/").replace(
+            "/logs/verifier", str(self.trial_paths.verifier_dir)
+        )
+        run(["bash", "-c", rendered], check=True)
+
+    monkeypatch.setattr(OpenHandsSDK, "install", skip_install)
+    monkeypatch.setattr(OpenHandsSDK, "run", play)
+    monkeypatch.setattr(PodmanEnvironment, "upload_dir", record_upload)
+    monkeypatch.setattr(PodmanEnvironment, "download_dir", collect)
+    monkeypatch.setenv("LLM_API_KEY", "provider-key")
+
+    async def run_source(cfg: TrialConfig):
+        trial = await Trial.create(cfg)
+        return await trial.run()
+
+    env_cfg = {
+        "import_path": "sprout.harbor:PodmanEnvironment",
+        "delete": True,
+        "kwargs": {"store": str(fake_btrfs_store)},
+    }
+    with h.chat_server([h.last_reply(str(i)) for i in range(8)]) as local:
+        host = urlsplit(local.url).hostname or "127.0.0.1"
+        monkeypatch.setattr(openhands, "_host_address", lambda: host)
+        monkeypatch.setattr(openhands, "_HOST_NAME", host)
+        config = TrialConfig.model_validate(
+            {
+                "task": {"path": "task"},
+                "trial_name": "source-trial",
+                "trials_dir": "trials",
+                "agent": {
+                    "import_path": "sprout.harbor:SproutOpenHandsSDK",
+                    "model_name": "openai/m",
+                    "env": {openhands._BASE_URL: local.url, openhands._KEY: "provider-key"},
+                },
+                "environment": env_cfg,
+            }
+        )
+        source_result = asyncio.run(run_source(config))
+        assert source_result.exception_info is None
+        assert source_result.verifier_result is not None
+        assert source_result.verifier_result.rewards == {"reward": 0.0}
+
+        source_before = _tree_hashes(src)
+        recorded_digest = json.loads((src / "lock.json").read_text(encoding="utf-8"))["task"]["digest"]
+
+        # Maintainer fixes tracked tests/test.sh in checkout A so resume re-scores with the new verifier.
+        (task_a / "tests" / "test.sh").write_text(original_script, encoding="utf-8")
+        assert recorded_digest != f"sha256:{Packager.compute_content_hash(task_a)[0]}"
+
+        # (a) Resume from origin checkout A uses the fixed verifier (reward 1.0).
+        answer_file.unlink()
+        resumed_a = asyncio.run(
+            sprout.resume(
+                src,
+                step=2,
+                trials_dir=tmp_path / "out-a",
+                trial_name="resumed-a",
+                agent_env={openhands._BASE_URL: local.url, openhands._KEY: "provider-key"},
+            )
+        )
+        assert resumed_a.ok is True
+        assert resumed_a.rewards == {"reward": 1.0}
+        assert uploaded_verifier_dirs[-1] == (task_a / "tests").resolve()
+
+        # (b) Resume from checkout B (which has a conflicting task/) still uses checkout A's fixed verifier.
+        monkeypatch.chdir(checkout_b)
+        answer_file.unlink()
+        out_b = tmp_path / "out-b"
+        assert (
+            cli_main(
+                ["resume", str(src), "--step", "2", "--trials-dir", str(out_b), "--trial-name", "resumed-b"]
+            )
+            == 0
+        )
+        result_b = json.loads((out_b / "resumed-b" / "result.json").read_text(encoding="utf-8"))
+        assert result_b["verifier_result"]["rewards"] == {"reward": 1.0}
+        assert uploaded_verifier_dirs[-1] == (task_a / "tests").resolve()
+        assert ran_steps == [[1, 2, 3, 4], [3, 4], [3, 4]]
         assert _tree_hashes(src) == source_before

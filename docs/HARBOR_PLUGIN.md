@@ -136,6 +136,13 @@ does not hold the snapshot. The snapshot stays read-only, so any number of trial
 from it. A resume from the last step of a finished conversation asks the model nothing, unless
 you add a message.
 
+`sprout resume` and `sprout.resume` use the current on-disk task at the source trial's original
+location, so edits to the task (including `tests/test.sh`) are used when scoring the resumed trial.
+When the source trial recorded a relative task path with an absolute `trials_dir` so its launch
+directory cannot be derived, Sprout matches candidates against the recorded task digest and rejects
+a modified task (`InvalidResumeError` / exit 2); pass an absolute task path if you plan to edit the
+task after the source run.
+
 Harbor gives the options to a separate verifier too. The verifier ignores them and starts from
 its own image. A shared verifier runs in the resumed sandbox.
 
