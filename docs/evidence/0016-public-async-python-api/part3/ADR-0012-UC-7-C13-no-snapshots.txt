@@ -1,0 +1,79 @@
+Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Use case / Constraint: ADR-0012 UC-7 (C13) — per-trial snapshot switch disabled (`--agent-kwarg snapshots=false` in `harbor trial start` and `--no-snapshots` in `sprout resume`): trials complete with Harbor verifier scores, `<store>/snapshots/` entry count is completely unchanged (`delta=0`), `sprout snapshots` exits 0 reporting no resumable snapshots, and the resumed source snapshot stays read-only and unchanged.
+
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert`
+Source trial (for Part B): `<tmp>/adr0012/trials/uc1-baseline` (step 2 snapshot `sprout-9fd990e3900e-0002-step-2`)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+
+1. Record `<store>/snapshots/` entry count BEFORE both runs:
+
+$ ls -1 <store>/snapshots | sort > <tmp>/adr0012/logs/uc7-snaps-before.txt
+$ wc -l < <tmp>/adr0012/logs/uc7-snaps-before.txt
+184
+[exit code: 0]
+
+2. Part A — Fresh baseline with `--agent-kwarg snapshots=false`:
+
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ harbor trial start \
+    --path <task_dir> \
+    --trials-dir <tmp>/adr0012/trials \
+    --trial-name uc7-baseline-nosnap \
+    --env sprout.harbor:PodmanEnvironment \
+    --agent sprout.harbor:SproutOpenHandsSDK \
+    --agent-kwarg snapshots=false \
+    --model openai/<model>
+Starting trial: uc7-baseline-nosnap
+Task: openssl-selfsigned-cert
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/adr0012/trials
+
+Trial completed!
+Trial name: uc7-baseline-nosnap
+Task: terminal-bench/openssl-selfsigned-cert
+Started: 2026-12-16 08:26:05.968585+00:00
+Finished: 2026-12-16 08:27:21.360188+00:00
+Rewards: {'reward': 0.0}
+[exit code: 0]
+
+$ sprout snapshots <tmp>/adr0012/trials/uc7-baseline-nosnap
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+No resumable snapshots recorded (<tmp>/adr0012/trials/uc7-baseline-nosnap/agent/trajectory.jsonl).
+[exit code: 0]
+
+Journal & verifier check (`uc7-baseline-nosnap`):
+uc7a checkpoints: 0 gateway_reqs: 31 verifier: {'rewards': {'reward': 0.0}} exc: None
+
+3. Part B — Resumed leaf from step 2 with `sprout resume --no-snapshots`:
+
+$ sprout resume <tmp>/adr0012/trials/uc1-baseline --step 2 --no-snapshots \
+    --trials-dir <tmp>/adr0012/trials \
+    --trial-name uc7-resume-nosnap
+trial_name: uc7-resume-nosnap
+trial_dir: <tmp>/adr0012/trials/uc7-resume-nosnap
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+$ sprout snapshots <tmp>/adr0012/trials/uc7-resume-nosnap
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+No resumable snapshots recorded (<tmp>/adr0012/trials/uc7-resume-nosnap/agent/trajectory.jsonl).
+[exit code: 0]
+
+Journal, verifier, and source snapshot integrity check (`uc7-resume-nosnap`):
+uc7b checkpoints: 0 gateway_reqs: 21 fork_origin: {"v": 2, "type": "fork.origin", "seq": 1, "run_id": "38f8440d3aa04a3ab4a8bcc15643fd83", "agent_id": "openhands-sdk", "sandbox_id": "sprout-97705f46a283", "snapshot_id": "sprout-9fd990e3900e-0002-step-2", "source_run_id": "e27df3797727435b8cba1bffa72d9af7", "source_step": 2, "branch_step": 2}
+uc7b verifier: {'rewards': {'reward': 1.0}} exc: None
+uc7b tool_calls_first_4: [[3, ['call_ac8c577d755b418a86a68d55']], [4, ['call_8a8bafeb3e754d11842e8064']], [5, ['call_b7ec507ca7bc47d9a1ce574b']], [6, ['call_57b28042fceb425c8bf98992']]]
+step2_ro: ro=true
+source_trial_sha256_unchanged=True files_before=13 files_after=13
+
+4. Record `<store>/snapshots/` entry count AFTER both runs and diff against BEFORE:
+
+$ ls -1 <store>/snapshots | sort > <tmp>/adr0012/logs/uc7-snaps-after.txt
+$ diff -u <tmp>/adr0012/logs/uc7-snaps-before.txt <tmp>/adr0012/logs/uc7-snaps-after.txt
+UC7_SNAPS_BEFORE=184
+UC7_SNAPS_AFTER=184 DELTA=0
+UC7_SNAPS_IDENTICAL=True
+[exit code: 0]
+
+Summary: Both fresh (`--agent-kwarg snapshots=false`, 31 model requests, reward `0.0`) and resumed (`sprout resume --no-snapshots`, 21 model requests, reward `1.0`) trials completed normally with verifier scores while adding 0 entries to `<store>/snapshots/` (`184 -> 184`, identical directory listing), 0 `checkpoint.captured` records, `sprout snapshots` exiting 0 with no resumable snapshots, and source step-2 snapshot untouched (`ro=true`).
