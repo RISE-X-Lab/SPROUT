@@ -1,8 +1,9 @@
-Code commit: 85b55fd87dbb382ae0bbb0d3a174a1cef7931111 (branch: feat/0014-mini-swe-agent-part2)
-Use case: ADR-0014 UC-4 (C8) & ADR-0017 — JSON user message arrives 100% unchanged (preserving \r\n, spaces, JSON text, non-ASCII) at step 2 and wakes ended final step 4
+Code commit: f1ca05707fe8344f994e408d3c4236cf617c8aad (branch: feat/0014-mini-swe-agent-part2)
+Use case: ADR-0014 UC-4 (C8) & ADR-0017 — JSON user message arrives 100% unchanged (preserving \r\n, spaces, JSON text, non-ASCII) at step 2, wakes ended final step 4, and fails without verifier when inherited step_limit prevents delivery
 
 Input <tmp>/user_msg.json: {"role": "user", "content": "  Line one.\r\n检查 tests/test_app.py — {\"role\": \"assistant\", \"content\": \"café\"}\r\n  "}
 
+4A. Resume at step 2 with user message
 $ sprout resume <tmp>/trials/uc1-baseline --step 2 --message-file <tmp>/user_msg.json --trials-dir <tmp>/trials --trial-name uc4-user-step2
 trial_name: uc4-user-step2
 trial_dir: <tmp>/trials/uc4-user-step2
@@ -14,6 +15,7 @@ step2_exact_bytes_match=True
 source_step2_ro=ro=true
 source_step2_sha256_unchanged=True
 
+4B. Wake ended final step 4 with user message
 $ sprout resume <tmp>/trials/uc1-baseline --step 4 --message-file <tmp>/user_msg.json --trials-dir <tmp>/trials --trial-name uc4-user-step4-wake
 trial_name: uc4-user-step4-wake
 trial_dir: <tmp>/trials/uc4-user-step4-wake
@@ -24,3 +26,18 @@ step4_exact_bytes_match=True
 step5_log_txt=['line-1', 'line-2', 'line-3', 'woken']
 source_step4_ro=ro=true
 source_step4_sha256_unchanged=True
+
+4C. User message at ended final step after inherited step_limit=2 is exhausted
+source_trial: step_limit=2, source_calls=2, exit_status='Submitted'
+$ sprout resume <tmp>/trials/uc4-capped-source --step 2 --message-file <tmp>/user_msg.json --trials-dir <tmp>/trials --trial-name uc4-capped-wake-fail
+trial_name: uc4-capped-wake-fail
+trial_dir: <tmp>/trials/uc4-capped-wake-fail
+rewards: none
+[stderr]
+sprout resume: trial failed (ValueError): the user message was not delivered: the agent sent no model request (step_limit or cost_limit already reached)
+[exit code: 1]
+resume_upstream_model_requests=0
+resume_new_snapshots=0
+trajectory_exit_status='LimitsExceeded'
+result.json exception_type='ValueError' verifier_result=None
+source_step2_ro=ro=true unchanged=True

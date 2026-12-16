@@ -1,5 +1,5 @@
-Code commit: 85b55fd87dbb382ae0bbb0d3a174a1cef7931111 (branch: feat/0014-mini-swe-agent-part2)
-Use case: ADR-0014 UC-5 (C9, D5, D7) & ADR-0017 — inserted bash tool call executes as step 3 (0 upstream calls, 0 usage), text-only triggers FormatError and continues (D5), and final step of ended trial exits 1 with ValueError and no score (D7)
+Code commit: f1ca05707fe8344f994e408d3c4236cf617c8aad (branch: feat/0014-mini-swe-agent-part2)
+Use case: ADR-0014 UC-5 (C9, D5, D7) & ADR-0017 — inserted bash tool call executes as step 3 (0 upstream calls, 0 token usage), text-only triggers FormatError and continues (D5), and final step of ended trial exits 1 with ValueError and no score (D7)
 
 5A. Inserted bash tool call
 Input <tmp>/assistant_bash.json: {"role": "assistant", "content": "Check the log first.", "tool_calls": [{"id": "call_inserted_1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\": \"echo inserted >> log.txt\"}"}}]}
@@ -9,8 +9,8 @@ trial_dir: <tmp>/trials/uc5-assistant-bash
 rewards: {"reward": 1.0}
 [exit code: 0]
 gateway_statuses=['inserted', 'ok', 'ok']
-step3_usage={'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0, 'cache_creation_tokens': 0, 'reasoning_output_tokens': 0, 'cost_usd': 0.0}
-step3_snapshot=sprout-692031934456-0001-step-3 (ro=true) log.txt=['line-1', 'line-2', 'inserted']
+step3_token_usage={'input_tokens': 0, 'output_tokens': 0, 'cached_input_tokens': 0, 'cache_creation_tokens': 0, 'reasoning_output_tokens': 0}
+step3_snapshot=sprout-c496e865a7c1-0001-step-3 (ro=true) log.txt=['line-1', 'line-2', 'inserted']
 upstream_model_requests=2 (request 4 tail roles=['assistant', 'tool'])
 source_step2_ro=ro=true unchanged=True
 
