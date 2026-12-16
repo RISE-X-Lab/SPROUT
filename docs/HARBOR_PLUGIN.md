@@ -1,20 +1,21 @@
 # Harbor trials on a Sprout sandbox
 
 `src/sprout/harbor/` runs the trials of Harbor 0.22.0 in Sprout's rootless podman sandbox. It
-has two parts that a Harbor user names on Harbor's command line:
+provides the environment and two checkpointed agents that a Harbor user names on Harbor's command line:
 
 | Import path | What it is |
 |---|---|
 | `sprout.harbor:PodmanEnvironment` | Harbor's environment. Each trial runs in a podman container whose rootfs is a btrfs subvolume. |
-| `sprout.harbor:SproutOpenHandsSDK` | Harbor's `openhands-sdk` agent, with a disk snapshot after each reply of the model |
+| `sprout.harbor:SproutOpenHandsSDK` | Harbor's `openhands-sdk` agent, with a disk snapshot after each reply of the model. |
+| `sprout.harbor:SproutMiniSweAgent` | Harbor's `mini-swe-agent` agent (pinned to `2.4.6` by default), with the same per-step snapshots, snapshot switch, resume, and message insertion. |
 
 A new trial can start from any of these snapshots.
 [ADR-0010](decisions/0010-harbor-openhands-resume.md) gives the reasons and the limits.
 
-Read this document to run an OpenHands trial with a snapshot for each step, to start a trial
-from such a step, or if you change the podman sandbox or the Harbor pin.
+Read this document to run an OpenHands or mini-swe-agent trial with a snapshot for each step, to start
+a trial from such a step, or if you change the podman sandbox or the Harbor pin.
 
-## Run an OpenHands trial
+## Run a trial
 
 You need these things:
 
@@ -24,19 +25,20 @@ You need these things:
 - podman and a btrfs store ([set up the host](../README.md#1-install-sprout-and-set-up-the-host));
   verify host readiness with `sprout doctor`.
 - a Harbor task with a prebuilt `docker_image` and a network in its agent phase
-- a model that OpenHands calls through the OpenAI Chat Completions API
-  (`/v1/chat/completions`), and a hosted endpoint serving that API
+- a model called through the OpenAI Chat Completions API (`/v1/chat/completions`), and a hosted
+  endpoint serving that API
 
-The gateway does not serve the Responses API (`/v1/responses`). OpenHands uses that API for some
-model names, such as `openai/gpt-5.1`, so these models do not work. Their trial fails with
-`unknown path /v1/responses`.
+The gateway does not serve the Responses API (`/v1/responses`). Models or options that switch to
+`/v1/responses` (such as OpenHands with some `openai/` models, or mini-swe-agent with
+`reasoning_effort` on an `openai/` model) are not checked pre-start and fail on their first request
+with HTTP 404 (`unknown path /v1/responses`).
 
-Do these steps:
+### OpenHands (`SproutOpenHandsSDK`)
 
-1. Set `LLM_BASE_URL` to the provider's endpoint, such as `https://provider.example/v1`, and
-   `LLM_API_KEY` to its key.
-2. Run the trial. Put `openai/` before the provider's model name, so that OpenHands sends
-   its requests to `LLM_BASE_URL` in the OpenAI format:
+1. Set `LLM_BASE_URL` to the provider's OpenAI-compatible endpoint, such as
+   `https://provider.example/v1`, and `LLM_API_KEY` to its key.
+2. Run the trial. Put `openai/` before the model name so requests go to `LLM_BASE_URL` in the
+   OpenAI Chat Completions format:
 
    ```bash
    harbor trial start --path <task directory> \
@@ -45,22 +47,41 @@ Do these steps:
        --model openai/<model>
    ```
 
-3. List the captured SPROUT steps and their resumability:
+Harbor installs the latest `openhands-sdk` in the sandbox. Add `--agent-kwarg version=<release>`
+to select a release.
+
+### mini-swe-agent (`SproutMiniSweAgent`)
+
+1. Set `OPENAI_BASE_URL` (or `OPENAI_API_BASE`) to the provider's OpenAI-compatible endpoint, such
+   as `https://provider.example/v1`, and `OPENAI_API_KEY` (or `MSWEA_API_KEY`) to its key.
+2. Run the trial (or pass `agent="mini-swe-agent"` to `sprout.run(...)`):
+
+   ```bash
+   harbor trial start --path <task directory> \
+       --env sprout.harbor:PodmanEnvironment \
+       --agent sprout.harbor:SproutMiniSweAgent \
+       --model openai/<model>
+   ```
+
+`SproutMiniSweAgent` pins `mini-swe-agent==2.4.6` by default because its sandbox runner hooks
+`DefaultAgent`'s loop to persist state per step and continue on resume. Add
+`--agent-kwarg version=<release>` (for example `version=2.4.5`) to override the installed release.
+
+### Inspect and clean up snapshots
+
+1. List the captured SPROUT steps and their resumability:
 
    ```bash
    sprout snapshots <trial directory>
    ```
 
-4. When you no longer need the snapshots, preview and delete them with `sprout sweep` (dry run by
+2. When you no longer need the snapshots, preview and delete them with `sprout sweep` (dry run by
    default; `--yes` deletes them). Sprout never deletes snapshots itself:
 
    ```bash
    sprout sweep <trial directory>
    sprout sweep <trial directory> --yes
    ```
-
-Harbor installs the latest `openhands-sdk` in the sandbox. Add `--agent-kwarg version=<release>`
-to select a release.
 
 ### Turn snapshots off for a trial
 
@@ -84,8 +105,8 @@ conversation of OpenHands at the end of that step. It holds no processes. The la
 comes after the agent exits and before Harbor uploads the verifier's `/tests`.
 
 **The step numbers of Sprout are not the `step_id` of Harbor.** Harbor's
-`agent/trajectory.json` numbers the user's message too. Use the `step` values in
-`agent/trajectory.jsonl`.
+`agent/trajectory.json` numbers system/user messages too (for both OpenHands and mini-swe-agent).
+Use the `step` values reported by `sprout snapshots` or `agent/trajectory.jsonl`.
 
 If a snapshot fails, the trial goes on. The journal then records the step with the reason
 `failed`, without a snapshot id, and no run can start from it.
@@ -171,8 +192,11 @@ starts and before OpenHands is installed:
   ```
 
   Sprout extracts `"content"` unchanged (no strip, no second JSON parse) and uploads only its
-  UTF-8 bytes into the sandbox. OpenHands adds that turn once as one user message directly after
-  the history of step k, and can wake a conversation that was finished at its final step. When
+  UTF-8 bytes into the sandbox. The agent adds that turn once as one user message directly after
+  the history of step k, and can wake a conversation that was finished at its final step (inherited
+  `step_limit`/`cost_limit` still apply; for `SproutMiniSweAgent`, if limits are already exhausted
+  so zero model requests are sent and the message is not delivered, the trial fails without running
+  the verifier). When
   `"content"` contains any visible character, the entire text (including leading/trailing
   whitespace and `\r\n`) reaches the model unchanged; when `"content"` contains only whitespace,
   Sprout still uploads the original bytes and OpenHands saves them in the user event, but
@@ -205,17 +229,22 @@ starts and before OpenHands is installed:
   locally with `choices[0].message` equal to the file's JSON object unchanged (zero upstream calls,
   zero tokens, and one `gateway.request` record with `status: "inserted"`):
 
-  - **With `tool_calls`**: the gateway returns `finish_reason: "tool_calls"`. OpenHands executes
+  - **Tool names follow each harness**: use `"terminal"` for `SproutOpenHandsSDK` and `"bash"`
+    (with `{"command": "..."}`) for `SproutMiniSweAgent`. Sprout does not translate tool names
+    across harnesses.
+  - **With `tool_calls`**: the gateway returns `finish_reason: "tool_calls"`. The agent executes
     each tool call as step k+1, Sprout captures step k+1's snapshot when request k+2 arrives, and
     request k+2 goes to the model with step k's history, the inserted message, and its tool results.
   - **With non-blank text and no tool calls** (no `"tool_calls"` or `"tool_calls": []`): the
     gateway returns `finish_reason: "stop"` with zero upstream calls. OpenHands treats it as a
-    normal final reply and ends the run at step k+1, Sprout captures step k+1 as the final
-    snapshot, and Harbor runs the verifier.
-  - **From the final step of a finished conversation**: OpenHands exits without sending a model
-    request, so the assistant message is never inserted. Sprout raises `ValueError` after the agent
-    exits and the trial fails without running the verifier (use a `"role": "user"` message file to
-    wake a finished conversation).
+    normal final reply and ends the run at step k+1, capturing step k+1 as the final snapshot and
+    running the verifier. mini-swe-agent follows its own `DefaultAgent` behavior: a reply without a
+    `bash` tool call raises `FormatError`, appends a user retry prompt, captures step k+1, asks the
+    model again, and stops after 3 consecutive format errors (`RepeatedFormatError`).
+  - **From the final step of a finished conversation**: both OpenHands and mini-swe-agent exit
+    without sending a model request, so the assistant message is never inserted. Sprout raises
+    `ValueError` after the agent exits and the trial fails without running the verifier (use a
+    `"role": "user"` message file to wake a finished conversation).
 
 Passing `resume_message_file` without a resume, or pointing `--message-file` / `resume_message_file`
 to a missing, non-UTF-8, invalid JSON, non-object (such as an array, bare string, or plain text),
@@ -224,8 +253,8 @@ at two points:
 
 - **`sprout.resume` / `sprout resume`**: before any container starts (`InvalidResumeError` from
   `sprout.resume`, exit 2 from `sprout resume`).
-- **Direct `harbor trial start` (`SproutOpenHandsSDK`)**: during agent setup, after the container
-  starts and before OpenHands installation (`ValueError`).
+- **Direct `harbor trial start` (`SproutOpenHandsSDK` / `SproutMiniSweAgent`)**: during agent
+  setup, after the container starts and before agent installation (`ValueError`).
 
 ## The `sprout` CLI and public `async` Python API
 
@@ -242,7 +271,7 @@ at two points:
 `sprout snapshots`, `sprout resume`, and `sprout sweep` are thin printers over Sprout's public
 `async` Python API (`import sprout`):
 
-- `await sprout.run(task, *, model, agent="openhands", snapshots=True, ...)` -> `TrialRun`
+- `await sprout.run(task, *, model, agent="openhands", snapshots=True, ...)` -> `TrialRun` (`agent` accepts `"openhands"`, `"mini-swe-agent"`, or a `module:Class` import path)
 - `await sprout.list_snapshots(target, *, store=None)` -> `SnapshotList`
 - `await sprout.resume(source_trial, *, step, message_file=None, snapshots=True, ...)` -> `TrialRun`
 - `await sprout.sweep(target, *, store=None, dry_run=False)` -> `SweepResult`
@@ -376,7 +405,7 @@ A sandbox can replay a `Dockerfile` that has only these instructions:
 Each other instruction, such as `ENV`, `WORKDIR` or `USER`, and a second `FROM`, makes the
 `Dockerfile` one that a sandbox cannot replay.
 
-`SproutOpenHandsSDK` raises `ValueError` in each of these cases:
+`SproutOpenHandsSDK` and `SproutMiniSweAgent` raise `ValueError` in each of these cases:
 
 - another environment than `PodmanEnvironment`, such as Harbor's default `--env docker`
 - a task with `[[steps]]`, in a new trial and in a resume
@@ -389,12 +418,13 @@ Each other instruction, such as `ENV`, `WORKDIR` or `USER`, and a second `FROM`,
 - a `resume_message_file` with `"role": "assistant"` when resuming from the final step of a
   finished conversation (the agent sends zero model requests, so the message is never inserted and
   the trial fails without running the verifier)
-- no `LLM_BASE_URL`
+- no `LLM_BASE_URL` (for `SproutOpenHandsSDK`) or no `OPENAI_BASE_URL`/`OPENAI_API_BASE` (for
+  `SproutMiniSweAgent`)
 
 Harbor gives the agent its environment only after the start. So these errors come after the
-sandbox starts. Each one except `LLM_BASE_URL` and the final-step assistant-message check comes
-before the installation of OpenHands. The limit on `[[steps]]` is only for this agent. Other
-agents can run such a task in `PodmanEnvironment`.
+sandbox starts. Each one except the missing base URL and the final-step assistant-message check
+comes before agent installation. The limit on `[[steps]]` is only for Sprout's checkpointed agents.
+Other agents can run such a task in `PodmanEnvironment`.
 
 ## Validate
 
@@ -419,6 +449,7 @@ Do these steps:
    ```bash
    python3 -m pytest tests/api/test_api_live.py -m slow
    python3 -m pytest tests/harbor/test_live.py -m slow
+   python3 -m pytest tests/harbor/test_mini_swe_agent.py -m slow
    python3 -m pytest tests/harbor/test_openhands.py -m slow
    python3 -m pytest tests/packaging/test_wheel.py -m slow
    ```
@@ -443,6 +474,11 @@ The tests check these behaviors:
   two trials from step 2, one with a shared and one with a separate verifier. The file also runs
   Harbor's `oracle` and `nop` trials, which must score 1 and 0 and leave nothing behind. It checks
   an image whose `USER` is not root and the phase network policy too.
+- `tests/harbor/test_mini_swe_agent.py` checks `SproutMiniSweAgent` pre-install validation, version
+  pinning (`2.4.6` default / `version` override), runner state persistence, and `slow` live Podman
+  + btrfs trials covering per-step snapshots, `snapshots=false` / `--no-snapshots`, direct resume
+  request parity, UTF-8 user message delivery and final-step wake, and inserted `bash` / text-only /
+  final-step assistant messages.
 - `tests/harbor/test_openhands.py` runs the OpenHands runner of the sandbox on the host, with the
   real SDK. It checks the first model request after a resume, each byte of an added user message,
   and locally inserted assistant messages (with tool calls, text-only, and at the final step).

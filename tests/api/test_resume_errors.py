@@ -17,6 +17,7 @@ from harbor.agents.installed.openhands_sdk import OpenHandsSDK  # noqa: E402
 
 import sprout  # noqa: E402
 from sprout._run.journal import JournalWriter  # noqa: E402
+from sprout.harbor import agent as harbor_agent  # noqa: E402
 from sprout.harbor import openhands  # noqa: E402
 from tests.support.http import chat_server  # noqa: E402
 from tests.support.paths import HARBOR_SHELL_TASK  # noqa: E402
@@ -353,7 +354,7 @@ async def test_final_step_resume_with_assistant_message_returns_failed_trial_run
     async def exit_without_request(self, instruction, environment, context):
         return None
 
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
     monkeypatch.setattr(OpenHandsSDK, "install", no_install)
     monkeypatch.setattr(OpenHandsSDK, "run", exit_without_request)
 
@@ -749,8 +750,8 @@ def test_resume_from_trial_inside_task_dir_continues_at_step_3_and_rejects_modif
     }
     with h.chat_server([h.last_reply(str(i)) for i in range(10)]) as local:
         host = urlsplit(local.url).hostname or "127.0.0.1"
-        monkeypatch.setattr(openhands, "_host_address", lambda: host)
-        monkeypatch.setattr(openhands, "_HOST_NAME", host)
+        monkeypatch.setattr(harbor_agent, "_host_address", lambda: host)
+        monkeypatch.setattr(harbor_agent, "_HOST_NAME", host)
         config = TrialConfig.model_validate(
             {
                 "task": {"path": str(task_arg)},
@@ -909,8 +910,8 @@ def test_resume_relative_task_default_trials_uses_modified_origin_verifier(
     }
     with h.chat_server([h.last_reply(str(i)) for i in range(8)]) as local:
         host = urlsplit(local.url).hostname or "127.0.0.1"
-        monkeypatch.setattr(openhands, "_host_address", lambda: host)
-        monkeypatch.setattr(openhands, "_HOST_NAME", host)
+        monkeypatch.setattr(harbor_agent, "_host_address", lambda: host)
+        monkeypatch.setattr(harbor_agent, "_HOST_NAME", host)
         config = TrialConfig.model_validate(
             {
                 "task": {"path": "task"},

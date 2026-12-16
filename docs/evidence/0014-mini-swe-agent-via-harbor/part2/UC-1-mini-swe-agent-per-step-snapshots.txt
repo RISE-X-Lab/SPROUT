@@ -1,0 +1,109 @@
+Code commit: f1ca05707fe8344f994e408d3c4236cf617c8aad (branch: feat/0014-mini-swe-agent-part2)
+Use case: ADR-0014 UC-1 (C5, C4/D6) — mini-swe-agent==2.4.6 on Podman + btrfs captures one read-only snapshot per step, `sprout snapshots` lists them, and `--agent-kwarg version=<release>` installs exact requested release (tested with 2.4.5 and 2.4 over preinstalled 2.4.6)
+
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutMiniSweAgent --model openai/scripted --trials-dir <tmp>/trials --trial-name uc1-baseline
+Starting trial: uc1-baseline
+Task: shell-task
+Agent: sprout.harbor:SproutMiniSweAgent
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: uc1-baseline
+Task: shell-task
+Started: 2026-12-16 10:57:00.146827+00:00
+Finished: 2026-12-16 10:57:46.470249+00:00
+Rewards: {'reward': 1.0}
+[exit code: 0]
+
+result.json (summary):
+{
+  "trial_name": "uc1-baseline",
+  "agent_info": {
+    "name": "mini-swe-agent",
+    "version": "2.4.6",
+    "model_info": {
+      "name": "scripted"
+    }
+  },
+  "verifier_result": {
+    "rewards": {
+      "reward": 1.0
+    }
+  },
+  "exception_info": null
+}
+
+$ sprout snapshots <tmp>/trials/uc1-baseline
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                      RESUMABLE  FINAL  STORE    REASON  
+1     sprout-621dffd4a38b-0001-step-1  yes        no     present  captured
+2     sprout-621dffd4a38b-0002-step-2  yes        no     present  captured
+3     sprout-621dffd4a38b-0003-step-3  yes        no     present  captured
+4     sprout-621dffd4a38b-0004-step-4  yes        yes    present  captured
+
+4/4 resumable (store: <store>)
+[exit code: 0]
+
+$ sprout snapshots <tmp>/trials/uc1-baseline --json
+{
+  "trial_dir": "<tmp>/trials/uc1-baseline",
+  "journal_path": "<tmp>/trials/uc1-baseline/agent/trajectory.jsonl",
+  "store": "<store>",
+  "swept": false,
+  "step_numbering_note": "SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.",
+  "snapshots": [
+    {
+      "step": 1,
+      "snapshot_id": "sprout-621dffd4a38b-0001-step-1",
+      "resumable": true,
+      "captured": true,
+      "final": false,
+      "store_status": "present",
+      "reason": "captured"
+    },
+    {
+      "step": 2,
+      "snapshot_id": "sprout-621dffd4a38b-0002-step-2",
+      "resumable": true,
+      "captured": true,
+      "final": false,
+      "store_status": "present",
+      "reason": "captured"
+    },
+    {
+      "step": 3,
+      "snapshot_id": "sprout-621dffd4a38b-0003-step-3",
+      "resumable": true,
+      "captured": true,
+      "final": false,
+      "store_status": "present",
+      "reason": "captured"
+    },
+    {
+      "step": 4,
+      "snapshot_id": "sprout-621dffd4a38b-0004-step-4",
+      "resumable": true,
+      "captured": true,
+      "final": true,
+      "store_status": "present",
+      "reason": "captured"
+    }
+  ]
+}
+[exit code: 0]
+
+Per-step btrfs snapshot & rootfs verification:
+reward=1.0
+run.started: slot='mini-swe-agent', slot_version='2.4.6'
+harbor_atif_steps=6 (SPROUT steps=4)
+step 1: snapshot=sprout-621dffd4a38b-0001-step-1 ro=true state.json(mode=0o644, api_calls=1, n_msgs=4) log.txt=['line-1']
+step 2: snapshot=sprout-621dffd4a38b-0002-step-2 ro=true state.json(mode=0o644, api_calls=2, n_msgs=6) log.txt=['line-1', 'line-2']
+step 3: snapshot=sprout-621dffd4a38b-0003-step-3 ro=true state.json(mode=0o644, api_calls=3, n_msgs=8) log.txt=['line-1', 'line-2', 'line-3']
+step 4: snapshot=sprout-621dffd4a38b-0004-step-4 ro=true state.json(mode=0o644, api_calls=4, n_msgs=11) log.txt=['line-1', 'line-2', 'line-3']
+
+Version override verification (C4):
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutMiniSweAgent --agent-kwarg version=2.4.5 --agent-kwarg snapshots=false --model openai/scripted --trials-dir <tmp>/trials --trial-name uc1-version-2-4-5
+[exit code: 0] declared='2.4.5' trajectory_mini_version='2.4.5' rewards={'reward': 1.0}
+$ harbor trial start --path <task-with-preinstalled-2.4.6> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutMiniSweAgent --agent-kwarg 'version="2.4"' --agent-kwarg snapshots=false --model openai/scripted --trials-dir <tmp>/trials --trial-name uc1-version-2-4-preinstalled
+[exit code: 0] declared='2.4' trajectory_mini_version='2.4.0' rewards={'reward': 1.0}

@@ -46,6 +46,7 @@ from sprout._run.journal import JournalWriter, read_journal  # noqa: E402
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable  # noqa: E402
 from sprout.gateway.server import GatewayServer  # noqa: E402
 from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK, openhands  # noqa: E402
+from sprout.harbor import agent as harbor_agent  # noqa: E402
 from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
 from tests.harbor.conftest import commands  # noqa: E402
 from tests.harbor.model import OPENHANDS_VERSION, last_reply, terminal_reply  # noqa: E402
@@ -59,7 +60,7 @@ CONNECTION = {"LLM_API_KEY": "provider-key", "LLM_BASE_URL": "http://provider.ex
 
 @pytest.fixture
 def agent(tmp_path, monkeypatch) -> SproutOpenHandsSDK:
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
     return SproutOpenHandsSDK(
         logs_dir=tmp_path, model_name="openai/m", extra_env={**CONNECTION, "LANG": "C.UTF-8"}
     )
@@ -227,7 +228,7 @@ async def test_snapshots_false_takes_no_btrfs_snapshots_and_writes_no_checkpoint
     tmp_path, monkeypatch, environment, fake_btrfs
 ):
     """ADR-0012 UC-7: ``snapshots=False`` passes ``take_snapshot=None`` and emits no checkpoints."""
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
     seen_take_snapshot: list[Any] = []
     real_policy = StepCheckpointPolicy
 
@@ -248,7 +249,7 @@ async def test_snapshots_false_takes_no_btrfs_snapshots_and_writes_no_checkpoint
                 )
                 assert response.status_code == 200
 
-    monkeypatch.setattr(openhands, "StepCheckpointPolicy", capture_policy)
+    monkeypatch.setattr(harbor_agent, "StepCheckpointPolicy", capture_policy)
     monkeypatch.setattr(OpenHandsSDK, "run", fake_agent_run)
     before_calls = len(fake_btrfs.calls())
 
@@ -274,7 +275,7 @@ async def test_an_agent_that_times_out_leaves_no_open_request_and_a_complete_jou
     environment, monkeypatch, tmp_path, capsys
 ):
     """The provider never answers. The journal has the request, and nothing is written after its end."""
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
     answers: list[int] = []
     over = asyncio.Event()
 
@@ -351,7 +352,7 @@ async def test_a_resume_tells_the_sandbox_and_names_its_source_first_in_the_jour
 
     monkeypatch.setattr(PodmanEnvironment, "upload_file", capture_upload)
     monkeypatch.setattr(OpenHandsSDK, "run", run)
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
     agent = SproutOpenHandsSDK(
         logs_dir=tmp_path, extra_env=CONNECTION, resume_message_file=message if with_message else None
     )
@@ -577,12 +578,12 @@ def test_load_resume_message_preserves_every_user_sample_and_assistant_shape(tmp
     for index, sample in enumerate(MESSAGES):
         user_file = tmp_path / f"user-{index}.json"
         user_file.write_bytes(json.dumps({"role": "user", "content": sample}, ensure_ascii=False).encode())
-        assert openhands.load_resume_message(user_file) == sample.encode("utf-8")
+        assert harbor_agent.load_resume_message(user_file) == sample.encode("utf-8")
 
     with_name = tmp_path / "user-with-name.json"
     extra = {"role": "user", "name": "researcher", "content": MESSAGES[4]}
     with_name.write_bytes(json.dumps(extra, ensure_ascii=False).encode("utf-8"))
-    assert openhands.load_resume_message(with_name) == MESSAGES[4].encode("utf-8")
+    assert harbor_agent.load_resume_message(with_name) == MESSAGES[4].encode("utf-8")
 
     assistant_shapes: list[dict[str, Any]] = [
         ASSISTANT_TOOL_CALL,
@@ -592,7 +593,7 @@ def test_load_resume_message_preserves_every_user_sample_and_assistant_shape(tmp
     for index, shape in enumerate(assistant_shapes):
         assistant_file = tmp_path / f"assistant-{index}.json"
         assistant_file.write_text(json.dumps(shape), encoding="utf-8")
-        assert openhands.load_resume_message(assistant_file) == shape
+        assert harbor_agent.load_resume_message(assistant_file) == shape
 
 
 async def test_the_assistant_message_file_stays_on_the_host_and_is_not_copied(
@@ -616,7 +617,7 @@ async def test_the_assistant_message_file_stays_on_the_host_and_is_not_copied(
         reply_body.update(response.json())
 
     monkeypatch.setattr(OpenHandsSDK, "run", run)
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
     with chat_server([]) as upstream:
         agent = SproutOpenHandsSDK(
             logs_dir=tmp_path,
@@ -673,7 +674,7 @@ async def test_a_trial_with_a_text_only_assistant_message_finishes_and_runs_the_
     async def no_download_dir(self, source_dir, target_dir):
         pass
 
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
     monkeypatch.setattr(OpenHandsSDK, "install", no_install)
     monkeypatch.setattr(OpenHandsSDK, "run", fake_agent_run)
     monkeypatch.setattr(PodmanEnvironment, "exec", exec_with_verifier_reward)
@@ -716,7 +717,7 @@ async def test_a_trial_from_the_final_step_with_an_assistant_message_fails_witho
     async def exit_without_request(self, instruction, environment, context):
         return None
 
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
     monkeypatch.setattr(OpenHandsSDK, "install", no_install)
     monkeypatch.setattr(OpenHandsSDK, "run", exit_without_request)
 
@@ -786,9 +787,9 @@ async def test_a_user_message_file_uploads_only_its_utf8_content_bytes(
         seen.update(environment._merge_env(None))
 
     monkeypatch.setattr(PodmanEnvironment, "upload_file", capture_upload)
-    monkeypatch.setattr(openhands, "StepCheckpointPolicy", capture_policy)
+    monkeypatch.setattr(harbor_agent, "StepCheckpointPolicy", capture_policy)
     monkeypatch.setattr(OpenHandsSDK, "run", run)
-    monkeypatch.setattr(openhands, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
 
     agent = SproutOpenHandsSDK(logs_dir=tmp_path, extra_env=CONNECTION, resume_message_file=msg_file)
     resumed = make_environment(**source)
@@ -850,7 +851,7 @@ class Runner:
             variables["SPROUT_RESUME_MODE"] = "1"
         for name in ("workspace", "home"):
             (disk / name).mkdir(parents=True, exist_ok=True)
-        loaded = openhands.load_resume_message(resume_message_file) if resume_message_file else None
+        loaded = harbor_agent.load_resume_message(resume_message_file) if resume_message_file else None
         if isinstance(loaded, bytes):
             (output / "message.txt").write_bytes(loaded)
             variables["SPROUT_RESUME_MESSAGE_FILE"] = str(output / "message.txt")

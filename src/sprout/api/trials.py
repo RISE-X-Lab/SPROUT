@@ -15,6 +15,7 @@ from sprout.api.types import TrialRun
 
 _AGENT_ALIASES: dict[str, str] = {
     "openhands": "sprout.harbor:SproutOpenHandsSDK",
+    "mini-swe-agent": "sprout.harbor:SproutMiniSweAgent",
 }
 _PODMAN_ENV_IMPORT = "sprout.harbor:PodmanEnvironment"
 _SENSITIVE_KEY_RE = re.compile(r"(KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|AUTH)", re.IGNORECASE)
@@ -240,7 +241,7 @@ async def resume(
 
     resolved_message_file: Path | None = None
     if message_file is not None:
-        from sprout.harbor.openhands import load_resume_message
+        from sprout.harbor.agent import load_resume_message
 
         resolved_message_file = Path(message_file).expanduser().resolve()
         try:

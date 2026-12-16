@@ -195,3 +195,15 @@ def test_cli_imports_only_the_public_api():
         if any(module == prefix or module.startswith(prefix + ".") for prefix in heavy)
     ]
     assert loaded_heavy == []
+
+
+def test_shared_harbor_run_code_exists_in_one_file():
+    """ADR-0014 C1: ``GatewayServer(`` and ``StepCheckpointPolicy(`` each appear only in ``agent.py``."""
+    harbor_files = sorted((SRC / "sprout" / "harbor").glob("*.py"))
+    expected = [str(Path("src") / "sprout" / "harbor" / "agent.py")]
+
+    for needle in ("GatewayServer(", "StepCheckpointPolicy("):
+        matches = [
+            str(path.relative_to(REPO)) for path in harbor_files if needle in path.read_text(encoding="utf-8")
+        ]
+        assert matches == expected, f"{needle} found in {matches}"
