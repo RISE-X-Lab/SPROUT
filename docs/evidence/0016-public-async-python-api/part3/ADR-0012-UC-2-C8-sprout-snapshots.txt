@@ -1,4 +1,4 @@
-Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
 Use case / Constraint: ADR-0012 UC-2 (C8) — `sprout snapshots <trial_dir>` lists SPROUT step numbers, snapshot IDs, resumability, store status, and the Harbor step-numbering note without `ops.report`.
 
 Target trial: `<tmp>/adr0012/trials/uc1-baseline` (30-step live hosted-model OpenHands trial from UC-1)

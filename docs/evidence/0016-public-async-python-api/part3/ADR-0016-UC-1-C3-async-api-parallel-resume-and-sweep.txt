@@ -1,4 +1,4 @@
-Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
 Use case / Constraint: ADR-0016 UC-1 (C3) + ADR-0017 — external Python script outside `src/` importing ONLY top-level `sprout` (AST-verified zero `sprout.*` imports) runs a multi-step OpenHands baseline trial (`await sprout.run`), lists snapshots (`await sprout.list_snapshots`), forks two concurrent resume branches from step 2 in one `asyncio.gather` (one plain, one with a JSON user `message_file`), verifies typed `TrialRun` rewards and read-only step-2 snapshot integrity, and deletes all trial snapshots via `await sprout.sweep` inside the active event loop. (`export` excluded per ADR-0016 D3.)
 
 Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, networked, >= 3 steps)

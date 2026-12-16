@@ -1,4 +1,4 @@
-Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
 Use case / Constraint: ADR-0012 UC-7 (C13) — per-trial snapshot switch disabled (`--agent-kwarg snapshots=false` in `harbor trial start` and `--no-snapshots` in `sprout resume`): trials complete with Harbor verifier scores, `<store>/snapshots/` entry count is completely unchanged (`delta=0`), `sprout snapshots` exits 0 reporting no resumable snapshots, and the resumed source snapshot stays read-only and unchanged.
 
 Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert`

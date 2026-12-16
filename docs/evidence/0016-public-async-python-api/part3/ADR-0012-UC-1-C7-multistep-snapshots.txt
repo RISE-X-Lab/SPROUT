@@ -1,4 +1,4 @@
-Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
 Use case / Constraint: ADR-0012 UC-1 (C7) — multi-step Harbor OpenHands trial on Podman + btrfs without Go runtime/sprout-runtime captures one read-only btrfs snapshot per model reply and produces standard Harbor verifier results.
 
 Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, networked `allow_internet = true`, >= 3 steps)

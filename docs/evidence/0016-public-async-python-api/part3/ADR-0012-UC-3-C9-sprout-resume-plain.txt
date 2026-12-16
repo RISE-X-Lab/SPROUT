@@ -1,4 +1,4 @@
-Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
 Use case / Constraint: ADR-0012 UC-3 (C9 & C5) — `sprout resume <trial_dir> --step 2` resumes from step 2's snapshot without manual copying of snapshot/source_run_id/source_step; steps 1–2 do not re-run; source snapshot stays read-only and reusable; source trial files stay unchanged; Harbor verifier scores `result.json`.
 
 Source trial: `<tmp>/adr0012/trials/uc1-baseline` (step 2 snapshot `sprout-9fd990e3900e-0002-step-2`, `source_run_id=e27df3797727435b8cba1bffa72d9af7`)

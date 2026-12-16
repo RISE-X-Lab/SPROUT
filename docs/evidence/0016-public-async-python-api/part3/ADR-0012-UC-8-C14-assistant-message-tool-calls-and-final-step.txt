@@ -1,4 +1,4 @@
-Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
 Use case / Constraint: ADR-0012 UC-8 (C14) + ADR-0017 — `sprout resume --message-file <json>` with `"role": "assistant"` and `tool_calls` returns locally from the gateway with zero tokens (`status="inserted"`), OpenHands runs its `tool_calls` into step 3's snapshot (`app/log.txt` contains `inserted\n`), step 4 continues upstream, and Harbor scores `result.json`; text-only assistant reply ends at step 3 with zero upstream calls and scores; assistant message at an already-ended final step fails after the run (exit 1, `ValueError`, `rewards: none`).
 
 Source trial: `<tmp>/adr0012/trials/uc1-baseline` (30 steps; step 2 snapshot `sprout-9fd990e3900e-0002-step-2`, final step 30 snapshot `sprout-9fd990e3900e-0030-step-30`)

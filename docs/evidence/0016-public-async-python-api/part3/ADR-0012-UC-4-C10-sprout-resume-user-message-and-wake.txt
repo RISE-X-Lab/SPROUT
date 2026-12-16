@@ -1,4 +1,4 @@
-Code commit: bbbd6d51b1b6d6c01f07f029f5e0c259b5c342da (branch: feat/0016-public-async-python-api-part3, base: refactor)
+Code commit: bbbd6d503b3532c6c5db056a586c11dd3ae0de07 (branch: feat/0016-public-async-python-api-part3, base: refactor)
 Use case / Constraint: ADR-0012 UC-4 (C10) + ADR-0017 — `sprout resume --message-file <json>` delivers `"role": "user"` `content` 100% unchanged (including leading/trailing whitespace, `\r\n`, non-ASCII, and JSON-like text) once after step 2's tool result, and wakes an already-ended final step; Harbor's verifier scores both resumed trials, and source snapshots stay read-only and unchanged.
 
 Source trial: `<tmp>/adr0012/trials/uc1-baseline` (30 steps; baseline verifier reward `0.0` due to missing `cryptography` in `/app/check_cert.py`)
