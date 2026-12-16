@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,12 +28,15 @@ from harbor.models.trial.config import TrialConfig  # noqa: E402
 from harbor.models.trial.result import TrialResult  # noqa: E402
 from harbor.trial.trial import Trial  # noqa: E402
 
+from sprout._run.events import Usage  # noqa: E402
 from sprout._run.journal import read_journal  # noqa: E402
 from sprout.api.trials import _resolve_agent  # noqa: E402
 from sprout.harbor import PodmanEnvironment, SproutMiniSweAgent, mini_swe_agent, mini_swe_agent_runner  # noqa: E402
 from sprout.harbor import agent as harbor_agent  # noqa: E402
 from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
 from tests.harbor.conftest import commands  # noqa: E402
+from tests.sprout_sandbox.harbor_trials import harbor_reward, live_harbor_store  # noqa: E402
+from tests.sprout_sandbox.live import Leftovers, remove_leftovers  # noqa: E402
 from tests.support.http import chat_server  # noqa: E402
 from tests.support.paths import HARBOR_SHELL_TASK  # noqa: E402
 
@@ -60,14 +70,18 @@ MESSAGES = [
 MESSAGE_IDS = ["sentence", "json", "spaces-and-newline", "crlf", "non-ascii", "assistant-like-text"]
 
 
-def _bash_reply(*commands_list: str, content: str = "Running command.") -> dict[str, Any]:
+def _bash_reply(
+    *commands_list: str,
+    content: str = "Running command.",
+    ids: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     calls = [
         {
-            "id": None,
+            "id": ids[idx] if ids is not None else None,
             "type": "function",
             "function": {"name": "bash", "arguments": json.dumps({"command": cmd})},
         }
-        for cmd in commands_list
+        for idx, cmd in enumerate(commands_list)
     ]
     return {
         "id": "chatcmpl-mini-test",
@@ -891,3 +905,535 @@ def test_runner_exits_with_zero_steps_on_ended_state_and_handles_repeated_format
     extra = fmt_agent.run()
     assert fmt_agent.steps_called == 3
     assert extra == {"exit_status": "RepeatedFormatError", "submission": ""}
+
+
+# --- Live Podman + btrfs + real mini-swe-agent==2.4.6 slow tests (ADR-0014 C5–C9) ---
+
+_OWNED_PIDS: set[int] = set()
+LIVE_PROVIDER_KEY = "provider-key-mini-swe-agent-test"
+LIVE_USER_WAKE_SAMPLE = (
+    '  Line one.\r\n检查 tests/test_app.py — {"role": "assistant", "content": "café"}\r\n  '
+)
+BASELINE_REPLIES = [
+    _bash_reply("echo line-1 >> log.txt", ids=("call-1",)),
+    _bash_reply("echo line-2 >> log.txt", ids=("call-2",)),
+    _bash_reply(
+        "mkdir -p /app && printf 'ready\\n' > /app/answer.txt && echo line-3 >> log.txt",
+        ids=("call-3",),
+    ),
+    _bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", ids=("call-4",)),
+]
+
+
+@dataclass(frozen=True)
+class MiniSweTrial:
+    """One finished live trial of ``SproutMiniSweAgent`` on ``HARBOR_SHELL_TASK``."""
+
+    directory: Path
+    store: Path
+    requests: list[dict[str, Any]]
+
+    @property
+    def checkpoints(self) -> list[dict[str, Any]]:
+        records = read_journal(self.directory / "agent" / "trajectory.jsonl")
+        return [record for record in records if record["type"] == "checkpoint.captured"]
+
+    def snapshot(self, step: int) -> Path:
+        [snapshot_id] = [c["snapshot_id"] for c in self.checkpoints if c["step"] == step]
+        return self.store / "snapshots" / snapshot_id
+
+
+def _tree_hashes(root: Path) -> dict[str, str]:
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _snapshot_ro(snapshot_path: Path) -> str:
+    proc = subprocess.run(
+        ["btrfs", "property", "get", str(snapshot_path), "ro"], capture_output=True, text=True, check=True
+    )
+    return proc.stdout.strip()
+
+
+def _run_sprout_cli(
+    args: list[str], *, cwd: Path, extra_env: dict[str, str] | None = None, timeout: float = 900
+) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, **(extra_env or {})}
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "sprout", *args],
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    _OWNED_PIDS.add(proc.pid)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
+def _run_mini_harbor_trial(
+    output: Path,
+    *,
+    store: Path,
+    replies: list[Any],
+    trial_name: str = "mini-baseline",
+    options: tuple[str, ...] = (),
+) -> MiniSweTrial:
+    output.mkdir(parents=True, exist_ok=True)
+    with chat_server(replies) as model:
+        command = [
+            str(Path(sys.executable).with_name("harbor")),
+            "trial",
+            "start",
+            "--path",
+            str(HARBOR_SHELL_TASK),
+            "--env",
+            "sprout.harbor:PodmanEnvironment",
+            "--environment-kwarg",
+            f"store={store}",
+            "--agent",
+            "sprout.harbor:SproutMiniSweAgent",
+            "--model",
+            "openai/scripted",
+            "--trial-name",
+            trial_name,
+            *options,
+        ]
+        env = {**os.environ, "OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"}
+        proc = subprocess.Popen(
+            command, cwd=output, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+        _OWNED_PIDS.add(proc.pid)
+        try:
+            stdout, stderr = proc.communicate(timeout=900)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise
+    assert proc.returncode == 0, stdout + stderr
+    return MiniSweTrial(output / "trials" / trial_name, store, model.requests)
+
+
+@pytest.fixture(scope="module")
+def live_store() -> Iterator[Path]:
+    """Exclusive live Podman + btrfs store for this module, cleaned up on teardown."""
+    store = live_harbor_store()
+    _OWNED_PIDS.clear()
+    _OWNED_PIDS.add(os.getpid())
+    before = Leftovers.now(store, pids=_OWNED_PIDS)
+    yield store
+    asyncio.run(remove_leftovers(store, before, pids=_OWNED_PIDS))
+
+
+@pytest.fixture(scope="module")
+def mini_baseline(live_store: Path, tmp_path_factory: pytest.TempPathFactory) -> MiniSweTrial:
+    """Four-step ``SproutMiniSweAgent`` trial on real Podman + btrfs reused by resume tests."""
+    return _run_mini_harbor_trial(
+        tmp_path_factory.mktemp("mini-baseline"), store=live_store, replies=BASELINE_REPLIES
+    )
+
+
+@pytest.mark.slow
+def test_each_step_is_captured_with_saved_state_and_sprout_snapshots_lists_it(
+    mini_baseline: MiniSweTrial, tmp_path: Path
+):
+    """ADR-0014 UC-1 (C5): mini-swe-agent==2.4.6 snapshots each step and ``sprout snapshots`` lists it."""
+    assert harbor_reward(mini_baseline.directory) == 1.0
+    assert (mini_baseline.directory / "result.json").is_file()
+    assert (mini_baseline.directory / "agent" / "mini-swe-agent.trajectory.json").is_file()
+    assert (mini_baseline.directory / "agent" / "trajectory.json").is_file()
+
+    journal = read_journal(mini_baseline.directory / "agent" / "trajectory.jsonl")
+    [started] = [r for r in journal if r["type"] == "run.started"]
+    assert (started["slot"], started["slot_version"]) == ("mini-swe-agent", mini_swe_agent.DEFAULT_VERSION)
+
+    steps = [(c["step"], c["captured"], c["reason"], c["final"]) for c in mini_baseline.checkpoints]
+    assert steps == [
+        (1, True, "captured", False),
+        (2, True, "captured", False),
+        (3, True, "captured", False),
+        (4, True, "captured", True),
+    ]
+    expected_logs = {
+        1: ["line-1"],
+        2: ["line-1", "line-2"],
+        3: ["line-1", "line-2", "line-3"],
+        4: ["line-1", "line-2", "line-3"],
+    }
+    for step, lines in expected_logs.items():
+        snap = mini_baseline.snapshot(step)
+        assert _snapshot_ro(snap) == "ro=true"
+        assert (snap / "log.txt").read_text(encoding="utf-8").splitlines() == lines
+        state = json.loads(
+            (snap / mini_swe_agent.PERSISTENCE_DIR.lstrip("/") / "state.json").read_text(encoding="utf-8")
+        )
+        assert state["trajectory"]["info"]["model_stats"]["api_calls"] == step
+
+    saved = [
+        p
+        for p in (mini_baseline.snapshot(4) / mini_swe_agent.PERSISTENCE_DIR.lstrip("/")).rglob("*")
+        if p.is_file()
+    ]
+    recorded = [p for p in mini_baseline.directory.rglob("*") if p.is_file()]
+    assert [str(p) for p in saved + recorded if LIVE_PROVIDER_KEY.encode() in p.read_bytes()] == []
+
+    listed = _run_sprout_cli(["snapshots", str(mini_baseline.directory)], cwd=tmp_path)
+    assert listed.returncode == 0, listed.stderr
+    assert "SPROUT step != Harbor trajectory.json step_id" in listed.stdout
+    assert "4/4 resumable" in listed.stdout
+    for ckpt in mini_baseline.checkpoints:
+        assert ckpt["snapshot_id"] in listed.stdout
+
+
+@pytest.mark.slow
+def test_snapshots_false_completes_with_zero_snapshots_and_sprout_snapshots_reports_none(
+    mini_baseline: MiniSweTrial, tmp_path: Path
+):
+    """ADR-0014 UC-2 (C6): fresh ``snapshots=false`` and resumed ``--no-snapshots`` create 0 snapshots."""
+    snapshots_dir = mini_baseline.store / "snapshots"
+    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    count_before = len(list(snapshots_dir.iterdir()))
+
+    # (a) Fresh trial via harbor trial start --agent-kwarg snapshots=false
+    fresh = _run_mini_harbor_trial(
+        tmp_path / "fresh",
+        store=mini_baseline.store,
+        replies=BASELINE_REPLIES,
+        trial_name="mini-nosnap-fresh",
+        options=("--agent-kwarg", "snapshots=false"),
+    )
+    assert harbor_reward(fresh.directory) == 1.0
+    assert len(list(snapshots_dir.iterdir())) == count_before
+    fresh_list = _run_sprout_cli(["snapshots", str(fresh.directory)], cwd=tmp_path)
+    assert fresh_list.returncode == 0, fresh_list.stderr
+    assert "No resumable snapshots recorded" in fresh_list.stdout
+
+    # (b) Resumed leaf via sprout resume --no-snapshots
+    trials_dir = tmp_path / "leaf-trials"
+    with chat_server(BASELINE_REPLIES[2:]) as model:
+        resumed = _run_sprout_cli(
+            [
+                "resume",
+                str(mini_baseline.directory),
+                "--step",
+                "2",
+                "--no-snapshots",
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "mini-nosnap-leaf",
+            ],
+            cwd=tmp_path,
+            extra_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"},
+        )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    leaf_dir = trials_dir / "mini-nosnap-leaf"
+    assert harbor_reward(leaf_dir) == 1.0
+    assert len(list(snapshots_dir.iterdir())) == count_before
+    leaf_list = _run_sprout_cli(["snapshots", str(leaf_dir)], cwd=tmp_path)
+    assert leaf_list.returncode == 0, leaf_list.stderr
+    assert "No resumable snapshots recorded" in leaf_list.stdout
+    assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
+    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+
+
+@pytest.mark.slow
+def test_resume_from_step_2_sends_identical_request_3_and_does_not_rerun_earlier_steps(
+    mini_baseline: MiniSweTrial, tmp_path: Path
+):
+    """ADR-0014 UC-3 (C7): ``sprout resume --step 2`` matches source request 3, verifies, and sweeps."""
+    source_before = _tree_hashes(mini_baseline.directory)
+    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    trials_dir = tmp_path / "resume-plain"
+
+    with chat_server(BASELINE_REPLIES[2:]) as model:
+        resumed = _run_sprout_cli(
+            [
+                "resume",
+                str(mini_baseline.directory),
+                "--step",
+                "2",
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "mini-plain",
+            ],
+            cwd=tmp_path,
+            extra_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"},
+        )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    resumed_dir = trials_dir / "mini-plain"
+    assert harbor_reward(resumed_dir) == 1.0
+    assert len(model.requests) == 2
+    assert model.requests[0]["messages"] == mini_baseline.requests[2]["messages"]
+    assert model.requests[1]["messages"] == mini_baseline.requests[3]["messages"]
+
+    records = read_journal(resumed_dir / "agent" / "trajectory.jsonl")
+    ckpts = [r for r in records if r["type"] == "checkpoint.captured"]
+    assert [(c["step"], c["captured"], c["final"]) for c in ckpts] == [(3, True, False), (4, True, True)]
+    step4_snap = mini_baseline.store / "snapshots" / ckpts[1]["snapshot_id"]
+    assert (step4_snap / "log.txt").read_text(encoding="utf-8").splitlines() == [
+        "line-1",
+        "line-2",
+        "line-3",
+    ]
+    assert _tree_hashes(mini_baseline.directory) == source_before
+    assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
+    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+
+    swept = _run_sprout_cli(["sweep", str(resumed_dir), "--yes"], cwd=tmp_path)
+    assert swept.returncode == 0, swept.stderr
+    assert "deleted 2, failed 0" in swept.stdout
+    for ckpt in ckpts:
+        assert not (mini_baseline.store / "snapshots" / ckpt["snapshot_id"]).exists()
+
+
+@pytest.mark.slow
+def test_resume_with_user_message_delivers_exact_bytes_at_step_2_and_wakes_final_step(
+    mini_baseline: MiniSweTrial, tmp_path: Path
+):
+    """ADR-0014 UC-4 (C8) & ADR-0017: JSON user message arrives verbatim at step 2 and wakes step 4."""
+    msg_file = tmp_path / "user.json"
+    msg_file.write_bytes(
+        json.dumps({"role": "user", "content": LIVE_USER_WAKE_SAMPLE}, ensure_ascii=False).encode("utf-8")
+    )
+    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    step4_before = _tree_hashes(mini_baseline.snapshot(4))
+
+    # (a) Resume at step 2
+    trials_dir = tmp_path / "user-resumes"
+    with chat_server(BASELINE_REPLIES[2:]) as model_step2:
+        run2 = _run_sprout_cli(
+            [
+                "resume",
+                str(mini_baseline.directory),
+                "--step",
+                "2",
+                "--message-file",
+                str(msg_file),
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "mini-user-step2",
+            ],
+            cwd=tmp_path,
+            extra_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model_step2.url + "/v1"},
+        )
+    assert run2.returncode == 0, run2.stdout + run2.stderr
+    dir2 = trials_dir / "mini-user-step2"
+    assert harbor_reward(dir2) == 1.0
+    *hist2, added2 = model_step2.requests[0]["messages"]
+    assert hist2 == mini_baseline.requests[2]["messages"]
+    assert hist2[-1]["role"] == "tool"
+    assert added2 == {"role": "user", "content": LIVE_USER_WAKE_SAMPLE}
+    assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
+    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+
+    # (b) Resume at ended final step 4 -> pops exit, keeps tool obs, wakes loop
+    wake_replies = [
+        _bash_reply("echo woken >> log.txt", ids=("call-5",)),
+        _bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", ids=("call-6",)),
+    ]
+    with chat_server(wake_replies) as model_step4:
+        run4 = _run_sprout_cli(
+            [
+                "resume",
+                str(mini_baseline.directory),
+                "--step",
+                "4",
+                "--message-file",
+                str(msg_file),
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "mini-user-step4",
+            ],
+            cwd=tmp_path,
+            extra_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model_step4.url + "/v1"},
+        )
+    assert run4.returncode == 0, run4.stdout + run4.stderr
+    dir4 = trials_dir / "mini-user-step4"
+    assert harbor_reward(dir4) == 1.0
+    msgs4 = model_step4.requests[0]["messages"]
+    assert [m["role"] for m in msgs4[-3:]] == ["assistant", "tool", "user"]
+    assert msgs4[-1] == {"role": "user", "content": LIVE_USER_WAKE_SAMPLE}
+    ckpts4 = [
+        r for r in read_journal(dir4 / "agent" / "trajectory.jsonl") if r["type"] == "checkpoint.captured"
+    ]
+    assert [c["step"] for c in ckpts4] == [5, 6]
+    step5_snap = mini_baseline.store / "snapshots" / ckpts4[0]["snapshot_id"]
+    assert (step5_snap / "log.txt").read_text(encoding="utf-8").splitlines() == [
+        "line-1",
+        "line-2",
+        "line-3",
+        "woken",
+    ]
+    assert _snapshot_ro(mini_baseline.snapshot(4)) == "ro=true"
+    assert _tree_hashes(mini_baseline.snapshot(4)) == step4_before
+
+    for d in (dir2, dir4):
+        assert _run_sprout_cli(["sweep", str(d), "--yes"], cwd=tmp_path).returncode == 0
+
+
+@pytest.mark.slow
+def test_resume_with_inserted_assistant_bash_tool_call_runs_it_as_step_3(
+    mini_baseline: MiniSweTrial, tmp_path: Path
+):
+    """ADR-0014 UC-5 (C9) & ADR-0017: inserted ``bash`` tool call runs locally as step 3, 0 upstream calls."""
+    msg_file = tmp_path / "assistant_bash.json"
+    msg_file.write_text(json.dumps(ASSISTANT_BASH_CALL), encoding="utf-8")
+    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    trials_dir = tmp_path / "assistant-bash"
+
+    with chat_server(BASELINE_REPLIES[2:]) as model:
+        resumed = _run_sprout_cli(
+            [
+                "resume",
+                str(mini_baseline.directory),
+                "--step",
+                "2",
+                "--message-file",
+                str(msg_file),
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "mini-asst-bash",
+            ],
+            cwd=tmp_path,
+            extra_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"},
+        )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    resumed_dir = trials_dir / "mini-asst-bash"
+    assert harbor_reward(resumed_dir) == 1.0
+    assert len(model.requests) == 2
+
+    records = read_journal(resumed_dir / "agent" / "trajectory.jsonl")
+    gw = [r for r in records if r["type"] == "gateway.request"]
+    assert [r["status"] for r in gw] == ["inserted", "ok", "ok"]
+    assert gw[0]["usage"] == Usage().as_dict()
+
+    ckpts = [r for r in records if r["type"] == "checkpoint.captured"]
+    assert [(c["step"], c["captured"], c["final"]) for c in ckpts] == [
+        (3, True, False),
+        (4, True, False),
+        (5, True, True),
+    ]
+    step3_snap = mini_baseline.store / "snapshots" / ckpts[0]["snapshot_id"]
+    assert _snapshot_ro(step3_snap) == "ro=true"
+    assert (step3_snap / "log.txt").read_text(encoding="utf-8").splitlines() == [
+        "line-1",
+        "line-2",
+        "inserted",
+    ]
+    *history, inserted_msg, tool_obs = model.requests[0]["messages"]
+    assert history == mini_baseline.requests[2]["messages"]
+    assert inserted_msg["role"] == "assistant"
+    assert inserted_msg["tool_calls"][0]["id"] == "call_inserted_1"
+    assert inserted_msg["tool_calls"][0]["function"]["name"] == "bash"
+    assert (tool_obs["role"], tool_obs["tool_call_id"]) == ("tool", "call_inserted_1")
+    assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
+    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+
+    assert _run_sprout_cli(["sweep", str(resumed_dir), "--yes"], cwd=tmp_path).returncode == 0
+
+
+@pytest.mark.slow
+def test_resume_with_text_only_assistant_message_triggers_format_error_and_continues(
+    mini_baseline: MiniSweTrial, tmp_path: Path
+):
+    """ADR-0014 UC-5 (C9, D5): text-only assistant reply triggers FormatError and continues upstream."""
+    msg_file = tmp_path / "assistant_text.json"
+    msg_file.write_text(json.dumps({"role": "assistant", "content": "Done."}), encoding="utf-8")
+    step2_before = _tree_hashes(mini_baseline.snapshot(2))
+    trials_dir = tmp_path / "assistant-text"
+
+    with chat_server(BASELINE_REPLIES[2:]) as model:
+        resumed = _run_sprout_cli(
+            [
+                "resume",
+                str(mini_baseline.directory),
+                "--step",
+                "2",
+                "--message-file",
+                str(msg_file),
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "mini-asst-text",
+            ],
+            cwd=tmp_path,
+            extra_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"},
+        )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    resumed_dir = trials_dir / "mini-asst-text"
+    assert harbor_reward(resumed_dir) == 1.0
+    assert len(model.requests) == 2
+
+    records = read_journal(resumed_dir / "agent" / "trajectory.jsonl")
+    gw = [r for r in records if r["type"] == "gateway.request"]
+    assert [r["status"] for r in gw] == ["inserted", "ok", "ok"]
+    assert gw[0]["usage"] == Usage().as_dict()
+
+    ckpts = [r for r in records if r["type"] == "checkpoint.captured"]
+    step3_snap = mini_baseline.store / "snapshots" / ckpts[0]["snapshot_id"]
+    step3_state = json.loads(
+        (step3_snap / mini_swe_agent.PERSISTENCE_DIR.lstrip("/") / "state.json").read_text(encoding="utf-8")
+    )
+    assert step3_state["n_consecutive_format_errors"] == 1
+    assert model.requests[0]["messages"][-1]["role"] == "user"
+    assert _snapshot_ro(mini_baseline.snapshot(2)) == "ro=true"
+    assert _tree_hashes(mini_baseline.snapshot(2)) == step2_before
+
+    assert _run_sprout_cli(["sweep", str(resumed_dir), "--yes"], cwd=tmp_path).returncode == 0
+
+
+@pytest.mark.slow
+def test_resume_from_final_step_with_assistant_message_fails(mini_baseline: MiniSweTrial, tmp_path: Path):
+    """ADR-0014 UC-5 (C9, D7): assistant message at ended step 4 exits 1 with ValueError and no score."""
+    msg_file = tmp_path / "assistant_bash.json"
+    msg_file.write_text(json.dumps(ASSISTANT_BASH_CALL), encoding="utf-8")
+    step4_before = _tree_hashes(mini_baseline.snapshot(4))
+    trials_dir = tmp_path / "assistant-final-fail"
+
+    with chat_server([]) as model:
+        resumed = _run_sprout_cli(
+            [
+                "resume",
+                str(mini_baseline.directory),
+                "--step",
+                "4",
+                "--message-file",
+                str(msg_file),
+                "--trials-dir",
+                str(trials_dir),
+                "--trial-name",
+                "mini-asst-final-fail",
+            ],
+            cwd=tmp_path,
+            extra_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"},
+        )
+    assert resumed.returncode == 1
+    assert "rewards: none" in resumed.stdout
+    assert "ValueError" in resumed.stderr
+    assert "not inserted" in resumed.stderr
+    assert model.requests == []
+
+    failed_dir = trials_dir / "mini-asst-final-fail"
+    result = json.loads((failed_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["exception_info"]["exception_type"] == "ValueError"
+    assert "not inserted" in result["exception_info"]["exception_message"]
+    assert result["verifier_result"] is None
+    records = read_journal(failed_dir / "agent" / "trajectory.jsonl")
+    assert [r for r in records if r["type"] in ("gateway.request", "checkpoint.captured")] == []
+    assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "failed"
+    assert _snapshot_ro(mini_baseline.snapshot(4)) == "ro=true"
+    assert _tree_hashes(mini_baseline.snapshot(4)) == step4_before
