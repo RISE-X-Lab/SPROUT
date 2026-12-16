@@ -824,6 +824,45 @@ async def test_user_message_without_model_request_fails_trial_without_verifier(
     assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "failed"
 
 
+@pytest.mark.parametrize("source_trial_arg", ["parent-trial", None], ids=["with-source-trial", "none"])
+async def test_fork_origin_records_source_trial(
+    tmp_path, monkeypatch, make_environment, podman_store, source_trial_arg
+):
+    """ADR-0015 C9: shared ``agent.py`` records ``source_trial`` in ``fork.origin`` for mini-swe-agent."""
+    source = _seed_snapshot(podman_store, step=2)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+
+    async def no_op_run(self, instruction, environment, context):
+        return None
+
+    monkeypatch.setattr(MiniSweAgent, "run", no_op_run)
+
+    resumed = make_environment(**source, source_trial=source_trial_arg)
+    await resumed.start(force_build=False)
+    try:
+        mini = SproutMiniSweAgent(
+            logs_dir=tmp_path / "logs", model_name="openai/scripted", extra_env=CONNECTION
+        )
+        await mini.run("Solve the task.", resumed, AgentContext())
+    finally:
+        await resumed.stop(delete=True)
+
+    origin = read_journal(tmp_path / "logs" / "trajectory.jsonl")[0]
+    expected = str((tmp_path / "parent-trial").resolve()) if source_trial_arg is not None else None
+    assert origin["type"] == "fork.origin"
+    assert {
+        key: origin[key]
+        for key in ("snapshot_id", "source_run_id", "source_step", "branch_step", "source_trial")
+    } == {
+        "snapshot_id": source["snapshot"],
+        "source_run_id": "run-1",
+        "source_step": 2,
+        "branch_step": 2,
+        "source_trial": expected,
+    }
+
+
 # --- Fast unit tests of mini_swe_agent_runner.py (ADR-0014 C8 & prototype lessons) ---
 
 

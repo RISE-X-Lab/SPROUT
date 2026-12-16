@@ -526,3 +526,52 @@ def test_resume_refuses_invalid_step_or_snapshot_state_with_exit_2(
     assert fake_podman.calls() == []
     assert list(out_trials.iterdir()) == []
     assert _tree_hashes(source_dir) == before
+
+
+@pytest.mark.parametrize("agent_spec", AGENT_SPECS)
+def test_resume_records_absolute_source_trial_path(
+    tmp_path, fake_btrfs_store, monkeypatch, capsys, agent_spec
+):
+    """ADR-0015 C9: relative parent path resolves to absolute; fork of a fork records its direct parent."""
+    import_path, slot, _tool, _secret, env = agent_spec
+    parent_dir = _seed_source_trial(
+        tmp_path / "src",
+        fake_btrfs_store,
+        agent_import_path=import_path,
+        agent_slot=slot,
+        agent_env=env,
+    )
+    out_trials = tmp_path / "out"
+    recorded = _stub_harbor_trial(monkeypatch, agent_slot=slot, rewards={"reward": 1.0})
+    monkeypatch.chdir(tmp_path)
+
+    code = main(["resume", "src/source-trial", "--step", "2", "--trials-dir", str(out_trials)])
+    assert code == 0
+    assert capsys.readouterr().err == ""
+    assert recorded[-1].environment.kwargs["source_trial"] == str(parent_dir.resolve())
+
+    # Fork of a fork: child's config.json carries an earlier grandparent source_trial;
+    # resuming from child must record child's resolved absolute path, not grandparent's.
+    child_dir = _seed_source_trial(
+        tmp_path / "fork1",
+        fake_btrfs_store,
+        agent_import_path=import_path,
+        agent_slot=slot,
+        agent_env=env,
+    )
+    child_cfg = json.loads((child_dir / "config.json").read_text(encoding="utf-8"))
+    child_cfg["environment"]["kwargs"].update(
+        {
+            "snapshot": "sprout-0123456789ab-0002-step-2",
+            "source_run_id": "run-grandparent",
+            "source_step": 2,
+            "source_trial": str(parent_dir.resolve()),
+        }
+    )
+    (child_dir / "config.json").write_text(json.dumps(child_cfg, indent=2), encoding="utf-8")
+
+    code = main(["resume", "fork1/source-trial", "--step", "4", "--trials-dir", str(out_trials)])
+    assert code == 0
+    assert capsys.readouterr().err == ""
+    assert recorded[-1].environment.kwargs["source_trial"] == str(child_dir.resolve())
+    assert recorded[-1].environment.kwargs["source_trial"] != str(parent_dir.resolve())

@@ -812,3 +812,219 @@ def test_a_budget_on_a_route_without_prices_is_reported_once(tmp_path):
             "reason": "route has no pricing and the provider reported no cost; budget_usd cannot bind",
         }
     ]
+
+
+# --- raw model records (ADR-0015) -------------------------------------------------------------
+
+
+def raw_records(journal_path: Path) -> list[dict[str, Any]]:
+    """The ``gateway.raw`` records of the journal, without their envelope."""
+    return [
+        {key: value for key, value in record.items() if key not in ENVELOPE}
+        for record in read_journal(journal_path)
+        if record["type"] == "gateway.raw"
+    ]
+
+
+def test_each_gateway_call_writes_a_raw_record_with_step_and_bodies(tmp_path):
+    """ADR-0015 C1 & C3: every gateway call writes one ``gateway.raw`` with step, status, and bodies."""
+    raw_ok_bytes = (
+        b'{"z_ext":{"z_key":1,"a_key":2,"m_key":3},"id":"chatcmpl-ext","object":"chat.completion",'
+        b'"model":"ckpt-42","prompt_token_ids":[10,20,30],"choices":[{"index":0,'
+        b'"message":{"role":"assistant","content":"pong"},"finish_reason":"stop",'
+        b'"token_ids":[40,41],"logprobs":{"content":[{"token":"pong","logprob":-0.1}]},'
+        b'"provider_extra":{"kept":true}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}'
+    )
+    bad_request = error("invalid_request_error", "bad input")
+    server_err = error("server_error", "try later")
+    html_reply = b"<html><body>Gateway Notice</body></html>"
+    nan_reply = b'{"score": NaN}'
+
+    journal_path = tmp_path / "fresh.jsonl"
+    with provider(
+        Reply(body=raw_ok_bytes),
+        Reply(status=400, body=bad_request),
+        Reply(status=500, body=server_err),
+        Reply(status=200, body=html_reply, headers={"content-type": "text/html"}),
+        Reply(status=200, body=nan_reply),
+    ) as upstream:
+        table = RoutingTable(
+            {
+                "default": ModelRoute(base_url=upstream.url, upstream_model="ckpt-42"),
+                "down": ModelRoute(base_url=closed_port_url()),
+            }
+        )
+        token = table.mint("agent-1")
+        with gateway(table, journal_path) as server:
+            msg_step1 = [{"role": "user", "content": "step 1"}]
+            req_step1 = {"z_param": "keep-order", "model": "agent-model", "messages": msg_step1}
+            r1 = ask(server, token, req_step1)
+            r1_400 = ask(server, token, {"model": "agent-model", "messages": msg_step1})
+            r1_500 = ask(server, token, {"model": "agent-model", "messages": msg_step1})
+            r2_html = ask(
+                server,
+                token,
+                {"model": "agent-model", "messages": [*msg_step1, {"role": "user", "content": "step 2"}]},
+            )
+            r3_nan = ask(
+                server,
+                token,
+                {"model": "agent-model", "messages": [*msg_step1, {"role": "user", "content": "step 3"}]},
+            )
+            r4_down = ask(
+                server,
+                token,
+                {"model": "down", "messages": [*msg_step1, {"role": "user", "content": "step 4"}]},
+            )
+            # Pre-route refusals write no gateway.raw record.
+            assert ask(server, None, {"model": "agent-model", "messages": []}).status_code == 401
+            wait_until(
+                lambda: len(gateway_records(journal_path)) == 6, what="all six gateway.request records"
+            )
+
+    assert r1.content == raw_ok_bytes
+    assert r2_html.content == html_reply
+    assert r3_nan.content == nan_reply
+    assert (r1_400.status_code, r1_500.status_code, r4_down.status_code) == (400, 500, 502)
+
+    raws = raw_records(journal_path)
+    assert [(r["step"], r["status"], r["http_status"]) for r in raws] == [
+        (1, "ok", 200),
+        (1, "upstream_400", 400),
+        (1, "upstream_500", 500),
+        (2, "ok", 200),
+        (3, "ok", 200),
+        (4, "upstream_error", 502),
+    ]
+    assert list(raws[0]["request"].keys()) == ["z_param", "model", "messages"]
+    assert raws[0]["request"]["model"] == "ckpt-42"
+    assert list(raws[0]["response"].keys()) == [
+        "z_ext",
+        "id",
+        "object",
+        "model",
+        "prompt_token_ids",
+        "choices",
+        "usage",
+    ]
+    assert list(raws[0]["response"]["z_ext"].keys()) == ["z_key", "a_key", "m_key"]
+    assert raws[0]["response"]["prompt_token_ids"] == [10, 20, 30]
+    assert raws[0]["response"]["choices"][0]["token_ids"] == [40, 41]
+    assert raws[0]["response"]["choices"][0]["logprobs"] == {"content": [{"token": "pong", "logprob": -0.1}]}
+    assert raws[0]["response"]["choices"][0]["provider_extra"] == {"kept": True}
+    assert raws[1]["response"] == bad_request
+    assert raws[2]["response"] == server_err
+    assert raws[3]["response"] == html_reply.decode("utf-8")
+    assert raws[4]["response"] == nan_reply.decode("utf-8")
+    assert raws[5]["response"] == r4_down.json()
+    assert [r["status"] for r in gateway_records(journal_path)] == [
+        "ok",
+        "upstream_400",
+        "upstream_500",
+        "ok",
+        "ok",
+        "upstream_error",
+    ]
+
+    # Resumed first_step=3 with a locally inserted reply (and retry) followed by an upstream step 4.
+    inserted_msg = {"role": "assistant", "content": "Inserted reply."}
+
+    class InsertFirstDigest:
+        control = None
+
+        def __init__(self) -> None:
+            self._first: list[dict[str, Any]] | None = None
+
+        def prepare_model_request(self, payload: dict[str, Any]) -> dict[str, Any] | LocalReply:
+            msgs = payload.get("messages")
+            if self._first is None:
+                self._first = msgs
+            if msgs == self._first:
+                return LocalReply(message=inserted_msg)
+            return payload
+
+    resumed_journal = tmp_path / "resumed.jsonl"
+    with provider() as upstream:
+        table = RoutingTable({"default": ModelRoute(base_url=upstream.url)})
+        token = table.mint("agent-1")
+        with gateway(table, resumed_journal, request_policy=InsertFirstDigest(), first_step=3) as server:
+            first_msgs = [{"role": "user", "content": "resume point"}]
+            r_ins_1 = ask(server, token, {"model": "m", "messages": first_msgs})
+            r_ins_2 = ask(server, token, {"model": "m", "messages": first_msgs})
+            r_next = ask(server, token, {"model": "m", "messages": [*first_msgs, inserted_msg]})
+            wait_until(lambda: len(gateway_records(resumed_journal)) == 3, what="resumed gateway records")
+
+    assert (r_ins_1.status_code, r_ins_2.status_code, r_next.status_code) == (200, 200, 200)
+    assert len(upstream.requests) == 1
+    resumed_raws = raw_records(resumed_journal)
+    assert [(r["step"], r["status"], r["http_status"]) for r in resumed_raws] == [
+        (3, "inserted", 200),
+        (3, "inserted", 200),
+        (4, "ok", 200),
+    ]
+    assert resumed_raws[0]["response"] == r_ins_1.json()
+    assert resumed_raws[1]["response"] == r_ins_2.json()
+    assert resumed_raws[2]["response"] == COMPLETION
+
+
+def test_no_raw_record_contains_the_provider_key_or_slot_token(tmp_path):
+    """ADR-0015 C2: neither provider key nor slot token ever enters ``trajectory.jsonl``."""
+    # Split so tests/repo/test_hygiene.py does not flag the fake test key as a tracked credential.
+    key = "sk-" + "FAKE-provider-key-0123456789"
+    echo_400 = {"error": {"message": f"Invalid Authorization: Bearer {key} (key={key})"}}
+    echo_200_choice = {
+        "id": "chatcmpl-choice-err",
+        "object": "chat.completion",
+        "model": "provider-model",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "error",
+                "error": {"code": 502, "message": f"Upstream failed using {key}"},
+            }
+        ],
+    }
+    journal_path = tmp_path / "trajectory.jsonl"
+    with provider(
+        Reply(status=200, body=COMPLETION),
+        Reply(status=400, body=echo_400),
+        Reply(status=200, body=echo_200_choice),
+    ) as upstream:
+        table = RoutingTable(
+            {
+                "default": ModelRoute(base_url=upstream.url, api_key=key),
+                "bad-header": ModelRoute(base_url=upstream.url, api_key=key + "\n"),
+            }
+        )
+        token = table.mint("agent-1")
+        with gateway(table, journal_path) as server:
+            r_ok = ask(server, token, {"model": "m", "messages": [{"role": "user", "content": "t1"}]})
+            r_400 = ask(server, token, {"model": "m", "messages": [{"role": "user", "content": "t2"}]})
+            r_choice = ask(server, token, {"model": "m", "messages": [{"role": "user", "content": "t3"}]})
+            r_conn = ask(
+                server, token, {"model": "bad-header", "messages": [{"role": "user", "content": "t4"}]}
+            )
+            wait_until(lambda: len(gateway_records(journal_path)) == 4, what="all four gateway records")
+
+    assert (r_ok.status_code, r_400.status_code, r_choice.status_code, r_conn.status_code) == (
+        200,
+        400,
+        200,
+        502,
+    )
+    journal_text = journal_path.read_text(encoding="utf-8")
+    assert key not in journal_text
+    assert token.token not in journal_text
+
+    raws = raw_records(journal_path)
+    assert [(r["step"], r["status"], r["http_status"]) for r in raws] == [
+        (1, "ok", 200),
+        (2, "upstream_400", 400),
+        (3, "ok", 200),
+        (4, "upstream_error", 502),
+    ]
+    assert raws[0]["response"] == COMPLETION
+    assert "[redacted]" in json.dumps(raws[1]["response"])
+    assert "[redacted]" in json.dumps(raws[2]["response"])
+    assert "[redacted]" in json.dumps(raws[3]["response"])
