@@ -1,5 +1,5 @@
-Code commit: 89695774370c09ef89642c2b4cf832757800c055
-Constraint: ADR-0015 C1 — gateway writes one `gateway.raw` per model call with step, status, http_status, forwarded request, and field-level unchanged response (extension fields + key order, upstream 400/500, non-JSON text, 502 connection error, inserted LocalReply, retries and resumes)
+Code commit: 92347933d0a803041f759c8909b651eadc75d388
+Constraint: ADR-0015 C1 (E20) — gateway writes one `gateway.raw` per model call with step, status, http_status, forwarded request, and field-level unchanged response (extension fields + key order, exact decimal precision as JSON numbers, declared charset decoding for non-JSON text, one raw record even when usage fields are non-integer, upstream 400/500, 502 connection error, inserted LocalReply, retries and resumes)
 
 === 1. Real Podman + btrfs trial with scripted OpenAI-compatible model (4 steps + 500 retry on step 2) ===
 $ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 --model openai/scripted --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name oh-root
@@ -12,8 +12,8 @@ Trials directory: <tmp>/trials
 Trial completed!
 Trial name: oh-root
 Task: shell-task
-Started: 2026-12-16 21:00:34.775362+00:00
-Finished: 2026-12-16 21:01:10.426403+00:00
+Started: 2026-12-16 22:15:29.537581+00:00
+Finished: 2026-12-16 22:16:07.322621+00:00
 Rewards: {'reward': 1.0}
 [exit code: 0]
 
@@ -69,7 +69,7 @@ Sample gateway.raw record (oh-root step 1, scripted model; long prompt/tools tri
           },
           {
             "type": "text",
-            "text": "<CURRENT_DATETIME>\nThe current date and time is: 2026-12-16T21:00\n</CURRENT_DATETIME>"
+            "text": "<CURRENT_DATETIME>\nThe current date and time is: 2026-12-16T22:15\n</CURRENT_DATETIME>"
           }
         ],
         "role": "system"
@@ -221,7 +221,7 @@ Sample inserted gateway.raw record (step 3, status='inserted'):
           },
           {
             "type": "text",
-            "text": "<CURRENT_DATETIME>\nThe current date and time is: 2026-12-16T21:00\n</CURRENT_DATETIME>"
+            "text": "<CURRENT_DATETIME>\nThe current date and time is: 2026-12-16T22:15\n</CURRENT_DATETIME>"
           }
         ],
         "role": "system"
@@ -303,9 +303,9 @@ Sample inserted gateway.raw record (step 3, status='inserted'):
     "prompt_cache_key": "5bd0c7e2-6f0b-4c2c-9d35-0a6f5f2b9e10"
   },
   "response": {
-    "id": "chatcmpl-sprout-10d9b4dc75944816ba29c2fb075baf7a",
+    "id": "chatcmpl-sprout-b336112a0ad64a72a71315e7c96e0eff",
     "object": "chat.completion",
-    "created": 1797454879,
+    "created": 1797459375,
     "model": "scripted",
     "choices": [
       {
@@ -406,11 +406,17 @@ Sample inserted gateway.raw record (step 3, status='inserted'):
   }
 ]
 
+=== 4. Repro regression checks (usage, failure, charset, decimal) via journal_check.py ===
+$ python3 journal_check.py usage failure charset decimal
+usage 200 True [200] ['ok']
+failure 500 True [500] ['upstream_500']
+charset 502 café ['café']
+decimal [Decimal('0.1234567890123456789'), Decimal('1E-400')] [[Decimal('0.1234567890123456789'), Decimal('1E-400')]]
+[exit code: 0]
+
 === Store cleanup ===
 $ sprout sweep <tmp>/trials/oh-root --yes
 <tmp>/trials/oh-root/agent/trajectory.jsonl: deleted 4, failed 0 (store: <store>)
 $ sprout sweep <tmp>/trials/oh-fork1-assistant --yes
 <tmp>/trials/oh-fork1-assistant/agent/trajectory.jsonl: deleted 3, failed 0 (store: <store>)
-$ sprout sweep <tmp>/trials/mini-root --yes
-<tmp>/trials/mini-root/agent/trajectory.jsonl: deleted 3, failed 0 (store: <store>)
 Store snapshots before == after (4 protected entries): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
