@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -28,6 +29,7 @@ from harbor.models.trial.config import TrialConfig  # noqa: E402
 from harbor.models.trial.result import TrialResult  # noqa: E402
 from harbor.trial.trial import Trial  # noqa: E402
 
+import sprout  # noqa: E402
 from sprout._run.events import Usage  # noqa: E402
 from sprout._run.journal import read_journal  # noqa: E402
 from sprout.api.trials import _resolve_agent  # noqa: E402
@@ -172,8 +174,8 @@ def test_snapshots_option_rejects_non_bool(tmp_path, bad):
 async def test_pinned_version_is_installed_by_default_and_overridden_by_version_kwarg(
     tmp_path, make_environment, fake_podman
 ):
-    """ADR-0014 C4 (D6): default installs ``mini-swe-agent==2.4.6``; ``version="2.5.0"`` installs 2.5.0."""
-    for version_kwarg, expected in ((None, "2.4.6"), ("2.5.0", "2.5.0")):
+    """ADR-0014 C4 (D6): default installs ``mini-swe-agent==2.4.6``; ``version="2.4.5"`` installs 2.4.5."""
+    for version_kwarg, expected in ((None, "2.4.6"), ("2.4.5", "2.4.5")):
         kwargs: dict[str, Any] = {"logs_dir": tmp_path / expected, "model_name": "openai/scripted"}
         if version_kwarg is not None:
             kwargs["version"] = version_kwarg
@@ -213,6 +215,38 @@ async def test_install_skips_uv_tool_install_when_pinned_version_already_present
     await mini.setup(environment)
 
     assert not any("uv tool install" in cmd for cmd in seen_commands)
+    assert any('rm -f "$HOME/.local/bin/mini-swe-agent"' in cmd for cmd in seen_commands)
+
+
+@pytest.mark.parametrize(
+    ("requested", "uv_stdout"),
+    [
+        pytest.param("2.4", "mini-swe-agent v2.4.6\n- mini-swe-agent\n", id="prefix-2.4-vs-2.4.6"),
+        pytest.param("2.4.6", "mini-swe-agent v2.4.60\n- mini-swe-agent\n", id="prefix-2.4.6-vs-2.4.60"),
+        pytest.param(
+            "2.4.6", "other-mini-swe-agent v2.4.6\n- other-mini-swe-agent\n", id="other-tool-same-suffix"
+        ),
+    ],
+)
+async def test_install_reinstalls_when_preinstalled_version_only_shares_prefix(
+    tmp_path, environment, monkeypatch, requested, uv_stdout
+):
+    """ADR-0014 C4 regression: only exact ``mini-swe-agent v<version>`` match skips install."""
+    mini = SproutMiniSweAgent(logs_dir=tmp_path, model_name="openai/scripted", version=requested)
+    seen_commands: list[str] = []
+    real_exec = PodmanEnvironment.exec
+
+    async def fake_exec(self, command, *args, **kwargs):
+        seen_commands.append(command)
+        if "uv tool list" in command:
+            return ExecResult(stdout=uv_stdout, stderr="", return_code=0)
+        return await real_exec(self, command, *args, **kwargs)
+
+    monkeypatch.setattr(PodmanEnvironment, "exec", fake_exec)
+
+    await mini.setup(environment)
+
+    assert any(f"uv tool install mini-swe-agent=={requested}" in cmd for cmd in seen_commands)
     assert any('rm -f "$HOME/.local/bin/mini-swe-agent"' in cmd for cmd in seen_commands)
 
 
@@ -562,23 +596,31 @@ async def test_user_and_assistant_role_files_stage_or_stay_on_host(
         await real_upload(self, source_path, target_path)
 
     async def fake_user_run(self, instruction, env, context):
-        seen_user_env.update(env._merge_env(None))
+        variables = env._merge_env(None)
+        seen_user_env.update(variables)
+        async with httpx.AsyncClient(
+            base_url=variables["OPENAI_BASE_URL"].replace("host.containers.internal", "127.0.0.1"),
+            headers={"Authorization": "Bearer " + variables["OPENAI_API_KEY"]},
+        ) as client:
+            response = await client.post("/chat/completions", json={"model": "m", "messages": []})
+        assert response.status_code == 200
 
     monkeypatch.setattr(PodmanEnvironment, "upload_file", capture_upload)
     monkeypatch.setattr(MiniSweAgent, "run", fake_user_run)
 
-    resumed_user = make_environment(session_id="u__env", **source)
-    await resumed_user.start(force_build=False)
-    try:
-        mini = SproutMiniSweAgent(
-            logs_dir=tmp_path / "u",
-            model_name="openai/scripted",
-            extra_env=CONNECTION,
-            resume_message_file=user_file,
-        )
-        await mini.run("Solve.", resumed_user, AgentContext())
-    finally:
-        await resumed_user.stop(delete=True)
+    with chat_server([_bash_reply("true")]) as upstream_user:
+        resumed_user = make_environment(session_id="u__env", **source)
+        await resumed_user.start(force_build=False)
+        try:
+            mini = SproutMiniSweAgent(
+                logs_dir=tmp_path / "u",
+                model_name="openai/scripted",
+                extra_env={"OPENAI_API_KEY": "provider-key", "OPENAI_BASE_URL": upstream_user.url + "/v1"},
+                resume_message_file=user_file,
+            )
+            await mini.run("Solve.", resumed_user, AgentContext())
+        finally:
+            await resumed_user.stop(delete=True)
 
     assert [(t, b) for _, t, b in uploaded] == [("/installed-agent/resume_message.txt", sample.encode())]
     assert not uploaded[0][0].exists()
@@ -736,6 +778,46 @@ async def test_final_step_with_assistant_message_fails_trial_without_verifier(
     assert result.exception_info is not None
     assert result.exception_info.exception_type == "ValueError"
     assert "not inserted" in result.exception_info.exception_message
+    assert result.verifier_result is None
+    assert upstream.requests == []
+    assert [r for r in records if r["type"] in ("gateway.request", "checkpoint.captured")] == []
+    assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "failed"
+
+
+async def test_user_message_without_model_request_fails_trial_without_verifier(
+    tmp_path, monkeypatch, fake_podman, podman_store
+):
+    """ADR-0014 C8 regression (fast): user message with 0 model requests raises ValueError, no verifier."""
+    source = _seed_snapshot(podman_store, step=2)
+    msg_file = tmp_path / "user.json"
+    msg_file.write_text(json.dumps({"role": "user", "content": "Fix the answer."}), encoding="utf-8")
+
+    async def no_install(self, env):
+        pass
+
+    async def exit_without_request(self, instruction, env, context):
+        return None
+
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(MiniSweAgent, "install", no_install)
+    monkeypatch.setattr(MiniSweAgent, "run", exit_without_request)
+
+    with chat_server([]) as upstream:
+        result = await _trial_result(
+            tmp_path,
+            HARBOR_SHELL_TASK,
+            {
+                "import_path": "sprout.harbor:PodmanEnvironment",
+                "kwargs": {"store": str(podman_store), **source},
+            },
+            agent_kwargs={"resume_message_file": str(msg_file)},
+            agent_env={"OPENAI_API_KEY": "provider-key", "OPENAI_BASE_URL": upstream.url + "/v1"},
+        )
+
+    records = read_journal(tmp_path / "trials" / "trial" / "agent" / "trajectory.jsonl")
+    assert result.exception_info is not None
+    assert result.exception_info.exception_type == "ValueError"
+    assert "not delivered" in result.exception_info.exception_message
     assert result.verifier_result is None
     assert upstream.requests == []
     assert [r for r in records if r["type"] in ("gateway.request", "checkpoint.captured")] == []
@@ -1450,3 +1532,103 @@ def test_resume_from_final_step_with_assistant_message_fails(mini_baseline: Mini
     assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "failed"
     assert _snapshot_ro(mini_baseline.snapshot(4)) == "ro=true"
     assert _snapshot_digest(mini_baseline.snapshot(4)) == step4_before
+
+
+@pytest.mark.slow
+def test_version_override_replaces_preinstalled_prefix_matching_version(live_store: Path, tmp_path: Path):
+    """ADR-0014 C4 regression (slow): preinstalled 2.4.6 is replaced when version='2.4' is requested."""
+    task = shutil.copytree(HARBOR_SHELL_TASK, tmp_path / "task")
+    with (task / "environment" / "Dockerfile").open("a", encoding="utf-8") as handle:
+        handle.write(
+            "\nRUN pip install --no-cache-dir uv && "
+            "uv tool install mini-swe-agent==2.4.6 --with litellm --with orjson --with fastapi\n"
+        )
+    replies = [
+        _bash_reply("true", ids=("v-1",)),
+        _bash_reply("mkdir -p /app && printf 'ready\\n' > /app/answer.txt", ids=("v-2",)),
+        _bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", ids=("v-3",)),
+    ]
+    with chat_server(replies) as model:
+        run = asyncio.run(
+            sprout.run(
+                task,
+                agent="mini-swe-agent",
+                model="openai/scripted",
+                agent_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"},
+                agent_kwargs={"version": "2.4"},
+                snapshots=False,
+                store=live_store,
+                trials_dir=tmp_path / "trials",
+                trial_name="version-prefix-override",
+            )
+        )
+    assert run.ok and run.reward == 1.0
+    traj = json.loads(
+        (run.trial_dir / "agent" / "mini-swe-agent.trajectory.json").read_text(encoding="utf-8")
+    )
+    assert traj["info"]["mini_version"] == "2.4.0"
+
+
+@pytest.mark.slow
+def test_resume_with_user_message_fails_when_step_limit_exhausted(live_store: Path, tmp_path: Path):
+    """ADR-0014 C8 regression (slow): user wake after exhausted step_limit fails with ValueError, no score."""
+    replies = [
+        _bash_reply("true", ids=("lim-1",)),
+        _bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", ids=("lim-2",)),
+        _bash_reply("mkdir -p /app && printf 'ready\\n' > /app/answer.txt", ids=("lim-3",)),
+        _bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", ids=("lim-4",)),
+    ]
+
+    async def exercise() -> tuple[sprout.TrialRun, sprout.TrialRun, int, int, str]:
+        with chat_server(replies) as model:
+            env = {"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"}
+            src = await sprout.run(
+                HARBOR_SHELL_TASK,
+                agent="mini-swe-agent",
+                model="openai/scripted",
+                agent_env=env,
+                agent_kwargs={"config": {"agent": {"step_limit": 2}}},
+                store=live_store,
+                trials_dir=tmp_path / "trials",
+                trial_name="step-limit-source",
+            )
+            try:
+                msg = tmp_path / "user.json"
+                msg.write_text(json.dumps({"role": "user", "content": "Fix the answer."}), encoding="utf-8")
+                before = len(model.requests)
+                fork = await sprout.resume(
+                    src.trial_dir,
+                    step=2,
+                    message_file=msg,
+                    agent_env=env,
+                    store=live_store,
+                    trials_dir=tmp_path / "trials",
+                    trial_name="step-limit-retry",
+                )
+                try:
+                    traj = json.loads(
+                        (fork.trial_dir / "agent" / "mini-swe-agent.trajectory.json").read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                    exit_status = traj["info"]["exit_status"]
+                    return src, fork, before, len(model.requests) - before, exit_status
+                finally:
+                    await sprout.sweep(fork.trial_dir, store=live_store)
+            finally:
+                await sprout.sweep(src.trial_dir, store=live_store)
+
+    src, fork, src_calls, resume_calls, exit_status = asyncio.run(exercise())
+    assert src.ok and src_calls == 2
+    assert resume_calls == 0
+    assert exit_status == "LimitsExceeded"
+    assert not fork.ok
+    assert fork.exception_type == "ValueError"
+    assert "not delivered" in (fork.exception_message or "")
+    assert fork.reward is None
+    result = json.loads((fork.trial_dir / "result.json").read_text(encoding="utf-8"))
+    assert result["verifier_result"] is None
+    records = read_journal(fork.trial_dir / "agent" / "trajectory.jsonl")
+    assert [r for r in records if r["type"] in ("gateway.request", "checkpoint.captured")] == []
+    finished = [r for r in records if r["type"] == "run.finished"]
+    assert len(finished) == 1 and finished[0]["status"] == "failed"

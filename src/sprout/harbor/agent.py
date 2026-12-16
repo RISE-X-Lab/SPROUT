@@ -24,7 +24,7 @@ from harbor.models.task.paths import TaskPaths
 from sprout._run.events import RUN_FINISHED, RUN_STARTED, SANDBOX_CREATED
 from sprout._run.journal import JournalWriter
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable, endpoint
-from sprout.gateway.server import GatewayServer
+from sprout.gateway.server import GATEWAY_EVENT, GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
 from sprout.harbor.environment import PodmanEnvironment
 
@@ -84,6 +84,7 @@ async def run_with_gateway(
     options: SproutOptions,
     gateway_env: Callable[[str, str], dict[str, str]],
     invoke: Callable[[str, str], Awaitable[None]],
+    require_user_request: bool = False,
 ) -> None:
     """Run an agent behind a local Sprout gateway with per-step checkpoints and resume support."""
     message = (
@@ -127,6 +128,14 @@ async def run_with_gateway(
             model=model_name,
             task_prompt=instruction,
         )
+        requests = 0
+
+        def count_request(record: dict[str, Any]) -> None:
+            nonlocal requests
+            if record["type"] == GATEWAY_EVENT:
+                requests += 1
+
+        journal.subscribe(count_request)
         token = table.mint(slot, run_id=journal.run_id)
         policy = StepCheckpointPolicy(
             journal=journal,
@@ -144,6 +153,12 @@ async def run_with_gateway(
             with sandbox.scoped_exec_env(variables):
                 await invoke(token.token, gateway_url)
             await asyncio.to_thread(policy.capture_final)
+            await asyncio.to_thread(policy.close)
+            if require_user_request and isinstance(message, bytes) and requests == 0:
+                raise ValueError(
+                    "the user message was not delivered: the agent sent no model request "
+                    "(step_limit or cost_limit already reached)"
+                )
             status = "completed"
         finally:
             # In threads: a capture in progress needs this event loop to finish.

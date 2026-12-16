@@ -32,6 +32,12 @@ _UV_ENV = (
 )
 
 
+def _has_exact_tool_version(stdout: str, version: str) -> bool:
+    """Return True iff ``uv tool list`` reports ``mini-swe-agent`` at exact release ``version``."""
+    target = f"v{version}"
+    return any(line.split()[:2] == ["mini-swe-agent", target] for line in stdout.splitlines())
+
+
 class SproutMiniSweAgent(mini_swe_agent.MiniSweAgent):  # type: ignore[misc]
     """Harbor's ``mini-swe-agent`` on a ``PodmanEnvironment``, with per-step snapshots and resume."""
 
@@ -83,8 +89,8 @@ class SproutMiniSweAgent(mini_swe_agent.MiniSweAgent):  # type: ignore[misc]
         run_user = sandbox.run_user.partition(":")[0]
         with sandbox.with_default_user(run_user):
             check = await sandbox.exec(f"{_UV_ENV} uv tool list 2>/dev/null")
-            already_installed = check.return_code == 0 and f"mini-swe-agent v{self._version}" in (
-                check.stdout or ""
+            already_installed = check.return_code == 0 and _has_exact_tool_version(
+                check.stdout or "", self._version
             )
             if not already_installed:
                 await sandbox.exec(
@@ -144,6 +150,7 @@ class SproutMiniSweAgent(mini_swe_agent.MiniSweAgent):  # type: ignore[misc]
                 "OPENAI_API_BASE": url,
             },
             invoke=invoke,
+            require_user_request=True,
         )
 
     def _checked(self, environment: BaseEnvironment) -> PodmanEnvironment:

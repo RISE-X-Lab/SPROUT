@@ -46,16 +46,15 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 def _install_hooks(agent: Any, *, format_error: Any, interrupt_flow: Any) -> None:
     """Persist per-step state in ``$SPROUT_PERSISTENCE_DIR`` and replace ``run`` on resume."""
     original_save = agent.save
-    persistence_dir = os.environ.get(_PERSISTENCE_ENV)
+    persistence_dir = Path(os.environ[_PERSISTENCE_ENV])
 
     def save(path: Path | None, *extra_dicts: Any) -> Any:
         data = original_save(path, *extra_dicts)
-        if persistence_dir:
-            state = {
-                "trajectory": data,
-                "n_consecutive_format_errors": agent.n_consecutive_format_errors,
-            }
-            _atomic_write_json(Path(persistence_dir) / "state.json", state)
+        state = {
+            "trajectory": data,
+            "n_consecutive_format_errors": agent.n_consecutive_format_errors,
+        }
+        _atomic_write_json(persistence_dir / "state.json", state)
         return data
 
     agent.save = save
@@ -64,9 +63,7 @@ def _install_hooks(agent: Any, *, format_error: Any, interrupt_flow: Any) -> Non
         return
 
     def resume_run(task: str = "", **kwargs: Any) -> Any:
-        if not persistence_dir:
-            raise RuntimeError(f"{_PERSISTENCE_ENV} must be set when {_RESUME_ENV}=1")
-        state_path = Path(persistence_dir) / "state.json"
+        state_path = persistence_dir / "state.json"
         state = json.loads(state_path.read_text(encoding="utf-8"))
         trajectory = state["trajectory"]
         stats = (trajectory.get("info") or {}).get("model_stats") or {}
