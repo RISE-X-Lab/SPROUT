@@ -13,3 +13,4 @@ supersedes it.
 | [0005](0005-eval-runs-as-the-image-user.md) | Manual evaluation runs as the image's user, and no run has a tool primer | Accepted | 2026-10-17 |
 | [0006](0006-worker-heartbeat-and-rerun-from-scratch.md) | Workers report a heartbeat, and a lost attempt runs again from the start | Accepted | 2026-10-18 |
 | [0007](0007-search-affinity-and-host-loss.md) | The jobs of one search run on one host, and a lost host runs the search again | Accepted | 2026-10-18 |
+| [0018](0018-relax-used-up-step-limit-on-resume.md) | A mini-swe-agent resume that starts at a used-up step limit gets 5 more steps, on `refactor` | Accepted | 2026-12-17 |
