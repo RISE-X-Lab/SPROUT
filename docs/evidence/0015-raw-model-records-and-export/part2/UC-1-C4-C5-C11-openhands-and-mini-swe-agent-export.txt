@@ -1,4 +1,4 @@
-Code commit: 7e911ca2135316233dcc4030b45169d50fb3a060
+Code commit: 32213d2815872d2f2c5adc7362daf2cfe8279ddb
 Use case / Constraints: ADR-0015 UC-1 (C4, C5, C11, E20) + EM Decision 4 (mini-swe-agent export) + same-file overwrite refusal
 
 === 1. Real Podman + btrfs OpenHands trial (4 steps + 500 retry on step 2 + ext fields + exact decimals) ===
@@ -93,13 +93,18 @@ step 1 prompt_token_ids=[101, 102, 103] token_ids=[201, 202, 203] unknown_ext={'
 Sample exported JSONL line (oh-root step 1; long prompt/tools trimmed):
 {"step": 1, "trial": "<tmp>/trials/oh-root", "run_id": "ad2e9655f74744feb521d6ba030b1918", "parent": null, "parent_run_id": null, "source_step": null, "from_parent": false, "snapshot_id": "sprout-a1214fcac79b-0001-step-1", "status": "ok", "http_status": 200, "request": {"model": "scripted", "messages": [{"content": [{"type": "text", "text": "<SOUL>\nYou are OpenHands agent, a helpful AI assistant that can interact with a computer to solve ta... [truncated for evidence brevity]"}, {"type": "text", "text": "<CURRENT_DATETIME>\nThe current date and time is: 2026-12-17T02:53\n</CURRENT_DATETIME>"}], "role": "system"}, {"content": [{"type": "text", "text": "Write `ready` followed by a newline into `/app/answer.txt`.\n"}], "role": "user"}], "max_completion_tokens": 16384, "tools": ["<4 tool definitions omitted for brevity>"], "prompt_cache_key": "5bd0c7e2-6f0b-4c2c-9d35-0a6f5f2b9e10"}, "response": {"z_ext": {"z_key": 1, "a_key": 2, "scores": [0.1234567890123456789, 1E-400]}, "id": "chatcmpl-oh-step1", "object": "chat.completion", "model": "scripted", "prompt_token_ids": [101, 102, 103], "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": "Working.", "reasoning_content": "Inspect the actual file.", "tool_calls": [{"id": "call_step1", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\": \"mkdir -p /app && echo one > /app/one.txt\"}"}}]}, "token_ids": [201, 202, 203], "logprobs": {"content": [{"token": "step1", "logprob": -0.05, "bytes": [115, 116, 101, 112, 49], "top_logprobs": [{"token": "step1", "logprob": -0.05, "bytes": [115, 116, 101, 112, 49]}]}], "refusal": null}, "unknown_ext": {"kept": true, "tag": "step1"}}], "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}}}
 
-=== 2. Refusal when output path resolves to source journal (from agent/ directory and via API) ===
-$ (cd <tmp>/trials/oh-root/agent && sprout export .. -o trajectory.jsonl)
+=== 2. Refusal when output path resolves to source journal (direct and missing new/../, CLI and API; re-verified on 32213d2815872d2f2c5adc7362daf2cfe8279ddb) ===
+$ (cd <tmp>/root/agent && sprout export .. -o trajectory.jsonl)
 sprout export: output path must not overwrite source journal: trajectory.jsonl
-[exit code: 2] source_journal_unchanged=True
-API await sprout.export(oh-root, output=oh-root/agent/trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/trials/oh-root/agent/trajectory.jsonl
-$ (cd <tmp>/trials/oh-root/agent && sprout export ..)
-[exit code: 0] exported_lines=5 source_journal_unchanged=True
+[exit code: 2] source_journal_unchanged=True reread_exit=0
+$ (cd <tmp>/root/agent && sprout export .. -o new/../trajectory.jsonl)
+sprout export: output path must not overwrite source journal: new/../trajectory.jsonl
+[exit code: 2] source_journal_unchanged=True reread_exit=0
+$ (cd <tmp>/root/agent && sprout export .. -o out.jsonl)
+[exit code: 0] source_journal_unchanged=True reread_exit=0
+API await sprout.export(<tmp>/root, output=<tmp>/root/agent/trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/root/agent/trajectory.jsonl (source_journal_unchanged=True, reread_exit=0)
+API await sprout.export(<tmp>/root, output=<tmp>/root/agent/new/../trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/root/agent/new/../trajectory.jsonl (source_journal_unchanged=True, reread_exit=0)
+API await sprout.export(<tmp>/root, output=<tmp>/root/agent/out.jsonl) -> returned 1 row(s) (source_journal_unchanged=True, reread_exit=0)
 
 === 3. Real Podman + btrfs mini-swe-agent trial (mini-swe-agent==2.4.6 + ext fields + exact decimals) ===
 $ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutMiniSweAgent --model openai/scripted --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name mini-root

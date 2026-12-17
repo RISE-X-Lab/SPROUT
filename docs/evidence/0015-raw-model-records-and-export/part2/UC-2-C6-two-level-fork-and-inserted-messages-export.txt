@@ -1,4 +1,4 @@
-Code commit: 7e911ca2135316233dcc4030b45169d50fb3a060
+Code commit: 32213d2815872d2f2c5adc7362daf2cfe8279ddb
 Use case / Constraint: ADR-0015 UC-2 (C6, E17) — recursive two-level fork export (T0 -> T1 at step 2 with inserted assistant message -> T2 at step 3 with inserted user message), marking trial/parent/parent_run_id/source_step/from_parent on all 12-key rows, ancestor journal overwrite refusal, and exit-2 refusal on missing parent
 
 === 1. Fork 1 (T1): resume T0 at step 2 with inserted assistant message ===
@@ -142,13 +142,21 @@ Inserted user message delivered in step 4 request.messages[-1] (in T2):
   "role": "user"
 }
 
-=== 4. Refusal when output path points to an ancestor journal in the fork chain ===
-$ sprout export <tmp>/trials/oh-fork2 -o <tmp>/trials/oh-root/agent/trajectory.jsonl
-sprout export: output path must not overwrite source journal: <tmp>/trials/oh-root/agent/trajectory.jsonl
-[exit code: 2] t0_journal_unchanged=True
-$ sprout export <tmp>/trials/oh-fork2 -o <tmp>/trials/oh-fork1/agent/trajectory.jsonl
-sprout export: output path must not overwrite source journal: <tmp>/trials/oh-fork1/agent/trajectory.jsonl
-[exit code: 2] t1_journal_unchanged=True
+=== 4. Refusal when output path points to target, parent, or grandparent journal (including missing new/../, CLI and API; re-verified on 32213d2815872d2f2c5adc7362daf2cfe8279ddb) ===
+$ sprout export <tmp>/T2 -o <tmp>/T2/agent/new/../trajectory.jsonl  # target
+sprout export: output path must not overwrite source journal: <tmp>/T2/agent/new/../trajectory.jsonl
+[exit code: 2] all_3_journals_unchanged=True reread_exit=0
+$ sprout export <tmp>/T2 -o <tmp>/T1/agent/new/../trajectory.jsonl  # parent
+sprout export: output path must not overwrite source journal: <tmp>/T1/agent/new/../trajectory.jsonl
+[exit code: 2] all_3_journals_unchanged=True reread_exit=0
+$ sprout export <tmp>/T2 -o <tmp>/T0/agent/new/../trajectory.jsonl  # grandparent
+sprout export: output path must not overwrite source journal: <tmp>/T0/agent/new/../trajectory.jsonl
+[exit code: 2] all_3_journals_unchanged=True reread_exit=0
+API (target) await sprout.export(<tmp>/T2, output=<tmp>/T2/agent/new/../trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/T2/agent/new/../trajectory.jsonl (all_3_journals_unchanged=True, reread_exit=0)
+API (parent) await sprout.export(<tmp>/T2, output=<tmp>/T1/agent/new/../trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/T1/agent/new/../trajectory.jsonl (all_3_journals_unchanged=True, reread_exit=0)
+API (grandparent) await sprout.export(<tmp>/T2, output=<tmp>/T0/agent/new/../trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/T0/agent/new/../trajectory.jsonl (all_3_journals_unchanged=True, reread_exit=0)
+$ sprout export <tmp>/T2 -o <tmp>/new/out.jsonl  # independent control
+[exit code: 0] output_lines=4 all_3_journals_unchanged=True
 
 === 5. Missing parent directory fails with exit 2 and creates no output file ===
 $ sprout export <tmp>/trials/resumed-missing-parent -o <tmp>/should-not-exist-missing-parent.jsonl
