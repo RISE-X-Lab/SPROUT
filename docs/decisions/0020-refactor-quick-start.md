@@ -1,6 +1,6 @@
 # ADR-0020: Make the refactor Quick Start reproducible from a clean host
 
-Status: Proposed · Stage: draft · Date: 2026-12-17
+Status: Proposed · Stage: spec · Date: 2026-12-17
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -14,12 +14,12 @@ Status: Proposed · Stage: draft · Date: 2026-12-17
 | Host checks, Harbor dependency and CLI | Release publishing stays separate | An implicit default branch and unexplained wheel path | Explicit refactor checkout, local wheel build and clean-host verification |
 
 **Decisions**
-- D1 [DECIDE] Fix the installation instructions on `refactor` independently of Extension? (Source: EM)
-  Options: fix both paths / correct the clone only / defer · Recommended: fix both because a first-time reader may have neither the intended checkout nor a wheel · Revert cost: revise the guide and repeat the walkthrough · Gives up: a shorter Quick Start.
-- D2 [DECIDE] What should readers do when they have no verified wheel? (Source: EM)
-  Options: build from the chosen refactor revision / wait for a published artifact · Recommended: document the build now and use a download only when its source and revision are verified · Revert cost: replace build directions when distribution changes · Gives up: a checkout-free first install for readers without an artifact.
-- D3 [FYI] Both branches identify the package as 0.2.0. A filename alone cannot establish which code will run. Record the revision and artifact checksum. (Source: EM)
-- D4 [FYI] Estimate 1–2 engineering days including review. A clean installation and a real trial are separate checks. This proposal neither publishes packages nor authorizes a live run. (Source: EM)
+- D1 [DECIDE] Fix the installation instructions on `refactor` independently of Extension? (Source: EM, Engineer)
+  Options: fix both paths / correct the clone only / defer · Recommended: fix both. A clone fix leaves wheel users without a verified artifact. Deferral leaves both gaps open. · Revert cost: revise the guide and repeat the walkthroughs · Gives up: a shorter Quick Start.
+- D2 [DECIDE] What should readers do when they have no verified wheel? (Source: EM, Engineer)
+  Options: build from the reviewed revision / wait for publication · Recommended: build locally so readers can install immediately. Accept a supplied wheel only if its source, revision and digest match a trusted record. · Revert cost: revise the instructions and repeat provenance checks when distribution changes · Gives up: a checkout-free install for readers without a verified artifact.
+- D3 [FYI] Both branches identify the package as 0.2.0. A filename alone cannot establish which code will run. (Source: EM)
+- D4 [FYI] Allow 1–2 engineering days including review. Each installation path needs a real trial and a comparison of the resumed export with both journals. PM review is pending. This proposal authorizes no execution or publication. (Source: EM, Engineer)
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 0f6f58504670f4e316dad50db8699d6729768c3b -->
@@ -34,23 +34,54 @@ Paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/0f6f58504670
 - E5 → D2: `ops/setup_podman.sh:350-363` can create a checkout-local editable environment. `tests/packaging/test_wheel.py:22-32` builds with pip wheel and no dependencies. Lines 151–215 install the artifact with dependencies in a fresh environment and check imports outside the checkout. Building an artifact and installing its dependencies are distinct steps.
 - E6 → D4: `tests/packaging/test_wheel.py:77-129` uses fake tools. Lines 185–196 condition the slow test's exit assertion on host readiness. `src/sprout/cli/host.py:40-50` reports host checks. Neither check exercises the trial, snapshot, resume and export sequence in `README.md:59-78`. `docs/HARBOR_PLUGIN.md:27-47` lists task, network and endpoint requirements.
 
+- E7 → D4: `src/sprout/cli/snapshots.py:52-78` can exit successfully with an empty list. `docs/HARBOR_PLUGIN.md:107-118` distinguishes SPROUT steps from Harbor IDs. `src/sprout/cli/resume.py:64-76` reports the child directory and trial failure.
+- E8 → D4: `docs/HARBOR_PLUGIN.md:331-332` identifies the journals and receipt. `src/sprout/_run/export.py:17-31` defines twelve fields. Lines 116–173 join parent and child records. `tests/cli/test_export.py:360-381` checks fixture lineage and `docs/HARBOR_PLUGIN.md:496-500` describes a scripted model. Live verification remains separate.
+
+### Engineer proposal — behavior and review scope
+
+Source: Engineer, ADR-0020 design of 2026-12-17, sections 3–8, reviewing [draft 81ec35d](https://github.com/RISE-X-Lab/SPROUT/blob/81ec35dc3472ebda0057cd5dcfed606126fa5ab3/docs/decisions/0020-refactor-quick-start.md). D1 and D2 remain open. The plan assumes the recommendations for estimation only.
+
+Keep one installation recipe in the README Quick Start. Link to it from the Harbor guide, which carries trial prerequisites, step selection and evidence checks. The reviewed revision connects the editable checkout to the wheel build record. Each installation has a separate trial workspace. Commands, dependencies, runtime, configuration and releases stay unchanged.
+
+| Behavior | Current gap | Proposed experience |
+| --- | --- | --- |
+| B1 · UC-1 | The default clone selects the legacy tree. | Select refactor, check its revision before host changes, review privileged operations and identify the active source environment. |
+| B2 · UC-2 | Both guides assume a file path. Identical filenames can hide different builds. | Build locally or verify the supplied file. Block mismatches before installation and prove the isolated environment supplies the CLI and module. |
+| B3 · UC-3 | A fixed example step and a generic export target leave ancestry unverified. | On each path choose a captured, resumable step from a real trial, export the resulting child and compare inherited and new calls against both journals. |
+
 ### EM scope verdict
 
 1. **Proceed independently.** The branch selection and missing artifact provenance can each block a clean start (E2–E4).
 2. **In** source selection and host setup (UC-1), obtaining or building a matching wheel and installing it in isolation (UC-2), and end-to-end evidence for both paths (UC-3). **Out** main edits, default branch changes, releases, index uploads, runtime or packaging changes and Extension setup.
 3. **Conflict.** The current clone follows main while the examples expect refactor's entry point. Select refactor explicitly and identify the built revision. Preserve the existing package and host contracts (E2–E5).
 4. **Simplicity.** Yes. Reuse the Quick Start, Harbor guide, setup script and packaging checks. No new modules, dependencies or configuration. The artifact-present and build-local paths both serve UC-2. A clone-only fix leaves the wheel path unresolved.
-5. **Estimate including review.** I1 0.5–1 day for the two documentation paths and provenance check. I2 0.5–1 day for isolated walkthroughs and review of redacted evidence. Each is a separate request. Assumes an available Linux host, task and approved model access. No new runtime assumption requires a prototype. Live outcomes remain unverified.
+5. **Estimate including review.** 1–2 days across two sequential requests. No new runtime assumption requires a prototype. Live outcomes remain unverified.
+
+### Engineer delivery plan
+
+| Part | Estimate with review | Deliverable | Prerequisites |
+| --- | --- | --- | --- |
+| I1 | 0.5–1 day | Correct both paths in `README.md` and `docs/HARBOR_PLUGIN.md`, review host impact and capture C1–C2 including rejected artifacts. | D1/D2 decisions, UC approval, separate execution request, clean Linux host, setup authorization and build access. |
+| I2 | 0.5–1 day | Repeat the source instructions from scratch, install the recorded wheel independently, verify C3 and both C4 runs, review redactions and lineage. | Reviewed I1 instructions, SHA and build record, separate execution request, real prepared host, task, network and approved model access. |
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
 
+The EM use cases await PM confirmation. The following acceptance paths come from the Engineer. All `I1/` and `I2/` paths are relative to a future review bundle. No walkthrough or test has run for this proposal.
+
 ### I1 — Select the intended revision and obtain the package
 
-- C1 (UC-1, EM pending PM): From an empty directory on Linux with Python 3.12+, follow the source instructions including an explicit `--branch refactor`. Record the branch and SHA before setup. Identify privileged host changes, rootless Podman, the btrfs mount with user_subvol_rm_allowed, the activated environment and the resolved sprout command → test: missing, I1 clean checkout transcript showing the advertised revision and environment.
-- C2 (UC-2, EM pending PM): With no downloaded package, build a single wheel from that recorded refactor checkout into an empty output directory using pip wheel without dependencies. Record its actual path, SHA-256 and source SHA. If a verified artifact is supplied instead, identify its source and match its checksum and revision before installation. Reject a same-name artifact with mismatched provenance → test: missing, I1 build log and positive and negative provenance checks.
-- C3 (UC-2): On a prepared host, install the resulting wheel with dependencies into a second fresh virtual environment, outside the source tree, without an editable install, PYTHONPATH or Go. Verify the executable and module resolve inside it, Harbor is 0.22.0 and the advertised commands exist → test: missing, I2 documented walkthrough plus `tests/packaging/test_wheel.py::test_wheel_full_pip_install_with_dependencies_runs_sprout_doctor_without_go`.
+- C1 (UC-1): Start in an empty Linux directory with Git and Python 3.12+. Clone with `--branch refactor`. Record origin, branch, clean tree and full HEAD. Stop before setup on revision drift. Explain privileged package, subordinate ID, cgroup and btrfs changes before running setup as the regular user. Verify the effective rootless Podman binary, user-owned btrfs mount with `user_subvol_rm_allowed`, overrides and dedicated idle store. Record the activated editable environment, interpreter and resolved sprout executable → `I1/source.txt` with checkout, host checks, setup log and resolved paths.
+- C2 (UC-2): Recheck the clean revision. Run an isolated pip wheel build with `--no-deps` into an empty directory outside the checkout. Require exit 0 and exactly one wheel. Bind its path, source and full SHA to its computed SHA-256. Recompute after transfer and verify the supplied copy against an independently retained trusted build record. The local build can supply this positive case. With the same filename, separately reject a wrong revision with matching digest, a wrong digest with matching revision, and missing or incorrect source or provenance. Withhold installation and offer a local build → `I1/build.txt` for the build log and artifact record, `I1/provenance.txt` for expected and observed values, the verified transfer and each rejection before pip install.
 
-### I2 — Demonstrate the documented paths end to end
+### I2 — Verify isolation and both complete trial histories
 
-- C4 (UC-3, EM pending PM): For both paths independently, use real rootless Podman and btrfs. Require successful doctor output, then run one documented Harbor task with an approved Chat Completions endpoint. List a captured step, resume it and export the child with its parent prefix. Record the task revision, redacted commands, exit codes, trial IDs, chosen step and matching exported lineage. A skip, stub or import alone cannot pass → test: missing, I2 two clean-run transcripts and linked trajectory checks.
+- C3 (UC-2): Install the verified wheel with dependencies in a fresh Python 3.12+ environment outside the tree. Exclude the source checkout, its environment, editable installs, PYTHONPATH and Go throughout installation and use. Verify environment-local Python, pip, sprout, harbor and `sprout.__file__`, Harbor 0.22.0, both plugin imports and all six help entries → `I2/wheel/install.txt` with environment, install, import and help output, plus a separate passing `tests/packaging/test_wheel.py::test_wheel_full_pip_install_with_dependencies_runs_sprout_doctor_without_go`. The slow test builds its own artifact and restricts PATH after installation. Record its exit code, counts and skips. A skip leaves C3 open.
+- C4 (UC-3): Independently complete the procedure below in the fresh source and wheel environments, using distinct trials and outputs → `I2/source/run.txt`, `I2/source/lineage.jsonl`, `I2/wheel/run.txt` and `I2/wheel/lineage.jsonl`. Each transcript must link the snapshot listing, redacted journal excerpts and row comparison for that path.
+
+**C4 comparison for each path (Engineer)**
+
+1. Verify real rootless Podman and the btrfs mount separately. Require doctor exit 0, Podman and store OK, and record keyring warnings. Record task source and revision, prebuilt image identity, model and SDK version. Run a network-enabled OpenHands trial with snapshots, SDK access and an approved Chat Completions endpoint.
+2. Record parent directory P and run ID. Choose a non-final SPROUT step k from the listing with `captured=true` and `resumable=true`. Save snapshot ID S. Resume at k and export the distinct reported child C while both journals remain available. Match the child's `fork.origin` source trial, run ID, step and snapshot to P, its ID, k and S. Check the agent receipt if available.
+3. Locally compare every 12-field export row in order with `gateway.raw` events from P through k followed by C from k+1. Preserve retries within each step. Require steps 1 through k, no later parent rows and at least one new child call. Compare resolved trial paths, run IDs, steps, status, HTTP status, requests and responses. Match each snapshot to its own checkpoint. Parent rows have `from_parent=true` and step k carries S. Child rows have `from_parent=false`, the child run ID, `parent=P`, `parent_run_id` equal to P's run ID and `source_step=k`.
+4. Keep raw payloads private. Record redacted commands, exit codes, consistent aliases, fork metadata, row counts, ordered steps, IDs and payload equality results. Omit secrets, sensitive endpoint details and raw prompts and responses. Stop the affected walkthrough on a failed prerequisite, command, trial, capture or comparison and retain failure evidence. Both paths need traceable lineage. An existing test, stub, import, doctor result or export file alone cannot close C4.
