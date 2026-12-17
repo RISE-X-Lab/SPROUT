@@ -21,6 +21,7 @@ from typing import Any
 _PERSISTENCE_ENV = "SPROUT_PERSISTENCE_DIR"
 _RESUME_ENV = "SPROUT_RESUME_MODE"
 _MESSAGE_FILE_ENV = "SPROUT_RESUME_MESSAGE_FILE"
+_EXTRA_STEPS_ON_EXHAUSTED_RESUME = 5
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -85,6 +86,9 @@ def _install_hooks(agent: Any, *, format_error: Any, interrupt_flow: Any) -> Non
         if agent.messages and agent.messages[-1].get("role") == "exit":
             agent.save(agent.config.output_path)
             return agent.messages[-1].get("extra", {})
+
+        if 0 < agent.config.step_limit <= agent.n_calls:
+            agent.config.step_limit = agent.n_calls + _EXTRA_STEPS_ON_EXHAUSTED_RESUME
 
         while True:
             try:

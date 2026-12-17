@@ -1,0 +1,194 @@
+1b4effca36b16425394dc71497e11c6938389776
+ADR-0018 Verification commands (real outputs on code commit above)
+
+1. ./gate/run.sh
+$ ./gate/run.sh
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 45 source files
+gate: pass  gate/checks/type_hints.py
+[exit code: 0]
+
+2. python3 -m pytest -q -m 'not slow'
+$ python3 -m pytest -q -m 'not slow'
+........................................................................ [  9%]
+........................................................................ [ 19%]
+........................................................................ [ 29%]
+........................................................................ [ 39%]
+........................................................................ [ 49%]
+........................................................................ [ 58%]
+........................................................................ [ 68%]
+........................................................................ [ 78%]
+........................................................................ [ 88%]
+........................................................................ [ 98%]
+.............                                                            [100%]
+=============================== warnings summary ===============================
+tests/api/test_resume_errors.py: 12 warnings
+tests/harbor/test_mini_swe_agent.py: 33 warnings
+tests/harbor/test_openhands.py: 31 warnings
+  <venv>/lib/python3.13/site-packages/harbor/trial/trial.py:848: DeprecationWarning: Task.checksum will be deprecated soon. Use TrialLock.task.digest from the trial lock when you need the task content hash.
+    task_checksum=self.task.checksum,
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+733 passed, 89 deselected, 76 warnings in 174.26s (0:02:54)
+[exit code: 0]
+
+3. python3 ops/contracts/ci_check.py --slot harbor
+$ python3 ops/contracts/ci_check.py --slot harbor
+
+== harbor ==
+  ok      harbor == 0.22.0
+  ok      harbor.cli.utils exports parse_kwargs
+  ok      harbor.trial.trial.Trial
+  ok      harbor.trial.trial.Trial.create
+  ok      harbor.trial.trial.Trial.run
+  ok      harbor.environments.base.BaseEnvironment
+  ok      harbor.environments.base.BaseEnvironment.start
+  ok      harbor.environments.base.BaseEnvironment.stop
+  ok      harbor.environments.base.BaseEnvironment.exec
+  ok      harbor.environments.base.BaseEnvironment.upload_file
+  ok      harbor.environments.base.BaseEnvironment.upload_dir
+  ok      harbor.environments.base.BaseEnvironment.download_file
+  ok      harbor.environments.base.BaseEnvironment.download_dir
+  ok      harbor.environments.base.BaseEnvironment._apply_network_policy
+  ok      harbor.environments.base.BaseEnvironment.type
+  ok      harbor.environments.base.BaseEnvironment.capabilities
+  ok      harbor.environments.base.BaseEnvironment.resource_capabilities
+  ok      harbor.environments.base.BaseEnvironment.scoped_exec_env
+  ok      harbor.environments.base.BaseEnvironment.with_default_user
+  ok      harbor.environments.base.BaseEnvironment.download_dir_with_exclusions
+  ok      harbor.environments.base.BaseEnvironment._merge_env
+  ok      harbor.environments.base.BaseEnvironment._resolve_user
+  ok      harbor.environments.base.BaseEnvironment._mount_targets
+  ok      harbor.environments.base.BaseEnvironment._ensure_dirs_command
+  ok      harbor.environments.base.BaseEnvironment._upload_environment_dir_after_start
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.name
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.setup
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.install
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.run
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.version
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.extra_env
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK._get_env
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.populate_context_post_run
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.name
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.setup
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.install
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.run
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.version
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.extra_env
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.model_connection
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.exec_as_agent
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent._get_env
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.populate_context_post_run
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.get_version_command
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.parse_version
+  ok      harbor.agents.model_connection.ResolvedModelConnection
+  ok      harbor.agents.model_connection.ResolvedModelConnection field provider
+  ok      harbor.agents.model_connection.ResolvedModelConnection field api_key
+  ok      harbor.agents.model_connection.ResolvedModelConnection field base_url
+  ok      harbor.agents.model_connection.ResolvedModelConnection field configured_base_url
+  ok      harbor.agents.model_connection.ResolvedModelConnection field env
+  ok      harbor.models.trial.config.TrialConfig
+  ok      harbor.models.trial.config.TrialConfig.model_validate
+  ok      harbor.models.trial.config.TrialConfig field task
+  ok      harbor.models.trial.config.TrialConfig field trial_name
+  ok      harbor.models.trial.config.TrialConfig field trials_dir
+  ok      harbor.models.trial.config.TrialConfig field timeout_multiplier
+  ok      harbor.models.trial.config.TrialConfig field agent
+  ok      harbor.models.trial.config.TrialConfig field environment
+  ok      harbor.models.trial.config.TrialConfig field job_id
+  ok      harbor.models.trial.config.TaskConfig
+  ok      harbor.models.trial.config.TaskConfig field path
+  ok      harbor.models.trial.config.AgentConfig
+  ok      harbor.models.trial.config.AgentConfig field name
+  ok      harbor.models.trial.config.AgentConfig field import_path
+  ok      harbor.models.trial.config.AgentConfig field model_name
+  ok      harbor.models.trial.config.AgentConfig field kwargs
+  ok      harbor.models.trial.config.AgentConfig field env
+  ok      harbor.models.trial.config.EnvironmentConfig
+  ok      harbor.models.trial.config.EnvironmentConfig field type
+  ok      harbor.models.trial.config.EnvironmentConfig field import_path
+  ok      harbor.models.trial.config.EnvironmentConfig field delete
+  ok      harbor.models.trial.config.EnvironmentConfig field kwargs
+  ok      harbor.models.trial.result.TrialResult
+  ok      harbor.models.trial.result.TrialResult field trial_name
+  ok      harbor.models.trial.result.TrialResult field task_name
+  ok      harbor.models.trial.result.TrialResult field verifier_result
+  ok      harbor.models.trial.result.TrialResult field exception_info
+  ok      harbor.models.trial.result.TrialResult field started_at
+  ok      harbor.models.trial.result.TrialResult field finished_at
+  ok      harbor.models.trial.result.ExceptionInfo
+  ok      harbor.models.trial.result.ExceptionInfo field exception_type
+  ok      harbor.models.trial.result.ExceptionInfo field exception_message
+  ok      harbor.models.verifier.result.VerifierResult
+  ok      harbor.models.verifier.result.VerifierResult field rewards
+  ok      harbor.models.task.task.Task
+  ok      harbor.models.task.paths.TaskPaths
+  ok      harbor.models.task.paths.TaskPaths.has_configured_steps
+  ok      harbor.environments.capabilities.EnvironmentCapabilities
+  ok      harbor.environments.capabilities.EnvironmentCapabilities field disable_internet
+  ok      harbor.environments.capabilities.EnvironmentCapabilities field dynamic_network_policy
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities field cpu_limit
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities field memory_limit
+  ok      harbor.models.task.config.VerifierConfig
+  ok      harbor.models.task.config.VerifierConfig field environment_mode
+  ok      harbor.models.task.config.VerifierConfig field environment
+  ok      harbor.models.task.config.VerifierConfig field collect
+
+100 checks, 0 failures, 0 skipped
+[exit code: 0]
+
+4. python3 -m pytest tests/harbor/test_openhands.py -q -m 'not slow'
+$ python3 -m pytest tests/harbor/test_openhands.py -q -m 'not slow'
+..................................................................       [100%]
+=============================== warnings summary ===============================
+tests/harbor/test_openhands.py: 31 warnings
+  <venv>/lib/python3.13/site-packages/harbor/trial/trial.py:848: DeprecationWarning: Task.checksum will be deprecated soon. Use TrialLock.task.digest from the trial lock when you need the task content hash.
+    task_checksum=self.task.checksum,
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+66 passed, 18 deselected, 31 warnings in 26.59s
+[exit code: 0]
+
+5. git diff origin/refactor...HEAD -- src/sprout/harbor/openhands.py src/sprout/harbor/openhands_runner.py tests/harbor/test_openhands.py
+$ git diff origin/refactor...HEAD -- src/sprout/harbor/openhands.py src/sprout/harbor/openhands_runner.py tests/harbor/test_openhands.py
+(empty output)
+[exit code: 0]
+
+6. python3 -m pytest tests/harbor/test_mini_swe_agent.py -m slow -v
+$ python3 -m pytest tests/harbor/test_mini_swe_agent.py -m slow -v
+============================= test session starts ==============================
+platform linux -- Python 3.13.13, pytest-9.2.0, pluggy-1.7.0 -- <venv>/bin/python3
+cachedir: .pytest_cache
+rootdir: <repo>
+configfile: pyproject.toml
+plugins: platformdirs-4.14.10, anyio-4.16.0
+collecting ... 
+collected 70 items / 61 deselected / 9 selected                                
+
+tests/harbor/test_mini_swe_agent.py::test_each_step_is_captured_with_saved_state_and_sprout_snapshots_lists_it PASSED [ 11%]
+tests/harbor/test_mini_swe_agent.py::test_snapshots_false_completes_with_zero_snapshots_and_sprout_snapshots_reports_none PASSED [ 22%]
+tests/harbor/test_mini_swe_agent.py::test_resume_from_step_2_sends_identical_request_3_and_does_not_rerun_earlier_steps PASSED [ 33%]
+tests/harbor/test_mini_swe_agent.py::test_resume_with_user_message_delivers_exact_bytes_at_step_2_and_wakes_final_step PASSED [ 44%]
+tests/harbor/test_mini_swe_agent.py::test_resume_with_inserted_assistant_bash_tool_call_runs_it_as_step_3 PASSED [ 55%]
+tests/harbor/test_mini_swe_agent.py::test_resume_with_text_only_assistant_message_triggers_format_error_and_continues PASSED [ 66%]
+tests/harbor/test_mini_swe_agent.py::test_resume_from_final_step_with_assistant_message_fails PASSED [ 77%]
+tests/harbor/test_mini_swe_agent.py::test_version_override_replaces_preinstalled_prefix_matching_version PASSED [ 88%]
+tests/harbor/test_mini_swe_agent.py::test_resume_with_user_message_after_used_up_step_limit_runs_at_most_5_more_steps PASSED [100%]
+
+=============================== warnings summary ===============================
+tests/harbor/test_mini_swe_agent.py::test_version_override_replaces_preinstalled_prefix_matching_version
+tests/harbor/test_mini_swe_agent.py::test_resume_with_user_message_after_used_up_step_limit_runs_at_most_5_more_steps
+  <venv>/lib/python3.13/site-packages/harbor/trial/trial.py:848: DeprecationWarning: Task.checksum will be deprecated soon. Use TrialLock.task.digest from the trial lock when you need the task content hash.
+    task_checksum=self.task.checksum,
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========== 9 passed, 61 deselected, 2 warnings in 276.53s (0:04:36) ===========
+[exit code: 0]

@@ -194,9 +194,11 @@ starts and before OpenHands is installed:
   Sprout extracts `"content"` unchanged (no strip, no second JSON parse) and uploads only its
   UTF-8 bytes into the sandbox. The agent adds that turn once as one user message directly after
   the history of step k, and can wake a conversation that was finished at its final step (inherited
-  `step_limit`/`cost_limit` still apply; for `SproutMiniSweAgent`, if limits are already exhausted
-  so zero model requests are sent and the message is not delivered, the trial fails without running
-  the verifier). When
+  `step_limit`/`cost_limit` still apply; for `SproutMiniSweAgent`, if `step_limit` is already
+  exhausted when a resume starts, it is raised to `n_calls + 5` and recorded in
+  `mini-swe-agent.trajectory.json`; if `cost_limit` is already exhausted so zero model requests are
+  sent and the user message is not delivered, the trial fails with `ValueError` without running the
+  verifier). When
   `"content"` contains any visible character, the entire text (including leading/trailing
   whitespace and `\r\n`) reaches the model unchanged; when `"content"` contains only whitespace,
   Sprout still uploads the original bytes and OpenHands saves them in the user event, but

@@ -877,8 +877,21 @@ class _FakeInterrupt(Exception):
 
 
 class _FakeMiniAgent:
-    def __init__(self, output_path: Path, step_actions: list[Any], max_fmt_errors: int = 3) -> None:
-        self.config = SimpleNamespace(output_path=output_path, max_consecutive_format_errors=max_fmt_errors)
+    def __init__(
+        self,
+        output_path: Path,
+        step_actions: list[Any],
+        max_fmt_errors: int = 3,
+        *,
+        step_limit: int = 0,
+        cost_limit: float = 0.0,
+    ) -> None:
+        self.config = SimpleNamespace(
+            output_path=output_path,
+            max_consecutive_format_errors=max_fmt_errors,
+            step_limit=step_limit,
+            cost_limit=cost_limit,
+        )
         self.messages: list[dict[str, Any]] = []
         self.cost = 0.0
         self.n_calls = 0
@@ -895,7 +908,15 @@ class _FakeMiniAgent:
         self.saves += 1
         data = {
             "messages": list(self.messages),
-            "info": {"model_stats": {"instance_cost": self.cost, "api_calls": self.n_calls}},
+            "info": {
+                "model_stats": {"instance_cost": self.cost, "api_calls": self.n_calls},
+                "config": {
+                    "agent": {
+                        "step_limit": self.config.step_limit,
+                        "cost_limit": self.config.cost_limit,
+                    }
+                },
+            },
         }
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1026,6 +1047,195 @@ def test_runner_exits_with_zero_steps_on_ended_state_and_handles_repeated_format
     extra = fmt_agent.run()
     assert fmt_agent.steps_called == 3
     assert extra == {"exit_status": "RepeatedFormatError", "submission": ""}
+
+
+def _limit_checked_step(agent: _FakeMiniAgent) -> None:
+    """Mirror ``DefaultAgent.query`` limit checks and pre-request ``n_calls`` increment."""
+    if 0 < agent.config.step_limit <= agent.n_calls or 0 < agent.config.cost_limit <= agent.cost:
+        raise _FakeInterrupt(
+            [
+                {
+                    "role": "exit",
+                    "content": "LimitsExceeded",
+                    "extra": {"exit_status": "LimitsExceeded", "submission": ""},
+                }
+            ]
+        )
+    agent.n_calls += 1
+    agent.add_messages(
+        {"role": "assistant", "content": f"step-{agent.n_calls}"},
+        {"role": "tool", "tool_call_id": f"c-{agent.n_calls}", "content": "ok"},
+    )
+
+
+def _write_fake_state(
+    persist: Path,
+    *,
+    messages: list[dict[str, Any]],
+    api_calls: int,
+    instance_cost: float = 0.0,
+) -> None:
+    persist.mkdir(parents=True, exist_ok=True)
+    (persist / "state.json").write_text(
+        json.dumps(
+            {
+                "trajectory": {
+                    "messages": messages,
+                    "info": {
+                        "model_stats": {"instance_cost": instance_cost, "api_calls": api_calls},
+                    },
+                },
+                "n_consecutive_format_errors": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_runner_raises_used_up_step_limit_by_5_and_keeps_other_limits(tmp_path, monkeypatch):
+    """ADR-0018 C2 (fast): used-up step_limit becomes n_calls + 5; other limits stay unchanged."""
+    persist = tmp_path / "persist"
+    staged = tmp_path / "resume_message.txt"
+    staged.write_bytes(b"Try one more fix.")
+    monkeypatch.setenv("SPROUT_PERSISTENCE_DIR", str(persist))
+    monkeypatch.setenv("SPROUT_RESUME_MODE", "1")
+    monkeypatch.setenv("SPROUT_RESUME_MESSAGE_FILE", str(staged))
+
+    # (1) Used-up step_limit (2 of 2) with user message -> 7, runs 5 requests, saves step_limit 7.
+    for exit_status in ("LimitsExceeded", "Submitted"):
+        _write_fake_state(
+            persist,
+            messages=[
+                {"role": "tool", "tool_call_id": "c2", "content": "obs"},
+                {"role": "exit", "content": exit_status, "extra": {"exit_status": exit_status}},
+            ],
+            api_calls=2,
+        )
+        traj_path = tmp_path / f"traj-{exit_status}.json"
+        agent = _FakeMiniAgent(traj_path, [_limit_checked_step] * 6, step_limit=2)
+        mini_swe_agent_runner._install_hooks(
+            agent, format_error=_FakeFormatError, interrupt_flow=_FakeInterrupt
+        )
+        extra = agent.run()
+        assert agent.config.step_limit == 7
+        assert agent.n_calls == 7
+        assert agent.steps_called == 6
+        assert extra == {"exit_status": "LimitsExceeded", "submission": ""}
+        saved_traj = json.loads(traj_path.read_text(encoding="utf-8"))
+        assert saved_traj["info"]["config"]["agent"]["step_limit"] == 7
+        assert saved_traj["info"]["model_stats"]["api_calls"] == 7
+
+    # (2) Remaining budget (1 of 2) -> stays 2 and sends 1 request before LimitsExceeded.
+    _write_fake_state(
+        persist,
+        messages=[{"role": "tool", "tool_call_id": "c1", "content": "obs"}],
+        api_calls=1,
+    )
+    remaining_agent = _FakeMiniAgent(tmp_path / "traj-rem.json", [_limit_checked_step] * 2, step_limit=2)
+    mini_swe_agent_runner._install_hooks(
+        remaining_agent, format_error=_FakeFormatError, interrupt_flow=_FakeInterrupt
+    )
+    extra = remaining_agent.run()
+    assert remaining_agent.config.step_limit == 2
+    assert remaining_agent.n_calls == 2
+    assert extra == {"exit_status": "LimitsExceeded", "submission": ""}
+
+    # (3) Disabled limit (step_limit == 0) -> stays 0.
+    _write_fake_state(
+        persist,
+        messages=[{"role": "tool", "tool_call_id": "c2", "content": "obs"}],
+        api_calls=2,
+    )
+
+    def submit_step(a: _FakeMiniAgent) -> None:
+        _limit_checked_step(a)
+        a.add_messages({"role": "exit", "content": "done", "extra": {"exit_status": "Submitted"}})
+
+    unlimited_agent = _FakeMiniAgent(tmp_path / "traj-zero.json", [submit_step], step_limit=0)
+    mini_swe_agent_runner._install_hooks(
+        unlimited_agent, format_error=_FakeFormatError, interrupt_flow=_FakeInterrupt
+    )
+    extra = unlimited_agent.run()
+    assert unlimited_agent.config.step_limit == 0
+    assert unlimited_agent.n_calls == 3
+    assert extra == {"exit_status": "Submitted"}
+
+    # (4) Ended state at n_calls == step_limit with no user message -> 0 steps and limit unchanged (C5).
+    monkeypatch.delenv("SPROUT_RESUME_MESSAGE_FILE", raising=False)
+    _write_fake_state(
+        persist,
+        messages=[{"role": "exit", "content": "LimitsExceeded", "extra": {"exit_status": "LimitsExceeded"}}],
+        api_calls=2,
+    )
+    ended_traj = tmp_path / "traj-ended.json"
+    ended_agent = _FakeMiniAgent(ended_traj, [], step_limit=2)
+    mini_swe_agent_runner._install_hooks(
+        ended_agent, format_error=_FakeFormatError, interrupt_flow=_FakeInterrupt
+    )
+    assert ended_agent.run() == {"exit_status": "LimitsExceeded"}
+    assert ended_agent.config.step_limit == 2
+    assert ended_agent.steps_called == 0
+    assert json.loads(ended_traj.read_text(encoding="utf-8"))["info"]["config"]["agent"]["step_limit"] == 2
+
+
+def test_runner_keeps_used_up_cost_limit(tmp_path, monkeypatch):
+    """ADR-0018 C3 (D4, fast): used-up cost_limit stays unchanged and sends 0 requests even with user msg."""
+    persist = tmp_path / "persist"
+    staged = tmp_path / "resume_message.txt"
+    staged.write_bytes(b"Continue.")
+    monkeypatch.setenv("SPROUT_PERSISTENCE_DIR", str(persist))
+    monkeypatch.setenv("SPROUT_RESUME_MODE", "1")
+    monkeypatch.setenv("SPROUT_RESUME_MESSAGE_FILE", str(staged))
+
+    for step_limit in (0, 2):
+        _write_fake_state(
+            persist,
+            messages=[
+                {"role": "tool", "tool_call_id": "c2", "content": "obs"},
+                {"role": "exit", "content": "LimitsExceeded", "extra": {"exit_status": "LimitsExceeded"}},
+            ],
+            api_calls=2,
+            instance_cost=1.0,
+        )
+        agent = _FakeMiniAgent(
+            tmp_path / f"traj-cost-{step_limit}.json",
+            [_limit_checked_step],
+            step_limit=step_limit,
+            cost_limit=1.0,
+        )
+        mini_swe_agent_runner._install_hooks(
+            agent, format_error=_FakeFormatError, interrupt_flow=_FakeInterrupt
+        )
+        extra = agent.run()
+        assert agent.config.cost_limit == 1.0
+        assert agent.n_calls == 2
+        assert agent.steps_called == 1
+        assert extra == {"exit_status": "LimitsExceeded", "submission": ""}
+
+
+def test_runner_direct_resume_past_inherited_step_limit_runs_at_most_5_steps(tmp_path, monkeypatch):
+    """ADR-0018 C4 (D3 ii, fast): non-ended resume past inherited step_limit (5 > 2) becomes 10, runs 5."""
+    persist = tmp_path / "persist"
+    monkeypatch.setenv("SPROUT_PERSISTENCE_DIR", str(persist))
+    monkeypatch.setenv("SPROUT_RESUME_MODE", "1")
+    monkeypatch.delenv("SPROUT_RESUME_MESSAGE_FILE", raising=False)
+
+    _write_fake_state(
+        persist,
+        messages=[{"role": "tool", "tool_call_id": "c5", "content": "obs"}],
+        api_calls=5,
+    )
+    traj_path = tmp_path / "traj-chain.json"
+    agent = _FakeMiniAgent(traj_path, [_limit_checked_step] * 6, step_limit=2)
+    mini_swe_agent_runner._install_hooks(agent, format_error=_FakeFormatError, interrupt_flow=_FakeInterrupt)
+    extra = agent.run()
+    assert agent.config.step_limit == 10
+    assert agent.n_calls == 10
+    assert agent.steps_called == 6
+    assert extra == {"exit_status": "LimitsExceeded", "submission": ""}
+    saved_traj = json.loads(traj_path.read_text(encoding="utf-8"))
+    assert saved_traj["info"]["config"]["agent"]["step_limit"] == 10
+    assert saved_traj["info"]["model_stats"]["api_calls"] == 10
 
 
 # --- Live Podman + btrfs + real mini-swe-agent==2.4.6 slow tests (ADR-0014 C5–C9) ---
@@ -1609,65 +1819,169 @@ def test_version_override_replaces_preinstalled_prefix_matching_version(live_sto
 
 
 @pytest.mark.slow
-def test_resume_with_user_message_fails_when_step_limit_exhausted(live_store: Path, tmp_path: Path):
-    """ADR-0014 C8 regression (slow): user wake after exhausted step_limit fails with ValueError, no score."""
-    replies = [
-        _bash_reply("true", ids=("lim-1",)),
-        _bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", ids=("lim-2",)),
-        _bash_reply("mkdir -p /app && printf 'ready\\n' > /app/answer.txt", ids=("lim-3",)),
-        _bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", ids=("lim-4",)),
+def test_resume_with_user_message_after_used_up_step_limit_runs_at_most_5_more_steps(
+    live_store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """ADR-0018 C1 / UC-1 (slow): user resume after used-up step_limit=2 relaxes to 7 and runs <= 5 steps."""
+    trials_dir = tmp_path / "trials"
+    source_replies = [
+        _bash_reply("echo step-1 >> log.txt", ids=("lim-1",)),
+        _bash_reply("echo step-2 >> log.txt", ids=("lim-2",)),
     ]
+    capped_replies = [
+        _bash_reply("mkdir -p /app && printf 'ready\\n' > /app/answer.txt", ids=("cap-3",)),
+        *[_bash_reply(f"echo extra-{n} >> log.txt", ids=(f"cap-{n}",)) for n in range(4, 10)],
+    ]
+    early_replies = [
+        _bash_reply("mkdir -p /app && printf 'ready\\n' > /app/answer.txt", ids=("sub-3",)),
+        _bash_reply("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", ids=("sub-4",)),
+    ]
+    msg_file = tmp_path / "user.json"
+    msg_file.write_text(json.dumps({"role": "user", "content": LIVE_USER_WAKE_SAMPLE}), encoding="utf-8")
 
-    async def exercise() -> tuple[sprout.TrialRun, sprout.TrialRun, int, int, str]:
-        with chat_server(replies) as model:
-            env = {"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": model.url + "/v1"}
-            src = await sprout.run(
+    with chat_server(source_replies) as src_model:
+        monkeypatch.setenv("OPENAI_API_KEY", LIVE_PROVIDER_KEY)
+        monkeypatch.setenv("OPENAI_BASE_URL", src_model.url + "/v1")
+        src = asyncio.run(
+            sprout.run(
                 HARBOR_SHELL_TASK,
                 agent="mini-swe-agent",
                 model="openai/scripted",
-                agent_env=env,
                 agent_kwargs={"config": {"agent": {"step_limit": 2}}},
                 store=live_store,
-                trials_dir=tmp_path / "trials",
+                trials_dir=trials_dir,
                 trial_name="step-limit-source",
             )
-            try:
-                msg = tmp_path / "user.json"
-                msg.write_text(json.dumps({"role": "user", "content": "Fix the answer."}), encoding="utf-8")
-                before = len(model.requests)
-                fork = await sprout.resume(
-                    src.trial_dir,
-                    step=2,
-                    message_file=msg,
-                    agent_env=env,
-                    store=live_store,
-                    trials_dir=tmp_path / "trials",
-                    trial_name="step-limit-retry",
-                )
-                try:
-                    traj = json.loads(
-                        (fork.trial_dir / "agent" / "mini-swe-agent.trajectory.json").read_text(
-                            encoding="utf-8"
-                        )
-                    )
-                    exit_status = traj["info"]["exit_status"]
-                    return src, fork, before, len(model.requests) - before, exit_status
-                finally:
-                    await sprout.sweep(fork.trial_dir, store=live_store)
-            finally:
-                await sprout.sweep(src.trial_dir, store=live_store)
+        )
+    try:
+        assert src.ok and len(src_model.requests) == 2
+        src_traj = json.loads(
+            (src.trial_dir / "agent" / "mini-swe-agent.trajectory.json").read_text(encoding="utf-8")
+        )
+        assert src_traj["info"]["exit_status"] == "LimitsExceeded"
+        assert src_traj["info"]["model_stats"]["api_calls"] == 2
+        src_checkpoints = [
+            r
+            for r in read_journal(src.trial_dir / "agent" / "trajectory.jsonl")
+            if r["type"] == "checkpoint.captured"
+        ]
+        [step2_snap_id] = [c["snapshot_id"] for c in src_checkpoints if c["step"] == 2]
+        step2_snap = live_store / "snapshots" / step2_snap_id
+        assert _snapshot_ro(step2_snap) == "ro=true"
+        step2_before = _snapshot_digest(step2_snap)
 
-    src, fork, src_calls, resume_calls, exit_status = asyncio.run(exercise())
-    assert src.ok and src_calls == 2
-    assert resume_calls == 0
-    assert exit_status == "LimitsExceeded"
-    assert not fork.ok
-    assert fork.exception_type == "ValueError"
-    assert "not delivered" in (fork.exception_message or "")
-    assert fork.reward is None
-    result = json.loads((fork.trial_dir / "result.json").read_text(encoding="utf-8"))
-    assert result["verifier_result"] is None
-    records = read_journal(fork.trial_dir / "agent" / "trajectory.jsonl")
-    assert [r for r in records if r["type"] in ("gateway.request", "checkpoint.captured")] == []
-    finished = [r for r in records if r["type"] == "run.finished"]
-    assert len(finished) == 1 and finished[0]["status"] == "failed"
+        # (1) Resume with 7 available replies -> capped at 5 requests (step_limit 7), verifier runs.
+        with chat_server(capped_replies) as capped_model:
+            capped_cli = _run_sprout_cli(
+                [
+                    "resume",
+                    str(src.trial_dir),
+                    "--step",
+                    "2",
+                    "--message-file",
+                    str(msg_file),
+                    "--store",
+                    str(live_store),
+                    "--trials-dir",
+                    str(trials_dir),
+                    "--trial-name",
+                    "step-limit-capped",
+                ],
+                cwd=tmp_path,
+                extra_env={"OPENAI_API_KEY": LIVE_PROVIDER_KEY, "OPENAI_BASE_URL": capped_model.url + "/v1"},
+            )
+        capped_dir = trials_dir / "step-limit-capped"
+        try:
+            assert capped_cli.returncode == 0, capped_cli.stdout + capped_cli.stderr
+            assert len(capped_model.requests) == 5
+            first_msgs = capped_model.requests[0]["messages"]
+            assert [m for m in first_msgs if m.get("role") == "exit"] == []
+            assert [
+                m for m in first_msgs if m.get("role") == "user" and m.get("content") == LIVE_USER_WAKE_SAMPLE
+            ] == [{"role": "user", "content": LIVE_USER_WAKE_SAMPLE}]
+            assert first_msgs[-2]["role"] == "tool"
+            assert first_msgs[-1] == {"role": "user", "content": LIVE_USER_WAKE_SAMPLE}
+
+            capped_traj = json.loads(
+                (capped_dir / "agent" / "mini-swe-agent.trajectory.json").read_text(encoding="utf-8")
+            )
+            assert capped_traj["info"]["config"]["agent"]["step_limit"] == 7
+            assert capped_traj["info"]["model_stats"]["api_calls"] == 7
+            assert capped_traj["info"]["exit_status"] == "LimitsExceeded"
+            assert capped_traj["messages"][-1]["role"] == "exit"
+
+            capped_result = json.loads((capped_dir / "result.json").read_text(encoding="utf-8"))
+            assert capped_result["exception_info"] is None
+            assert capped_result["verifier_result"] is not None
+            assert capped_result["verifier_result"]["rewards"]["reward"] == 1.0
+            capped_records = read_journal(capped_dir / "agent" / "trajectory.jsonl")
+            assert len([r for r in capped_records if r["type"] == "gateway.request"]) == 5
+            assert (
+                capped_records[-1]["type"] == "run.finished" and capped_records[-1]["status"] == "completed"
+            )
+            assert _snapshot_ro(step2_snap) == "ro=true"
+            assert _snapshot_digest(step2_snap) == step2_before
+
+            # (2) Second resume from the same step-2 snapshot that submits early (2 requests <= 5).
+            with chat_server(early_replies) as early_model:
+                early_cli = _run_sprout_cli(
+                    [
+                        "resume",
+                        str(src.trial_dir),
+                        "--step",
+                        "2",
+                        "--message-file",
+                        str(msg_file),
+                        "--store",
+                        str(live_store),
+                        "--trials-dir",
+                        str(trials_dir),
+                        "--trial-name",
+                        "step-limit-submitted",
+                    ],
+                    cwd=tmp_path,
+                    extra_env={
+                        "OPENAI_API_KEY": LIVE_PROVIDER_KEY,
+                        "OPENAI_BASE_URL": early_model.url + "/v1",
+                    },
+                )
+            early_dir = trials_dir / "step-limit-submitted"
+            try:
+                assert early_cli.returncode == 0, early_cli.stdout + early_cli.stderr
+                assert len(early_model.requests) == 2
+                early_first = early_model.requests[0]["messages"]
+                assert early_first[-2]["role"] == "tool"
+                assert early_first[-1] == {"role": "user", "content": LIVE_USER_WAKE_SAMPLE}
+                assert [
+                    m
+                    for m in early_first
+                    if m.get("role") == "user" and m.get("content") == LIVE_USER_WAKE_SAMPLE
+                ] == [{"role": "user", "content": LIVE_USER_WAKE_SAMPLE}]
+
+                early_traj = json.loads(
+                    (early_dir / "agent" / "mini-swe-agent.trajectory.json").read_text(encoding="utf-8")
+                )
+                assert early_traj["info"]["config"]["agent"]["step_limit"] == 7
+                assert early_traj["info"]["model_stats"]["api_calls"] == 4
+                assert early_traj["info"]["exit_status"] == "Submitted"
+                assert early_traj["messages"][-1]["role"] == "exit"
+
+                early_result = json.loads((early_dir / "result.json").read_text(encoding="utf-8"))
+                assert early_result["exception_info"] is None
+                assert early_result["verifier_result"] is not None
+                assert early_result["verifier_result"]["rewards"]["reward"] == 1.0
+                early_records = read_journal(early_dir / "agent" / "trajectory.jsonl")
+                assert len([r for r in early_records if r["type"] == "gateway.request"]) == 2
+                assert (
+                    early_records[-1]["type"] == "run.finished" and early_records[-1]["status"] == "completed"
+                )
+                assert _snapshot_ro(step2_snap) == "ro=true"
+                assert _snapshot_digest(step2_snap) == step2_before
+            finally:
+                if early_dir.exists():
+                    asyncio.run(sprout.sweep(early_dir, store=live_store))
+        finally:
+            if capped_dir.exists():
+                asyncio.run(sprout.sweep(capped_dir, store=live_store))
+    finally:
+        asyncio.run(sprout.sweep(src.trial_dir, store=live_store))
