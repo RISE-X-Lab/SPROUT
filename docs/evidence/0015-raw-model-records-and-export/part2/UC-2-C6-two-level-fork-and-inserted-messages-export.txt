@@ -1,5 +1,5 @@
-Code commit: 7d017a963e36e13988828ebeacb19a1efdbfef89
-Use case / Constraint: ADR-0015 UC-2 (C6, E17) — recursive two-level fork export (T0 -> T1 at step 2 with inserted assistant message -> T2 at step 3 with inserted user message), marking trial/parent/parent_run_id/source_step/from_parent on all 12-key rows, and exit-2 refusal on missing parent
+Code commit: 7e911ca2135316233dcc4030b45169d50fb3a060
+Use case / Constraint: ADR-0015 UC-2 (C6, E17) — recursive two-level fork export (T0 -> T1 at step 2 with inserted assistant message -> T2 at step 3 with inserted user message), marking trial/parent/parent_run_id/source_step/from_parent on all 12-key rows, ancestor journal overwrite refusal, and exit-2 refusal on missing parent
 
 === 1. Fork 1 (T1): resume T0 at step 2 with inserted assistant message ===
 $ sprout resume trials/oh-root --step 2 --message-file <tmp>/assistant.json --trials-dir <tmp>/trials --trial-name oh-fork1
@@ -24,12 +24,12 @@ All exported lines (12-key check & provenance):
     "keys_exact_12": true,
     "step": 1,
     "trial": "<tmp>/trials/oh-root",
-    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
     "parent": null,
     "parent_run_id": null,
     "source_step": null,
     "from_parent": true,
-    "snapshot_id": "sprout-aea321720b32-0001-step-1",
+    "snapshot_id": "sprout-a1214fcac79b-0001-step-1",
     "status": "ok",
     "http_status": 200
   },
@@ -37,12 +37,12 @@ All exported lines (12-key check & provenance):
     "keys_exact_12": true,
     "step": 2,
     "trial": "<tmp>/trials/oh-root",
-    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
     "parent": null,
     "parent_run_id": null,
     "source_step": null,
     "from_parent": true,
-    "snapshot_id": "sprout-aea321720b32-0002-step-2",
+    "snapshot_id": "sprout-a1214fcac79b-0002-step-2",
     "status": "upstream_500",
     "http_status": 500
   },
@@ -50,12 +50,12 @@ All exported lines (12-key check & provenance):
     "keys_exact_12": true,
     "step": 2,
     "trial": "<tmp>/trials/oh-root",
-    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
     "parent": null,
     "parent_run_id": null,
     "source_step": null,
     "from_parent": true,
-    "snapshot_id": "sprout-aea321720b32-0002-step-2",
+    "snapshot_id": "sprout-a1214fcac79b-0002-step-2",
     "status": "ok",
     "http_status": 200
   },
@@ -63,12 +63,12 @@ All exported lines (12-key check & provenance):
     "keys_exact_12": true,
     "step": 3,
     "trial": "<tmp>/trials/oh-fork1",
-    "run_id": "0e18585dffa0402e866d4b2a3b53ac11",
+    "run_id": "ea58644cf7294f588ea516ed703b8330",
     "parent": "<tmp>/trials/oh-root",
-    "parent_run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "parent_run_id": "ad2e9655f74744feb521d6ba030b1918",
     "source_step": 2,
     "from_parent": true,
-    "snapshot_id": "sprout-4d5fb7db8811-0001-step-3",
+    "snapshot_id": "sprout-64def50c1583-0001-step-3",
     "status": "inserted",
     "http_status": 200
   },
@@ -76,9 +76,9 @@ All exported lines (12-key check & provenance):
     "keys_exact_12": true,
     "step": 4,
     "trial": "<tmp>/trials/oh-fork2",
-    "run_id": "cdaf802d059a48e196e49885ed36a00e",
+    "run_id": "3bb4287065e94effa3a178af6e7d3fcb",
     "parent": "<tmp>/trials/oh-fork1",
-    "parent_run_id": "0e18585dffa0402e866d4b2a3b53ac11",
+    "parent_run_id": "ea58644cf7294f588ea516ed703b8330",
     "source_step": 3,
     "from_parent": false,
     "snapshot_id": null,
@@ -89,9 +89,9 @@ All exported lines (12-key check & provenance):
     "keys_exact_12": true,
     "step": 5,
     "trial": "<tmp>/trials/oh-fork2",
-    "run_id": "cdaf802d059a48e196e49885ed36a00e",
+    "run_id": "3bb4287065e94effa3a178af6e7d3fcb",
     "parent": "<tmp>/trials/oh-fork1",
-    "parent_run_id": "0e18585dffa0402e866d4b2a3b53ac11",
+    "parent_run_id": "ea58644cf7294f588ea516ed703b8330",
     "source_step": 3,
     "from_parent": false,
     "snapshot_id": null,
@@ -101,9 +101,9 @@ All exported lines (12-key check & provenance):
 ]
 Inserted assistant reply at step 3 (from T1, status='inserted', 0 tokens):
 {
-  "id": "chatcmpl-sprout-32a133f465c04dfe94bb5b7fd36c2599",
+  "id": "chatcmpl-sprout-6088ae12641f4fbc9fd3021c4f0d255c",
   "object": "chat.completion",
-  "created": 1797472940,
+  "created": 1797476060,
   "model": "scripted",
   "choices": [
     {
@@ -142,12 +142,20 @@ Inserted user message delivered in step 4 request.messages[-1] (in T2):
   "role": "user"
 }
 
-=== 4. Missing parent directory fails with exit 2 and creates no output file ===
+=== 4. Refusal when output path points to an ancestor journal in the fork chain ===
+$ sprout export <tmp>/trials/oh-fork2 -o <tmp>/trials/oh-root/agent/trajectory.jsonl
+sprout export: output path must not overwrite source journal: <tmp>/trials/oh-root/agent/trajectory.jsonl
+[exit code: 2] t0_journal_unchanged=True
+$ sprout export <tmp>/trials/oh-fork2 -o <tmp>/trials/oh-fork1/agent/trajectory.jsonl
+sprout export: output path must not overwrite source journal: <tmp>/trials/oh-fork1/agent/trajectory.jsonl
+[exit code: 2] t1_journal_unchanged=True
+
+=== 5. Missing parent directory fails with exit 2 and creates no output file ===
 $ sprout export <tmp>/trials/resumed-missing-parent -o <tmp>/should-not-exist-missing-parent.jsonl
 sprout export: trial target not found: <tmp>/trials/deleted-parent
 [exit code: 2] output_exists=False
 
-=== 5. Store cleanup after all trials ===
+=== 6. Store cleanup after all trials ===
 $ sprout sweep <tmp>/trials/oh-root --yes
 <tmp>/trials/oh-root/agent/trajectory.jsonl: deleted 4, failed 0 (store: <store>)
 $ sprout sweep <tmp>/trials/oh-fork1 --yes

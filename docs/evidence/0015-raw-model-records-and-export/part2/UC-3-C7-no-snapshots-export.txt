@@ -1,4 +1,4 @@
-Code commit: 7d017a963e36e13988828ebeacb19a1efdbfef89
+Code commit: 7e911ca2135316233dcc4030b45169d50fb3a060
 Use case / Constraint: ADR-0015 UC-3 (C7) — export baseline (`snapshots=false`) and resumed leaf (`--no-snapshots`) with `snapshot_id: null` and parent-chain joining, with zero new btrfs snapshots and after parent snapshots are swept
 
 === 1. Baseline trial with --agent-kwarg snapshots=false ===
@@ -12,8 +12,8 @@ Trials directory: <tmp>/trials
 Trial completed!
 Trial name: oh-nosnap-base
 Task: shell-task
-Started: 2026-12-17 02:02:39.472180+00:00
-Finished: 2026-12-17 02:03:08.659961+00:00
+Started: 2026-12-17 02:54:38.861320+00:00
+Finished: 2026-12-17 02:55:05.600701+00:00
 Rewards: {'reward': 1.0}
 [exit code: 0]
 store snapshots before=18, after=18 (delta=0)
@@ -24,7 +24,7 @@ $ sprout export <tmp>/trials/oh-nosnap-base -o <tmp>/oh-nosnap-base.jsonl
     "keys_exact_12": true,
     "step": 1,
     "trial": "<tmp>/trials/oh-nosnap-base",
-    "run_id": "c273b5031ed34236add196aa245eda69",
+    "run_id": "77ccbf067c544a588f787b8b3255c509",
     "parent": null,
     "parent_run_id": null,
     "source_step": null,
@@ -37,7 +37,7 @@ $ sprout export <tmp>/trials/oh-nosnap-base -o <tmp>/oh-nosnap-base.jsonl
     "keys_exact_12": true,
     "step": 2,
     "trial": "<tmp>/trials/oh-nosnap-base",
-    "run_id": "c273b5031ed34236add196aa245eda69",
+    "run_id": "77ccbf067c544a588f787b8b3255c509",
     "parent": null,
     "parent_run_id": null,
     "source_step": null,
@@ -62,12 +62,12 @@ $ sprout export <tmp>/trials/oh-nosnap-leaf -o <tmp>/oh-nosnap-leaf.jsonl
     "keys_exact_12": true,
     "step": 1,
     "trial": "<tmp>/trials/oh-root",
-    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
     "parent": null,
     "parent_run_id": null,
     "source_step": null,
     "from_parent": true,
-    "snapshot_id": "sprout-aea321720b32-0001-step-1",
+    "snapshot_id": "sprout-a1214fcac79b-0001-step-1",
     "status": "ok",
     "http_status": 200
   },
@@ -75,12 +75,12 @@ $ sprout export <tmp>/trials/oh-nosnap-leaf -o <tmp>/oh-nosnap-leaf.jsonl
     "keys_exact_12": true,
     "step": 2,
     "trial": "<tmp>/trials/oh-root",
-    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
     "parent": null,
     "parent_run_id": null,
     "source_step": null,
     "from_parent": true,
-    "snapshot_id": "sprout-aea321720b32-0002-step-2",
+    "snapshot_id": "sprout-a1214fcac79b-0002-step-2",
     "status": "upstream_500",
     "http_status": 500
   },
@@ -88,12 +88,12 @@ $ sprout export <tmp>/trials/oh-nosnap-leaf -o <tmp>/oh-nosnap-leaf.jsonl
     "keys_exact_12": true,
     "step": 2,
     "trial": "<tmp>/trials/oh-root",
-    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
     "parent": null,
     "parent_run_id": null,
     "source_step": null,
     "from_parent": true,
-    "snapshot_id": "sprout-aea321720b32-0002-step-2",
+    "snapshot_id": "sprout-a1214fcac79b-0002-step-2",
     "status": "ok",
     "http_status": 200
   },
@@ -101,9 +101,9 @@ $ sprout export <tmp>/trials/oh-nosnap-leaf -o <tmp>/oh-nosnap-leaf.jsonl
     "keys_exact_12": true,
     "step": 3,
     "trial": "<tmp>/trials/oh-nosnap-leaf",
-    "run_id": "2dea0a89c9734792ab31a7646dea4a3f",
+    "run_id": "9ec5b0541cb04752aef80ea48302b215",
     "parent": "<tmp>/trials/oh-root",
-    "parent_run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "parent_run_id": "ad2e9655f74744feb521d6ba030b1918",
     "source_step": 2,
     "from_parent": false,
     "snapshot_id": null,
@@ -114,9 +114,9 @@ $ sprout export <tmp>/trials/oh-nosnap-leaf -o <tmp>/oh-nosnap-leaf.jsonl
     "keys_exact_12": true,
     "step": 4,
     "trial": "<tmp>/trials/oh-nosnap-leaf",
-    "run_id": "2dea0a89c9734792ab31a7646dea4a3f",
+    "run_id": "9ec5b0541cb04752aef80ea48302b215",
     "parent": "<tmp>/trials/oh-root",
-    "parent_run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "parent_run_id": "ad2e9655f74744feb521d6ba030b1918",
     "source_step": 2,
     "from_parent": false,
     "snapshot_id": null,

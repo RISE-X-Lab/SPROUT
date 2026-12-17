@@ -1,4 +1,4 @@
-Code commit: 7d017a963e36e13988828ebeacb19a1efdbfef89
+Code commit: 7e911ca2135316233dcc4030b45169d50fb3a060
 Constraints: ADR-0015 C8 (refuse missing raw records / missing source_trial with exit 2 and no file), C10 (6 commands in sprout --help), and ADR-0016 C1/C3/C4 (`sprout.export`, `ExportError`)
 
 === 1. C8 refusal #1: pre-ADR-0015 trial without gateway.raw records ===
