@@ -17,3 +17,7 @@ class SnapshotNotFoundError(SproutError):
 
 class TrialNotFoundError(SproutError):
     """Target trial directory, config.json, or trajectory.jsonl is missing or unreadable."""
+
+
+class ExportError(SproutError):
+    """Export target or parent chain is missing, incomplete, cyclic, or lacks raw model records."""

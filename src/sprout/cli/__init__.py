@@ -5,20 +5,21 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Sequence
 
-from sprout.cli import host, resume, snapshots, sweep
+from sprout.cli import export, host, resume, snapshots, sweep
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level ``sprout`` parser with its five subcommands."""
+    """Build the top-level ``sprout`` parser with its six subcommands."""
     parser = argparse.ArgumentParser(
         prog="sprout",
-        description="Inspect, resume, and clean up checkpointed Harbor trials on Podman and btrfs.",
+        description="Inspect, resume, export, and clean up checkpointed Harbor trials on Podman and btrfs.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     snapshots.register(sub)
     resume.register(sub)
     sweep.register(sub)
     host.register(sub)
+    export.register(sub)
     return parser
 
 
