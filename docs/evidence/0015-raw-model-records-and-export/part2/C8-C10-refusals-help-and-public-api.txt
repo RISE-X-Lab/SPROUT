@@ -1,0 +1,49 @@
+Code commit: 7d017a963e36e13988828ebeacb19a1efdbfef89
+Constraints: ADR-0015 C8 (refuse missing raw records / missing source_trial with exit 2 and no file), C10 (6 commands in sprout --help), and ADR-0016 C1/C3/C4 (`sprout.export`, `ExportError`)
+
+=== 1. C8 refusal #1: pre-ADR-0015 trial without gateway.raw records ===
+$ sprout export <tmp>/trials/pre-adr0015 -o <tmp>/should-not-exist-no-raw.jsonl
+sprout export: no raw model records in <tmp>/trials/pre-adr0015/agent/trajectory.jsonl
+[exit code: 2] output_exists=False
+
+=== 2. C8 refusal #2: resumed trial whose fork.origin has no source_trial ===
+$ sprout export <tmp>/trials/resumed-no-source-trial -o <tmp>/should-not-exist-no-parent.jsonl
+sprout export: resumed trial <tmp>/trials/resumed-no-source-trial has no recorded source_trial parent path
+[exit code: 2] output_exists=False
+
+=== 3. C10 (D8): sprout --help lists 6 commands and sprout export --help has no parent-disable switch ===
+$ sprout --help
+usage: sprout [-h] {snapshots,resume,sweep,doctor,reap,export} ...
+
+Inspect, resume, export, and clean up checkpointed Harbor trials on Podman and btrfs.
+
+positional arguments:
+  {snapshots,resume,sweep,doctor,reap,export}
+    snapshots           list SPROUT steps and resumable snapshots of a trial
+    resume              resume a Harbor trial from a recorded SPROUT step
+    sweep               delete recorded snapshots of one or more trials (dry run without --yes)
+    doctor              check Podman, btrfs store, and keyring readiness on this host
+    reap                reclaim Podman sandboxes left by dead processes (never deletes snapshots)
+    export              export raw model records of a trial (and its parent chain) as JSONL
+
+options:
+  -h, --help            show this help message and exit
+[exit code: 0]
+$ sprout export --help
+usage: sprout export [-h] [-o OUTPUT] target
+
+positional arguments:
+  target               Harbor trial directory or trajectory.jsonl journal path
+
+options:
+  -h, --help           show this help message and exit
+  -o, --output OUTPUT  write JSONL to this path instead of stdout
+[exit code: 0]
+
+=== 4. ADR-0016 C1/C3/C4: top-level `import sprout` public async export API ===
+sprout.__all__ = ['ExportError', 'InvalidResumeError', 'SnapshotInfo', 'SnapshotList', 'SnapshotNotFoundError', 'SproutError', 'SweepResult', 'TrialNotFoundError', 'TrialRun', 'export', 'list_snapshots', 'resume', 'run', 'sweep']
+inspect.iscoroutinefunction(sprout.export) = True
+inspect.signature(sprout.export) = (target: 'str | Path', *, output: 'str | Path | None' = None) -> 'list[dict[str, Any]]'
+issubclass(sprout.ExportError, sprout.SproutError) = True
+await sprout.export(oh-fork2): 6 rows, steps=[1, 2, 2, 3, 4, 5], from_parent=[True, True, True, True, False, False], has_reward=False
+await sprout.export(oh-nosnap-leaf): 5 rows, steps=[1, 2, 2, 3, 4], snapshot_ids_null=[False, False, False, True, True], has_reward=False

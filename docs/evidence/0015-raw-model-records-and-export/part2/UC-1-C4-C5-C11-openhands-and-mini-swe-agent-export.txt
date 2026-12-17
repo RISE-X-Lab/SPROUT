@@ -1,0 +1,164 @@
+Code commit: 7d017a963e36e13988828ebeacb19a1efdbfef89
+Use case / Constraints: ADR-0015 UC-1 (C4, C5, C11, E20) + EM Decision 4 (mini-swe-agent export)
+
+=== 1. Real Podman + btrfs OpenHands trial (4 steps + 500 retry on step 2 + ext fields + exact decimals) ===
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 --model openai/scripted --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name oh-root
+Starting trial: oh-root
+Task: shell-task
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: oh-root
+Task: shell-task
+Started: 2026-12-17 02:01:36.129166+00:00
+Finished: 2026-12-17 02:02:12.418488+00:00
+Rewards: {'reward': 1.0}
+[exit code: 0]
+$ sprout export <tmp>/trials/oh-root -o <tmp>/oh-root.jsonl
+[exit code: 0]
+Exported provenance & 12-key check (oh-root, includes step-2 retry [500, 200] per C11):
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-aea321720b32-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-aea321720b32-0002-step-2",
+    "status": "upstream_500",
+    "http_status": 500
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-aea321720b32-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-aea321720b32-0003-step-3",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-aea321720b32-0004-step-4",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+step 1 response top-level key order: ['z_ext', 'id', 'object', 'model', 'prompt_token_ids', 'choices', 'usage']
+step 1 response z_ext key order: ['z_key', 'a_key', 'scores']
+step 1 exact Decimal scores loaded from JSONL: [Decimal('0.1234567890123456789'), Decimal('1E-400')]
+step 1 prompt_token_ids=[101, 102, 103] token_ids=[201, 202, 203] unknown_ext={'kept': True, 'tag': 'step1'}
+Sample exported JSONL line (oh-root step 1; long prompt/tools trimmed):
+{"step": 1, "trial": "<tmp>/trials/oh-root", "run_id": "2cb4b25b6bbe4e458c159a25a5e57c4e", "parent": null, "parent_run_id": null, "source_step": null, "from_parent": false, "snapshot_id": "sprout-aea321720b32-0001-step-1", "status": "ok", "http_status": 200, "request": {"model": "scripted", "messages": [{"content": [{"type": "text", "text": "<SOUL>\nYou are OpenHands agent, a helpful AI assistant that can interact with a computer to solve ta... [truncated for evidence brevity]"}, {"type": "text", "text": "<CURRENT_DATETIME>\nThe current date and time is: 2026-12-17T02:01\n</CURRENT_DATETIME>"}], "role": "system"}, {"content": [{"type": "text", "text": "Write `ready` followed by a newline into `/app/answer.txt`.\n"}], "role": "user"}], "max_completion_tokens": 16384, "tools": ["<4 tool definitions omitted for brevity>"], "prompt_cache_key": "5bd0c7e2-6f0b-4c2c-9d35-0a6f5f2b9e10"}, "response": {"z_ext": {"z_key": 1, "a_key": 2, "scores": [0.1234567890123456789, 1E-400]}, "id": "chatcmpl-oh-step1", "object": "chat.completion", "model": "scripted", "prompt_token_ids": [101, 102, 103], "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": "Working.", "reasoning_content": "Inspect the actual file.", "tool_calls": [{"id": "call_step1", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\": \"mkdir -p /app && echo one > /app/one.txt\"}"}}]}, "token_ids": [201, 202, 203], "logprobs": {"content": [{"token": "step1", "logprob": -0.05, "bytes": [115, 116, 101, 112, 49], "top_logprobs": [{"token": "step1", "logprob": -0.05, "bytes": [115, 116, 101, 112, 49]}]}], "refusal": null}, "unknown_ext": {"kept": true, "tag": "step1"}}], "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}}}
+
+=== 2. Real Podman + btrfs mini-swe-agent trial (mini-swe-agent==2.4.6 + ext fields + exact decimals) ===
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutMiniSweAgent --model openai/scripted --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name mini-root
+Starting trial: mini-root
+Task: shell-task
+Agent: sprout.harbor:SproutMiniSweAgent
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: mini-root
+Task: shell-task
+Started: 2026-12-17 02:03:21.955952+00:00
+Finished: 2026-12-17 02:04:08.453946+00:00
+Rewards: {'reward': 1.0}
+[exit code: 0]
+$ sprout export <tmp>/trials/mini-root -o <tmp>/mini-root.jsonl
+[exit code: 0]
+Exported provenance & 12-key check (mini-root):
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/mini-root",
+    "run_id": "cff36130c1cc451aaed3672b594f97ce",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-c9f52dba1916-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/mini-root",
+    "run_id": "cff36130c1cc451aaed3672b594f97ce",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-c9f52dba1916-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/mini-root",
+    "run_id": "cff36130c1cc451aaed3672b594f97ce",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-c9f52dba1916-0003-step-3",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+step 1 response top-level key order: ['z_ext', 'id', 'object', 'model', 'prompt_token_ids', 'choices', 'usage']
+step 1 exact Decimal scores loaded from JSONL: [Decimal('0.1234567890123456789'), Decimal('1E-400')]
+step 1 prompt_token_ids=[301, 302, 303] token_ids=[401, 402] unknown_ext={'kept': True, 'tag': 'step1'}
+Sample exported JSONL line (mini-root step 1; long prompt/tools trimmed):
+{"step": 1, "trial": "<tmp>/trials/mini-root", "run_id": "cff36130c1cc451aaed3672b594f97ce", "parent": null, "parent_run_id": null, "source_step": null, "from_parent": false, "snapshot_id": "sprout-c9f52dba1916-0001-step-1", "status": "ok", "http_status": 200, "request": {"model": "scripted", "messages": [{"role": "system", "content": "You are a helpful assistant that can interact with a computer."}, {"role": "user", "content": "Please solve this issue: Write `ready` followed by a newline into `/app/answer.txt`.\n\n\nYou can execu... [truncated for evidence brevity]"}], "tools": ["<1 tool definitions omitted for brevity>"]}, "response": {"z_ext": {"z_key": 1, "a_key": 2, "scores": [0.1234567890123456789, 1E-400]}, "id": "chatcmpl-mini-step1", "object": "chat.completion", "model": "scripted", "prompt_token_ids": [301, 302, 303], "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": "Step step1.", "tool_calls": [{"id": "call_step1", "type": "function", "function": {"name": "bash", "arguments": "{\"command\": \"mkdir -p /app && echo one > /app/one.txt\"}"}}]}, "token_ids": [401, 402], "logprobs": {"content": [{"token": "step1", "logprob": -0.125, "bytes": [115, 116, 101, 112, 49], "top_logprobs": [{"token": "step1", "logprob": -0.125, "bytes": [115, 116, 101, 112, 49]}]}], "refusal": null}, "unknown_ext": {"kept": true, "tag": "step1"}}], "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}}}
+
+=== 3. Non-JSON declared-charset (`iso-8859-1`) text preserved through sprout export stdout ===
+$ sprout export <tmp>/trials/charset-probe
+{"step": 1, "trial": "<tmp>/trials/charset-probe", "run_id": "gateway-run", "parent": null, "parent_run_id": null, "source_step": null, "from_parent": false, "snapshot_id": null, "status": "upstream_502", "http_status": 502, "request": {"model": "scripted", "messages": [{"role": "user", "content": "hi"}]}, "response": "café"}
+[exit code: 0]
