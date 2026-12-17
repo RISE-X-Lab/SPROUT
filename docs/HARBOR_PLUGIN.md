@@ -258,7 +258,7 @@ at two points:
 
 ## The `sprout` CLI and public `async` Python API
 
-`sprout --help` exposes five subcommands:
+`sprout --help` exposes six subcommands:
 
 | Command | What it does |
 |---|---|
@@ -267,18 +267,39 @@ at two points:
 | `sprout sweep <target...> [--yes] [--store <dir>]` | Preview (default dry run) or delete (`--yes`) a trial's snapshots from its btrfs store. |
 | `sprout doctor [--json] [--store <dir>] [--podman-bin <path>]` | Check Podman, btrfs store mount options, and keyring quota on this host (no Go or runtime binary required). |
 | `sprout reap [--dry-run] [--older-than <duration>] [--store <dir>] [--podman-bin <path>]` | Reclaim managed Podman sandboxes whose owner process (`sprout.pid`) has exited; keeps live and unknown-owner sandboxes (unless `--older-than` is passed) and never deletes snapshots. |
+| `sprout export <target> [-o <file>]` | Export raw model requests and responses from `gateway.raw` records as 12-key JSONL, always joining the parent chain. |
 
-`sprout snapshots`, `sprout resume`, and `sprout sweep` are thin printers over Sprout's public
-`async` Python API (`import sprout`):
+`sprout snapshots`, `sprout resume`, `sprout sweep`, and `sprout export` are thin printers over
+Sprout's public `async` Python API (`import sprout`):
 
 - `await sprout.run(task, *, model, agent="openhands", snapshots=True, ...)` -> `TrialRun` (`agent` accepts `"openhands"`, `"mini-swe-agent"`, or a `module:Class` import path)
 - `await sprout.list_snapshots(target, *, store=None)` -> `SnapshotList`
 - `await sprout.resume(source_trial, *, step, message_file=None, snapshots=True, ...)` -> `TrialRun`
+- `await sprout.export(target, *, output=None)` -> `list[dict[str, Any]]`
 - `await sprout.sweep(target, *, store=None, dry_run=False)` -> `SweepResult`
 
-Invalid inputs or missing trial/snapshot state raise `SproutError` (`InvalidResumeError`,
-`SnapshotNotFoundError`, `TrialNotFoundError`), which the CLI maps to exit code 2. External Python
-packages can import only top-level `sprout` and await concurrent trials with `asyncio.gather`.
+Invalid inputs or missing trial/snapshot/export state raise `SproutError` (`InvalidResumeError`,
+`SnapshotNotFoundError`, `TrialNotFoundError`, `ExportError`), which the CLI maps to exit code 2.
+External Python packages can import only top-level `sprout` and await concurrent trials with
+`asyncio.gather`.
+
+### Export raw model records
+
+Every model call through Sprout's gateway (forwarded reply, upstream error, locally inserted
+assistant reply, or `snapshots=false` run) writes one `gateway.raw` event to `agent/trajectory.jsonl`
+with its SPROUT step number and field-level unchanged `request` and `response` (extension fields such
+as `logprobs` and `token_ids`, key order, exact JSON decimal numbers, and declared-charset non-JSON
+text are preserved; route API keys and slot tokens are redacted in the journal).
+
+Run `sprout export <trial directory> [-o <out.jsonl>]` (or `await sprout.export(target, output=...)`)
+to write one JSON object per raw call with exactly 12 keys: `step`, `trial`, `run_id`, `parent`,
+`parent_run_id`, `source_step`, `from_parent`, `snapshot_id`, `status`, `http_status`, `request`,
+and `response` (no `reward` or RL-computed fields). Export always joins the parent chain recursively
+through `fork.origin.source_trial` (there is no option to turn parent joining off), preserves retries
+of the same step in execution order, sets `snapshot_id` to `null` when snapshots were off or failed,
+and requires no Podman or btrfs access. If any journal in the chain is missing, lacks `gateway.raw`
+records, omits `source_trial`, has a `run_id` mismatch or cycle, or has a gap in steps `1..N`,
+`sprout export` exits 2 with the reason on stderr without creating the output file.
 
 ### What a resume does not restore
 
@@ -305,8 +326,8 @@ Harbor's own outputs are unchanged. Sprout adds these files to the trial directo
 
 | File | What it holds |
 |---|---|
-| `agent/trajectory.jsonl` | the journal: the sandbox, each model request and one `checkpoint.captured` record for each step. The journal of a resumed trial starts with `fork.origin`, which has `snapshot_id`, `source_run_id` and `source_step`. |
-| `<session id>.podman.json` | the receipt: `backend`, `sandbox_id`, `store`, `image`, `overlay` (the base and the `RUN` steps, or null), `snapshot`, `source_run_id`, `source_step`, `is_separate_verifier` and `ignored_snapshot`. In a resumed sandbox, `image` is the snapshot id. `ignored_snapshot` is the snapshot that a separate verifier did not use. |
+| `agent/trajectory.jsonl` | the journal: the sandbox, each model request (`gateway.raw` and `gateway.request`), and one `checkpoint.captured` record for each step (when snapshots are on). The journal of a resumed trial starts with `fork.origin`, which has `snapshot_id`, `source_run_id`, `source_step`, and `source_trial`. |
+| `<session id>.podman.json` | the receipt: `backend`, `sandbox_id`, `store`, `image`, `overlay` (the base and the `RUN` steps, or null), `snapshot`, `source_run_id`, `source_step`, `source_trial`, `is_separate_verifier` and `ignored_snapshot`. In a resumed sandbox, `image` is the snapshot id. `ignored_snapshot` is the snapshot that a separate verifier did not use. |
 
 ## Options of the environment
 
@@ -448,6 +469,7 @@ Do these steps:
 
    ```bash
    python3 -m pytest tests/api/test_api_live.py -m slow
+   python3 -m pytest tests/cli/test_export.py -m slow
    python3 -m pytest tests/harbor/test_live.py -m slow
    python3 -m pytest tests/harbor/test_mini_swe_agent.py -m slow
    python3 -m pytest tests/harbor/test_openhands.py -m slow

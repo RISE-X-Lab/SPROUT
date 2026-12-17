@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sprout.api import (
+    ExportError,
     InvalidResumeError,
     SnapshotInfo,
     SnapshotList,
@@ -11,6 +12,7 @@ from sprout.api import (
     SweepResult,
     TrialNotFoundError,
     TrialRun,
+    export,
     list_snapshots,
     resume,
     run,
@@ -18,6 +20,7 @@ from sprout.api import (
 )
 
 __all__ = [
+    "ExportError",
     "InvalidResumeError",
     "SnapshotInfo",
     "SnapshotList",
@@ -26,6 +29,7 @@ __all__ = [
     "SweepResult",
     "TrialNotFoundError",
     "TrialRun",
+    "export",
     "list_snapshots",
     "resume",
     "run",

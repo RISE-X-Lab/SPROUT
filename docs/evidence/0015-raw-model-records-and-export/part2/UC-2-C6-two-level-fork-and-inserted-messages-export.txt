@@ -1,0 +1,173 @@
+Code commit: 32213d2815872d2f2c5adc7362daf2cfe8279ddb
+Use case / Constraint: ADR-0015 UC-2 (C6, E17) — recursive two-level fork export (T0 -> T1 at step 2 with inserted assistant message -> T2 at step 3 with inserted user message), marking trial/parent/parent_run_id/source_step/from_parent on all 12-key rows, ancestor journal overwrite refusal, and exit-2 refusal on missing parent
+
+=== 1. Fork 1 (T1): resume T0 at step 2 with inserted assistant message ===
+$ sprout resume trials/oh-root --step 2 --message-file <tmp>/assistant.json --trials-dir <tmp>/trials --trial-name oh-fork1
+trial_name: oh-fork1
+trial_dir: <tmp>/trials/oh-fork1
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+=== 2. Fork 2 (T2): resume T1 at step 3 with inserted user message & --no-snapshots ===
+$ sprout resume trials/oh-fork1 --step 3 --message-file <tmp>/user.json --no-snapshots --trials-dir <tmp>/trials --trial-name oh-fork2
+trial_name: oh-fork2
+trial_dir: <tmp>/trials/oh-fork2
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+=== 3. Export two-level fork T2 (joins T0 steps 1-2 [with step-2 retry] + T1 step 3 + T2 steps 4-5) ===
+$ sprout export <tmp>/trials/oh-fork2 -o <tmp>/oh-fork2.jsonl
+[exit code: 0]
+All exported lines (12-key check & provenance):
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-a1214fcac79b-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-a1214fcac79b-0002-step-2",
+    "status": "upstream_500",
+    "http_status": 500
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "ad2e9655f74744feb521d6ba030b1918",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-a1214fcac79b-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-fork1",
+    "run_id": "ea58644cf7294f588ea516ed703b8330",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "ad2e9655f74744feb521d6ba030b1918",
+    "source_step": 2,
+    "from_parent": true,
+    "snapshot_id": "sprout-64def50c1583-0001-step-3",
+    "status": "inserted",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-fork2",
+    "run_id": "3bb4287065e94effa3a178af6e7d3fcb",
+    "parent": "<tmp>/trials/oh-fork1",
+    "parent_run_id": "ea58644cf7294f588ea516ed703b8330",
+    "source_step": 3,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-fork2",
+    "run_id": "3bb4287065e94effa3a178af6e7d3fcb",
+    "parent": "<tmp>/trials/oh-fork1",
+    "parent_run_id": "ea58644cf7294f588ea516ed703b8330",
+    "source_step": 3,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  }
+]
+Inserted assistant reply at step 3 (from T1, status='inserted', 0 tokens):
+{
+  "id": "chatcmpl-sprout-6088ae12641f4fbc9fd3021c4f0d255c",
+  "object": "chat.completion",
+  "created": 1797476060,
+  "model": "scripted",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Record inserted marker first.",
+        "tool_calls": [
+          {
+            "id": "call_inserted_1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\": \"echo inserted > /app/inserted.txt\"}"
+            }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "total_tokens": 0
+  }
+}
+Inserted user message delivered in step 4 request.messages[-1] (in T2):
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "  Write ready now.\r\n检查 — café  "
+    }
+  ],
+  "role": "user"
+}
+
+=== 4. Refusal when output path points to target, parent, or grandparent journal (including missing new/../, CLI and API; re-verified on 32213d2815872d2f2c5adc7362daf2cfe8279ddb) ===
+$ sprout export <tmp>/T2 -o <tmp>/T2/agent/new/../trajectory.jsonl  # target
+sprout export: output path must not overwrite source journal: <tmp>/T2/agent/new/../trajectory.jsonl
+[exit code: 2] all_3_journals_unchanged=True reread_exit=0
+$ sprout export <tmp>/T2 -o <tmp>/T1/agent/new/../trajectory.jsonl  # parent
+sprout export: output path must not overwrite source journal: <tmp>/T1/agent/new/../trajectory.jsonl
+[exit code: 2] all_3_journals_unchanged=True reread_exit=0
+$ sprout export <tmp>/T2 -o <tmp>/T0/agent/new/../trajectory.jsonl  # grandparent
+sprout export: output path must not overwrite source journal: <tmp>/T0/agent/new/../trajectory.jsonl
+[exit code: 2] all_3_journals_unchanged=True reread_exit=0
+API (target) await sprout.export(<tmp>/T2, output=<tmp>/T2/agent/new/../trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/T2/agent/new/../trajectory.jsonl (all_3_journals_unchanged=True, reread_exit=0)
+API (parent) await sprout.export(<tmp>/T2, output=<tmp>/T1/agent/new/../trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/T1/agent/new/../trajectory.jsonl (all_3_journals_unchanged=True, reread_exit=0)
+API (grandparent) await sprout.export(<tmp>/T2, output=<tmp>/T0/agent/new/../trajectory.jsonl) -> ExportError: output path must not overwrite source journal: <tmp>/T0/agent/new/../trajectory.jsonl (all_3_journals_unchanged=True, reread_exit=0)
+$ sprout export <tmp>/T2 -o <tmp>/new/out.jsonl  # independent control
+[exit code: 0] output_lines=4 all_3_journals_unchanged=True
+
+=== 5. Missing parent directory fails with exit 2 and creates no output file ===
+$ sprout export <tmp>/trials/resumed-missing-parent -o <tmp>/should-not-exist-missing-parent.jsonl
+sprout export: trial target not found: <tmp>/trials/deleted-parent
+[exit code: 2] output_exists=False
+
+=== 6. Store cleanup after all trials ===
+$ sprout sweep <tmp>/trials/oh-root --yes
+<tmp>/trials/oh-root/agent/trajectory.jsonl: deleted 4, failed 0 (store: <store>)
+$ sprout sweep <tmp>/trials/oh-fork1 --yes
+<tmp>/trials/oh-fork1/agent/trajectory.jsonl: deleted 3, failed 0 (store: <store>)
+$ sprout sweep <tmp>/trials/mini-root --yes
+<tmp>/trials/mini-root/agent/trajectory.jsonl: deleted 3, failed 0 (store: <store>)
+Store snapshots before == after (4 protected entries): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']

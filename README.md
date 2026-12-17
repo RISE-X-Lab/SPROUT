@@ -74,6 +74,9 @@ sprout snapshots <trial directory>
 sprout resume <trial directory> --step 2
 sprout resume <trial directory> --step 2 --message-file <message.json> --no-snapshots
 
+# Export raw model requests and responses (always joining the parent chain) as JSONL
+sprout export <trial directory> -o out.jsonl
+
 # Clean up snapshots (dry run by default; --yes deletes) and dead-process sandboxes
 sprout sweep <trial directory> --yes
 sprout reap --dry-run
@@ -84,9 +87,9 @@ sprout reap --dry-run
 inserts one reply locally through the gateway with zero upstream calls.
 
 External Python packages can also call the top-level `async` API directly (`import sprout`: `run`,
-`list_snapshots`, `resume`, `sweep`). See [Harbor plugin](docs/HARBOR_PLUGIN.md) for full CLI
-options, snapshot switch details, `--message-file` examples, the Python API, admission limits, and
-validation tests.
+`list_snapshots`, `resume`, `export`, `sweep`). See [Harbor plugin](docs/HARBOR_PLUGIN.md) for full CLI
+options, snapshot switch details, `--message-file` examples, raw trajectory export, the Python API,
+admission limits, and validation tests.
 
 ## Learn more
 
