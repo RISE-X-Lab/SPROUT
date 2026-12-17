@@ -1,6 +1,6 @@
 # ADR-0019: Run experiments across machines on a separate Extension line
 
-Status: Proposed · Stage: spec · Date: 2026-12-17
+Status: Proposed · Stage: ready · Date: 2026-12-17
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -23,7 +23,8 @@ Status: Proposed · Stage: spec · Date: 2026-12-17
 - D4 [DECIDE] Which failures may spend more automatically? (EM, Engineer)
   Options: none / up to two funded infrastructure retries per task · Recommended: allow those retries only. Never automatically retry an unsuccessful solution. · Revert cost: rules change prospectively and charges remain · Gives up: some exploration budget.
 - D5 [FYI] Submitted tasks survive Python exit. Continue a search or compare two strategies from one baseline. (Engineer)
-- D6 [FYI] Three stages take an estimated 12–20 engineering days including review. Installation guidance is separate. PM review is pending. (EM, Engineer)
+- D6 [FYI] Three stages take an estimated 12–20 engineering days including review. Installation guidance is separate. (EM, Engineer)
+- D7 [FYI] PM confirmed all eight use cases and clarified pull recovery, branching during continuation and reward fidelity. The two-host prototype remains unrun. (PM)
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 0f6f58504670f4e316dad50db8699d6729768c3b -->
@@ -46,6 +47,9 @@ Unqualified paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/
 - E12 → D4: `docs/HARBOR_PLUGIN.md:313-320` includes inherited steps in trial totals and describes the gateway. `src/sprout/gateway/routing.py:59-70` can return zero without pricing. Neither total establishes the incremental charge. `src/sprout/gateway/server.py:384-398` and lines 433–446 show the upstream call the Engineer proposes to meter.
 - E13 → D3: `src/sprout/api/snapshots.py:36-65` reads checkpoint and sweep records. The planned C4 check also requires the original machine, store and subvolume identities.
 - E14 → D6: `.github/workflows/ci.yml:3-7` covers feature branch pushes and names main, dev and refactor as pull request targets. Lines 22–30 run gates, pytest and Harbor contracts. These checks alone cannot demonstrate recovery on two live hosts.
+- E15 → D7: PM, group message `511fc83c-87f7-4398-98db-4e9eb801402a`, reviewed [the spec at 0883fd5](https://github.com/RISE-X-Lab/SPROUT/blob/0883fd5f87295904f429f8542a33dcb20a527c1d/docs/decisions/0019-extension-multi-host-experiments.md). Across the two ADRs, 「11 个产品用例全部合理，产品侧确认通过。」 For UC-1 through UC-8, 「PM 需求记录准确。建议补充三项验收细节：」「UC-2：验证镜像拉取失败时的可见原因和恢复操作。」「UC-7：明确验证策略 B 能从策略 A 已探索的节点继续分叉。」「UC-8：明确核对返回给训练框架的奖励值与实际评测结果一致。」
+- E16 → D7: PM qualified the review in the same message. 「以上确认针对产品需求与验收设计，双机原型和真实环境验收仍待执行。」 Product confirmation leaves user approval and execution authorization open.
+- E17 → D7: At the pinned refactor revision, [trials.py:141–148](https://github.com/RISE-X-Lab/SPROUT/blob/0f6f58504670f4e316dad50db8699d6729768c3b/src/sprout/api/trials.py#L141-L148) copies the verifier's rewards into the trial result or records `None`. [types.py:16–32](https://github.com/RISE-X-Lab/SPROUT/blob/0f6f58504670f4e316dad50db8699d6729768c3b/src/sprout/api/types.py#L16-L32) keeps the optional mapping. The scalar accessor returns the named reward or a sole value, otherwise `None`. A numeric zero remains zero.
 
 ### EM scope verdict
 
@@ -57,7 +61,7 @@ Unqualified paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/
 
 ### Engineer proposal for review
 
-Source: Engineer, ADR-0019 design dated 2026-12-17, sections 3–8, based on [draft 45c505c](https://github.com/RISE-X-Lab/SPROUT/blob/45c505c8b5370ec6d658d972aefa60e0f368a8a5/docs/decisions/0019-extension-multi-host-experiments.md). D1–D4 remain with the reviewer. The following behaviors, tests and delivery plan await PM confirmation of the use cases. No implementation, prototype, runtime test or provider call is claimed.
+Source: Engineer, ADR-0019 design dated 2026-12-17, sections 3–8, based on [draft 45c505c](https://github.com/RISE-X-Lab/SPROUT/blob/45c505c8b5370ec6d658d972aefa60e0f368a8a5/docs/decisions/0019-extension-multi-host-experiments.md). D1–D4 remain with the reviewer. PM confirmed the use cases. E15 records the subsequent PM additions to C2, C9 and C10. No implementation, prototype, runtime test or provider call is claimed.
 
 | Behavior | Researcher experience proposed by the Engineer |
 | --- | --- |
@@ -89,12 +93,12 @@ Each proposed request takes at most one engineering day. Split fixtures, behavio
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
 
-All paths below are proposed by the Engineer. Retain sanitized evidence with revision, environment, test name, exit status, skips and correlated IDs. Keep raw trajectories private. Require applicable gates, pytest and Harbor contracts on each part and the integrated line. A skip, local fixture or simulation cannot satisfy a live check.
+The Engineer proposed the test paths. The PM additions below extend the checks at those same paths. Retain sanitized evidence with revision, environment, test name, exit status, skips and correlated IDs. Keep raw trajectories private. Require applicable gates, pytest and Harbor contracts on each part and the integrated line. A skip, local fixture or simulation cannot satisfy a live check.
 
 ### M1 — Central Run Store, Pull Worker and per-machine Image Cache
 
 - C1 (UC-1, PM): Submit a root, exit Python and connect B without A's paths. Check identity, credentials, input digests, rootless Podman, btrfs and capacity. Reject failed preflight. Optionally warm, then pull without resubmission. Exercise B-only pickup separately from two workers racing. Reopen by ID → `tests/extension/test_submission.py` — compare portable input bytes, preflight reports, claim receipts and lease intervals. Require one live lease and one durable result.
-- C2 (UC-2, EM from PM onboarding): Check declared images and supported Dockerfile-only bases on A and B after cold starts, warming and eviction. Reinspect stale successes. Prefer eligible idle warm workers and let a lone cold worker proceed. A mirror must match digest and platform → `tests/extension/test_cache.py` — retain candidate trace, effective wrapper, inspect records, image IDs, read-only bases and overlay results.
+- C2 (UC-2, EM from PM onboarding): Check declared images and supported Dockerfile-only bases on A and B after cold starts, warming and eviction. Reinspect stale successes. Prefer eligible idle warm workers and let a lone cold worker proceed. A mirror must match digest and platform. **PM addition:** Force a registry access denial for an uncached image. Verify the worker shows the affected image, the failure reason and how to restore access and retry. Confirm the image stays unready, restore access, follow the displayed steps and verify the retry prepares the expected digest → `tests/extension/test_cache.py` — retain candidate trace, effective wrapper, inspect records, image IDs, read-only bases, overlay results and the redacted error, recovery action and successful retry.
 - C3 (UC-2): Race cooperating warm-up and execution processes under shared image and store locks. Cap host pulls, pause admissions on low or unknown space and evict only idle rebuildable cache. Protect active sandboxes, task inputs, trial directories, pending uploads and retained snapshots → `tests/extension/test_capacity.py` — verify one pull and extraction per cold image and store, peak concurrency, space decisions and before/after inventory.
 
 ### M2 — Local parents, recovery and actual cost
@@ -107,5 +111,5 @@ All paths below are proposed by the Engineer. Retain sanitized evidence with rev
 
 ### M3 — Search and external RL sampling
 
-- C9 (UC-7, EM from group direction and PM): Continue a tree with its history and remaining account. Compare two isolated searches over the same frozen baseline, inputs, model, tasks, fork point, limits and equal incremental allowances. Deny B access to A's new nodes through lookup, parent selection or sampling → `tests/extension/test_search.py` — show visible IDs, rejected lookups, B's own incremental ledger including retries and late costs, pending holds separately and combined spend counting the shared prefix once.
-- C10 (UC-8, EM from user request): Disconnect an external sampler mid-work. Repeat the request and acknowledgment after reconnect. Only submitted work and eligible retries continue. Publish complete requested trajectories with lineage, outcome and reconciled usage. Transport may retry with the same delivery ID. The consumer must persist that ID together with consumption so a lost acknowledgment cannot apply a sample twice. Late cost adjustments update only the ledger → `tests/extension/test_sampling.py` — retain the external transcript, durable consumer IDs, acknowledgments and work and decision counts. Require one logical consumption per consumer and requested accepted result.
+- C9 (UC-7, EM from group direction and PM): Continue a tree with its history and remaining account. **PM addition:** In continuation mode, have strategy B select an accepted node previously explored by strategy A in that tree and branch from it. Verify the resulting child's parent ID and fork step against A's node. **Fair comparison:** Compare two isolated searches over the same frozen baseline, inputs, model, tasks, fork point, limits and equal incremental allowances. Deny B access to A's post-baseline nodes through lookup, parent selection or sampling → `tests/extension/test_search.py` — show the successful continuation edge, visible IDs, rejected cross-strategy lookups in comparison mode, B's own incremental ledger including retries and late costs, pending holds separately and combined spend counting the shared prefix once.
+- C10 (UC-8, EM from user request): Disconnect an external sampler mid-work. Repeat the request and acknowledgment after reconnect. Only submitted work and eligible retries continue. Publish complete requested trajectories with lineage, outcome and reconciled usage. Transport may retry with the same delivery ID. The consumer must persist that ID together with consumption so a lost acknowledgment cannot apply a sample twice. Late cost adjustments update only the ledger. **PM addition:** Match the trainer's received reward to the original verifier result for the same accepted trial using result and run IDs, including on redelivery. Check a nonzero reward, an explicit zero and a missing reward separately. Preserve the existing reward semantics without rescoring or running a training loop → `tests/extension/test_sampling.py` — retain the external transcript, paired verifier and trainer values with presence flags, durable consumer IDs, acknowledgments and work and decision counts. Require one logical consumption per consumer and requested accepted result.
