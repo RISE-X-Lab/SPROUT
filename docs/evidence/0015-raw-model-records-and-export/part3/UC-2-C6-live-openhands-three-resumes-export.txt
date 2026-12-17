@@ -1,0 +1,1006 @@
+Code commit: 00070abdd11dcd723abc7d8485a02b9d31fff74e
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, https://github.com/laude-institute/terminal-bench-2.git @ 2fd12b88aafdd04a52c298e3940bcb189f9766d6)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+Agent: `sprout.harbor:SproutOpenHandsSDK` (`version=1.68.0`) on rootless Podman + btrfs
+Use case / Constraints: ADR-0015 UC-2 (C2, C4, C6, C11, E17) — three live resumed branches from root step 2 (direct, user message file, assistant message file) exported with recursive parent-chain joining
+
+=== 1. Branch A: Direct resume from step 2 ===
+$ sprout resume <tmp>/trials/oh-root --step 2 --trials-dir <tmp>/trials --trial-name oh-branch-direct
+trial_name: oh-branch-direct
+trial_dir: <tmp>/trials/oh-branch-direct
+rewards: {"reward": 0.0}
+[exit code: 0]
+$ sprout export <tmp>/trials/oh-branch-direct -o <tmp>/exports/branch-direct.jsonl
+[exit code: 0]
+row_count=16, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], all_rows_exact_12_keys=True, rl_fields_present=[]
+c2_secret_grep_counts: provider_key_matches=0, slot_token_matches=0
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-e158de2f7870-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-e158de2f7870-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0001-step-3",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0002-step-4",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0003-step-5",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0004-step-6",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0005-step-7",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0006-step-8",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0007-step-9",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0008-step-10",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0009-step-11",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0010-step-12",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0011-step-13",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0012-step-14",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0013-step-15",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "0a61440f2b95477086b731c8cdf8547d",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-5248b8fbf0c7-0014-step-16",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+
+=== 2. Branch B: Resume from step 2 with user --message-file ===
+$ sprout resume <tmp>/trials/oh-root --step 2 --message-file <tmp>/user.json --trials-dir <tmp>/trials --trial-name oh-branch-user
+trial_name: oh-branch-user
+trial_dir: <tmp>/trials/oh-branch-user
+rewards: {"reward": 0.0}
+[exit code: 0]
+$ sprout export <tmp>/trials/oh-branch-user -o <tmp>/exports/branch-user.jsonl
+[exit code: 0]
+row_count=32, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32], all_rows_exact_12_keys=True, rl_fields_present=[]
+c2_secret_grep_counts: provider_key_matches=0, slot_token_matches=0
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-e158de2f7870-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-e158de2f7870-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0001-step-3",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0002-step-4",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0003-step-5",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0004-step-6",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0005-step-7",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0006-step-8",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0007-step-9",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0008-step-10",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0009-step-11",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0010-step-12",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0011-step-13",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0012-step-14",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0013-step-15",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0014-step-16",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 17,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0015-step-17",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 18,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0016-step-18",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 19,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0017-step-19",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 20,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0018-step-20",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 21,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0019-step-21",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 22,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0020-step-22",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 23,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0021-step-23",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 24,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0022-step-24",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 25,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0023-step-25",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 26,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0024-step-26",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 27,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0025-step-27",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 28,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0026-step-28",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 29,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0027-step-29",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 30,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0028-step-30",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 31,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0029-step-31",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 32,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c92173f10a4b4df8aaeab766fb20f0c9",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-a0df528c50dd-0030-step-32",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+Inserted user message verified inside exported step 3 request.messages:
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "Before finishing, verify the certificate files in /app/ssl with openssl x509 -noout -text."
+    }
+  ],
+  "role": "user"
+}
+
+=== 3. Branch C: Resume from step 2 with assistant --message-file ===
+$ sprout resume <tmp>/trials/oh-root --step 2 --message-file <tmp>/assistant.json --trials-dir <tmp>/trials --trial-name oh-branch-assistant
+trial_name: oh-branch-assistant
+trial_dir: <tmp>/trials/oh-branch-assistant
+rewards: {"reward": 0.0}
+[exit code: 0]
+$ sprout export <tmp>/trials/oh-branch-assistant -o <tmp>/exports/branch-assistant.jsonl
+[exit code: 0]
+row_count=22, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22], all_rows_exact_12_keys=True, rl_fields_present=[]
+c2_secret_grep_counts: provider_key_matches=0, slot_token_matches=0
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-e158de2f7870-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-e158de2f7870-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0001-step-3",
+    "status": "inserted",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0002-step-4",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0003-step-5",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0004-step-6",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0005-step-7",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0006-step-8",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0007-step-9",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0008-step-10",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0009-step-11",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0010-step-12",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0011-step-13",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0012-step-14",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0013-step-15",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0014-step-16",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 17,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0015-step-17",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 18,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0016-step-18",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 19,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0017-step-19",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 20,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0018-step-20",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 21,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0019-step-21",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 22,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "ff6d9b6b484a4aa0b94fc163386e040c",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-91fc387d5b2a-0020-step-22",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+Exported step 3 locally inserted assistant reply (status='inserted', 0 tokens; model/id placeholders):
+{
+  "step": 3,
+  "status": "inserted",
+  "http_status": 200,
+  "from_parent": false,
+  "parent": "<tmp>/trials/oh-root",
+  "source_step": 2,
+  "response": {
+    "id": "<local_id>",
+    "object": "chat.completion",
+    "model": "<model>",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "Inspect the working directory and certificate files first.",
+          "tool_calls": [
+            {
+              "id": "call_inserted_live_1",
+              "type": "function",
+              "function": {
+                "name": "terminal",
+                "arguments": "{\"command\": \"pwd && ls -la /app\"}"
+              }
+            }
+          ]
+        },
+        "finish_reason": "tool_calls"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0
+    }
+  }
+}

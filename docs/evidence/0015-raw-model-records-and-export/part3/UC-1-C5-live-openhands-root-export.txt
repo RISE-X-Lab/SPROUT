@@ -1,0 +1,374 @@
+Code commit: 00070abdd11dcd723abc7d8485a02b9d31fff74e
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, https://github.com/laude-institute/terminal-bench-2.git @ 2fd12b88aafdd04a52c298e3940bcb189f9766d6)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+Agent: `sprout.harbor:SproutOpenHandsSDK` (`version=1.68.0`) on rootless Podman + btrfs
+Use case / Constraints: ADR-0015 UC-1 (C2, C4, C5, C11) — live OpenHands root trial (>= 3 steps) exported via `sprout export`
+
+=== 1. Run live OpenHands root trial ===
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ harbor trial start --path <task_dir> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 --model openai/<model> --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name oh-root
+Starting trial: oh-root
+Task: openssl-selfsigned-cert
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: oh-root
+Task: terminal-bench/openssl-selfsigned-cert
+Started: 2026-12-17 08:36:10.698859+00:00
+Finished: 2026-12-17 08:37:30.961980+00:00
+Rewards: {'reward': 0.0}
+[exit code: 0]
+
+=== 2. Inspect snapshots (`sprout snapshots`) ===
+$ sprout snapshots <tmp>/trials/oh-root
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                       RESUMABLE  FINAL  STORE    REASON  
+1     sprout-e158de2f7870-0001-step-1   yes        no     present  captured
+2     sprout-e158de2f7870-0002-step-2   yes        no     present  captured
+3     sprout-e158de2f7870-0003-step-3   yes        no     present  captured
+4     sprout-e158de2f7870-0004-step-4   yes        no     present  captured
+5     sprout-e158de2f7870-0005-step-5   yes        no     present  captured
+6     sprout-e158de2f7870-0006-step-6   yes        no     present  captured
+7     sprout-e158de2f7870-0007-step-7   yes        no     present  captured
+8     sprout-e158de2f7870-0008-step-8   yes        no     present  captured
+9     sprout-e158de2f7870-0009-step-9   yes        no     present  captured
+10    sprout-e158de2f7870-0010-step-10  yes        no     present  captured
+11    sprout-e158de2f7870-0011-step-11  yes        no     present  captured
+12    sprout-e158de2f7870-0012-step-12  yes        no     present  captured
+13    sprout-e158de2f7870-0013-step-13  yes        no     present  captured
+14    sprout-e158de2f7870-0014-step-14  yes        no     present  captured
+15    sprout-e158de2f7870-0015-step-15  yes        no     present  captured
+16    sprout-e158de2f7870-0016-step-16  yes        no     present  captured
+17    sprout-e158de2f7870-0017-step-17  yes        no     present  captured
+18    sprout-e158de2f7870-0018-step-18  yes        no     present  captured
+19    sprout-e158de2f7870-0019-step-19  yes        yes    present  captured
+
+19/19 resumable (store: <store>)
+[exit code: 0]
+
+=== 3. Export root trial (`sprout export`) and verify C2, C4, C5, C11 ===
+$ sprout export <tmp>/trials/oh-root -o <tmp>/exports/out.jsonl
+[exit code: 0]
+row_count=19, max_step=19, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19], retry_steps=[]
+all_rows_exact_12_keys=True, rl_fields_present=[]
+c2_secret_grep_counts: provider_key_matches=0, slot_token_matches=0
+preserved_request_step1_keys=['model', 'messages', 'max_completion_tokens', 'tools', 'prompt_cache_key']
+preserved_response_top_keys_step1=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+preserved_response_choice_keys_union=['finish_reason', 'index', 'logprobs', 'message']
+preserved_response_message_keys_union=['content', 'refusal', 'role', 'tool_calls']
+preserved_response_usage_keys_union=['completion_tokens', 'prompt_tokens', 'total_tokens', 'prompt_tokens_details']
+Exported provenance table (all rows):
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0003-step-3",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0004-step-4",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0005-step-5",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0006-step-6",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0007-step-7",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0008-step-8",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0009-step-9",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0010-step-10",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0011-step-11",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0012-step-12",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0013-step-13",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0014-step-14",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0015-step-15",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0016-step-16",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 17,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0017-step-17",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 18,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0018-step-18",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 19,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-e158de2f7870-0019-step-19",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+Redacted structural excerpt of exported step 1 (model/id/fingerprint/message values replaced by placeholders):
+{
+  "step": 1,
+  "trial": "<tmp>/trials/oh-root",
+  "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+  "parent": null,
+  "parent_run_id": null,
+  "source_step": null,
+  "from_parent": false,
+  "snapshot_id": "sprout-e158de2f7870-0001-step-1",
+  "status": "ok",
+  "http_status": 200,
+  "request": {
+    "model": "<model>",
+    "messages": [
+      {
+        "role": "system",
+        "content_summary": "<list, redacted>"
+      },
+      {
+        "role": "user",
+        "content_summary": "<user message, 1443 chars>"
+      }
+    ],
+    "max_completion_tokens": 16384,
+    "tools": [
+      "<4 tool definitions omitted>"
+    ],
+    "prompt_cache_key": "<cache_key>"
+  },
+  "response": {
+    "choices": [
+      {
+        "finish_reason": "tool_calls",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "<435 chars>",
+          "refusal": null,
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "<tool_call_id>",
+              "type": "function",
+              "function_name": "terminal"
+            }
+          ]
+        }
+      }
+    ],
+    "created": 1797496591,
+    "id": "<id>",
+    "model": "<model>",
+    "object": "chat.completion",
+    "service_tier": "<value>",
+    "usage": {
+      "completion_tokens": 147,
+      "prompt_tokens": 6763,
+      "total_tokens": 6910
+    }
+  }
+}

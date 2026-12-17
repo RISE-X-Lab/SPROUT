@@ -1,0 +1,479 @@
+Code commit: 00070abdd11dcd723abc7d8485a02b9d31fff74e
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, https://github.com/laude-institute/terminal-bench-2.git @ 2fd12b88aafdd04a52c298e3940bcb189f9766d6)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+Agent: `sprout.harbor:SproutOpenHandsSDK` (`version=1.68.0`) on rootless Podman + btrfs
+Use case / Constraints: ADR-0015 UC-3 (C2, C4, C7) — live OpenHands baseline (`snapshots=false`) and resumed leaf (`--no-snapshots`) export with `snapshot_id: null`, zero new btrfs snapshots, parent-chain joining, and full `sprout sweep` cleanup
+
+<store>/snapshots/ entry count before Run 3: 170
+
+=== 1. Baseline trial with --agent-kwarg snapshots=false ===
+$ harbor trial start --path <task_dir> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 --agent-kwarg snapshots=false --model openai/<model> --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name oh-nosnap-base
+Starting trial: oh-nosnap-base
+Task: openssl-selfsigned-cert
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: oh-nosnap-base
+Task: terminal-bench/openssl-selfsigned-cert
+Started: 2026-12-17 08:40:22.429904+00:00
+Finished: 2026-12-17 08:41:15.583232+00:00
+Rewards: {'reward': 0.0}
+[exit code: 0]
+<store>/snapshots/ entry count after oh-nosnap-base: 170 (delta=0)
+$ sprout export <tmp>/trials/oh-nosnap-base -o <tmp>/exports/nosnap-base.jsonl
+[exit code: 0]
+row_count=16, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], all_rows_exact_12_keys=True, rl_fields_present=[]
+c2_secret_grep_counts: provider_key_matches=0, slot_token_matches=0
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-nosnap-base",
+    "run_id": "f22780ffa5a240459c6ab19f13452f86",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  }
+]
+
+=== 2. Resumed leaf trial from root step 2 with --no-snapshots ===
+$ sprout resume <tmp>/trials/oh-root --step 2 --no-snapshots --trials-dir <tmp>/trials --trial-name oh-nosnap-leaf
+trial_name: oh-nosnap-leaf
+trial_dir: <tmp>/trials/oh-nosnap-leaf
+rewards: {"reward": 0.0}
+[exit code: 0]
+<store>/snapshots/ entry count after oh-nosnap-leaf: 170 (delta=0)
+$ sprout export <tmp>/trials/oh-nosnap-leaf -o <tmp>/exports/nosnap-leaf.jsonl
+[exit code: 0]
+row_count=16, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], all_rows_exact_12_keys=True, rl_fields_present=[]
+c2_secret_grep_counts: provider_key_matches=0, slot_token_matches=0
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-e158de2f7870-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-e158de2f7870-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-nosnap-leaf",
+    "run_id": "9aac29682dab4ca7b6fc6358736ec56b",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "c1d2c2af4bc043809d12a76bcf9afc0e",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": null,
+    "status": "ok",
+    "http_status": 200
+  }
+]
+
+=== 3. Sweep all created snapshots (`sprout sweep --yes`) and verify export works post-sweep ===
+$ sprout sweep <tmp>/trials/oh-root --yes
+<tmp>/trials/oh-root/agent/trajectory.jsonl: deleted 19, failed 0 (store: <store>)
+[exit code: 0]
+$ sprout sweep <tmp>/trials/oh-branch-direct --yes
+<tmp>/trials/oh-branch-direct/agent/trajectory.jsonl: deleted 14, failed 0 (store: <store>)
+[exit code: 0]
+$ sprout sweep <tmp>/trials/oh-branch-user --yes
+<tmp>/trials/oh-branch-user/agent/trajectory.jsonl: deleted 30, failed 0 (store: <store>)
+[exit code: 0]
+$ sprout sweep <tmp>/trials/oh-branch-assistant --yes
+<tmp>/trials/oh-branch-assistant/agent/trajectory.jsonl: deleted 20, failed 0 (store: <store>)
+[exit code: 0]
+<store>/snapshots/ entries before == after (4 protected entries): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']
+$ sprout export <tmp>/trials/oh-nosnap-leaf -o <tmp>/exports/nosnap-leaf-post-sweep.jsonl
+[exit code: 0] byte_identical_to_pre_sweep=True
