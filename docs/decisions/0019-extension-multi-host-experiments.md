@@ -1,6 +1,6 @@
 # ADR-0019: Run experiments across machines on a separate Extension line
 
-Status: Proposed · Stage: draft · Date: 2026-12-17
+Status: Proposed · Stage: spec · Date: 2026-12-17
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -14,15 +14,16 @@ Status: Proposed · Stage: draft · Date: 2026-12-17
 | Harbor trials and local snapshots | Researchers own strategy state and trainers own learning | Whole-search restart on host loss in Extension | Durable submissions, workers pulling tasks, per-machine caches and comparable costs |
 
 **Decisions**
-- D1 [DECIDE] Build Extension separately from the minimal core, starting from `refactor`? (Source: EM, PM use case)
-  Options: stage it / defer / restore legacy services · Recommended: stage it so adding a machine needs no resubmission · Revert cost: migrate queued work and histories · Gives up: immediate reuse of legacy scheduling.
+- D1 [DECIDE] Build Extension in stages on a separate line from `refactor`? (EM, Engineer)
+  Options: stage / defer / restore legacy services · Recommended: stage. Deferral delays cross-host pickup and restoring services exceeds scope. · Revert cost: migrate queued inputs and histories · Gives up: legacy scheduling reuse.
 - D2 [CONFIRM] Mengyang Liu said 「我觉得我们需要在一个新的branch上面把extension先实现一下，主要是run store，RL integration, search 策略 @Engineering Manager  先把用户的behavior 体验理清楚」「我觉得都可以按这个推荐的来，然后这里要考虑多个机器的setup问题，每台机器的image cache 的setup 以及 从central run store 拿task」.
-- D3 [DECIDE] Assumption: can branches wait for their original machine in the first release? (Source: EM)
-  Options: prototype recovery first / accept local retention now / add migration · Recommended: prove local recovery on two machines first · Revert cost: copy and validate trial directories and snapshots · Gives up: immediate failover.
-- D4 [DECIDE] Which failures may spend more budget automatically? (Source: EM)
-  Options: none / up to two retries per task for infrastructure failures within budget · Recommended: the latter, never retry an agent's unsuccessful solution automatically · Revert cost: change retry rules, past charges remain · Gives up: some budget for new exploration.
-- D5 [FYI] A submitted task survives Python exit. Further decisions wait for the caller. Compare strategies from the same baseline or continue an existing search. (Source: EM synthesis of group feedback)
-- D6 [FYI] Three milestones, 12–20 engineering days including review. Installation guidance is independent. (Source: EM)
+  EM and Engineer understand this as adding machines without resubmission. Callers retain search decisions and training. Earlier feedback covered the sketch only.
+- D3 [DECIDE] Assumption: can branches wait for their original machine? (EM, Engineer)
+  Options: prototype first / accept local retention untested / add migration · Recommended: demonstrate recovery on two machines first. Untested resumes may fail. · Revert cost: migration needs new scope and validated copies of directories and snapshots · Gives up: immediate failover.
+- D4 [DECIDE] Which failures may spend more automatically? (EM, Engineer)
+  Options: none / up to two funded infrastructure retries per task · Recommended: allow those retries only. Never automatically retry an unsuccessful solution. · Revert cost: rules change prospectively and charges remain · Gives up: some exploration budget.
+- D5 [FYI] Submitted tasks survive Python exit. Continue a search or compare two strategies from one baseline. (Engineer)
+- D6 [FYI] Three stages take an estimated 12–20 engineering days including review. Installation guidance is separate. PM review is pending. (EM, Engineer)
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 0f6f58504670f4e316dad50db8699d6729768c3b -->
@@ -42,6 +43,10 @@ Unqualified paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/
 - E10 → D4: On main, [ADR-0006](https://github.com/RISE-X-Lab/SPROUT/blob/6b73b753d27d1829630f0f840e11d749f4f49dac/docs/decisions/0006-worker-heartbeat-and-rerun-from-scratch.md#L27-L45) renews leases, stops isolated workers, retries from the job definition and deletes failed attempt data. `src/sprout/runstore/store.py:391-403` locks claims and lines 566–575 reject stale writers.
 - E11 → D3: On main, [ADR-0007](https://github.com/RISE-X-Lab/SPROUT/blob/6b73b753d27d1829630f0f840e11d749f4f49dac/docs/decisions/0007-search-affinity-and-host-loss.md#L24-L39) binds an entire search, treats ten minutes of silence as loss and permits two whole-search reruns. Those reruns differ from D4's task retries.
 
+- E12 → D4: `docs/HARBOR_PLUGIN.md:313-320` includes inherited steps in trial totals and describes the gateway. `src/sprout/gateway/routing.py:59-70` can return zero without pricing. Neither total establishes the incremental charge. `src/sprout/gateway/server.py:384-398` and lines 433–446 show the upstream call the Engineer proposes to meter.
+- E13 → D3: `src/sprout/api/snapshots.py:36-65` reads checkpoint and sweep records. The planned C4 check also requires the original machine, store and subvolume identities.
+- E14 → D6: `.github/workflows/ci.yml:3-7` covers feature branch pushes and names main, dev and refactor as pull request targets. Lines 22–30 run gates, pytest and Harbor contracts. These checks alone cannot demonstrate recovery on two live hosts.
+
 ### EM scope verdict
 
 1. **Proceed in stages.** A queued independent trial can use a new machine while the researcher is away (E1, E3, E5).
@@ -50,24 +55,57 @@ Unqualified paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/
 4. **Simplicity.** Yes, with a separate store and pull worker. Durable coordination needs a shared service and connection settings. Reuse the existing trial, cache and registry paths (E5–E9). A single-host queue is smaller but fails UC-3. No additional recovery service. Each exception below is tied to a UC.
 5. **Estimate including review.** M1 5–8 days for submission, claims, heartbeats, cache and cold starts. M2 4–7 for affinity, journals, fault injection and billing. M3 3–5 for two search modes and a sampling round trip. Split each into at most one-day requests by observable check below, separating fixtures, behavior and live evidence as needed. The range assumes two prepared hosts and one external sampler. No trainer-specific integration has been examined. UC-3 is the proposed prototype gate before relying on local recovery.
 
+### Engineer proposal for review
+
+Source: Engineer, ADR-0019 design dated 2026-12-17, sections 3–8, based on [draft 45c505c](https://github.com/RISE-X-Lab/SPROUT/blob/45c505c8b5370ec6d658d972aefa60e0f368a8a5/docs/decisions/0019-extension-multi-host-experiments.md). D1–D4 remain with the reviewer. The following behaviors, tests and delivery plan await PM confirmation of the use cases. No implementation, prototype, runtime test or provider call is claimed.
+
+| Behavior | Researcher experience proposed by the Engineer |
+| --- | --- |
+| B1 · UC-1 | Submit once, exit Python and reopen by ID. A new worker can fetch identical inputs. Competing workers receive one valid assignment between them. |
+| B2 · UC-2 | See verified image coverage per machine. Prefer warm capacity, permit cold starts and share preparation. Low space pauses new work and protects retained inputs. |
+| B3 · UC-3 | While A is offline, read uploaded history and run independent roots on B. A queued branch waits at zero cost and resumes once after A proves its inputs. |
+| B4 · UC-4 | See which parent input is missing. Cancel, choose a verified parent or explicitly fund a new root. Reusing a hostname cannot unlock the branch. |
+| B5 · UC-5 | Stop isolated work early, distinguish infrastructure faults from unsuccessful solutions, keep actual late charges and accept one outcome with at most one logical sample. |
+| B6 · UC-6 | Export the ordered parent prefix and child suffix offline. See missing ranges and withhold incomplete samples. |
+| B7 · UC-7 | Continue with the remaining budget or compare isolated strategies with equal extra budgets. See B's incremental spend and count shared work once. |
+| B8 · UC-8 | Disconnect and request the same complete result again. Repeated transfers have one logical effect. Only the external caller selects new work and updates the policy. |
+
+**Execution boundary.** After separate approval, the Engineer proposes `feat/extension-multi-host` from the pinned refactor revision, a separate `sprout_ext/` package with type checks, and unchanged core API and wheel. One authenticated Run Store independent of A would own a durable local SQLite database. Clients and pull workers use HTTPS with distinct access rights. This simplifies claim ordering at the cost of throughput and availability. Store outages pause claims and paid dispatch. A repeated submission key returns the same handles for identical input and rejects a changed body. Workers fetch verified task bytes, preserve original sources and execute through the existing trial API.
+
+**Spending boundary.** Before each actual upstream call, the proposed metered route checks the current lease and reserves bounded exposure at frozen rates. Confirmed charges plus outstanding holds and new exposure must fit the account limit. Count only the increase when converting a hold. Missing reliable bounds block paid calls. New forwards receive new call IDs even at the same step. Duplicate receipts have one effect. Keep uncertain exposure reserved, quarantine conflicting receipts and book late charges to the original account even after replacement. Record a confirmed overage in full and freeze further spending. Local insertions cost zero. Never add inherited trial totals to incremental usage.
+
+**Assumptions to prove.** Two prepared Linux worker accounts with isolated stores, an independently reachable durable service, trusted image digest resolution, enforceable provider charge bounds and an external sampler that durably records consumption. Server behavior, credentials, metering and shutdown timing need prototype evidence. Start with a scripted Chat Completions endpoint and compare its dispatch records with the ledger. Return failed isolation, recovery, fencing or accounting assumptions for review before expanding scope.
+
+### Engineer delivery plan
+
+Each proposed request takes at most one engineering day. Split fixtures, behavior or evidence further if needed. Preserve milestone order and require separate execution authorization.
+
+| Stage | Proposed sequence and acceptance evidence |
+| --- | --- |
+| M1 · 5–8 days | M1a store and sessions, M1b input manifests, M1c submit and reopen, M1d leases and watchdog, M1e cache placement, M1f space controls, M1g scripted root, M1h C1–C3 on both hosts. Hold expired work for M2. Keep paid execution disabled until accounting is ready. |
+| M2 · 4–7 days | After M1h, M2a offline history, M2b parent proof and M2c reservations can proceed independently. M2d metering depends on M2c. M2e loss choices depend on M2a–b. M2f combines fencing, classification and retries, then M2g collects C4–C8. **Require the live C4 prototype before accepting local retention under D3.** Verify sample eligibility here. |
+| M3 · 3–5 days | After M2g, M3a search views and M3b delivery with an external consumer can proceed independently. M3c combines both, checks reconnect and repeats C6 and C8 against actual sample delivery. |
+
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
 
+All paths below are proposed by the Engineer. Retain sanitized evidence with revision, environment, test name, exit status, skips and correlated IDs. Keep raw trajectories private. Require applicable gates, pytest and Harbor contracts on each part and the integrated line. A skip, local fixture or simulation cannot satisfy a live check.
+
 ### M1 — Central Run Store, Pull Worker and per-machine Image Cache
 
-- C1 (UC-1, PM): Submit a root, exit Python, connect B to the store, verify credentials, task digest, rootless Podman, btrfs and capacity, optionally warm images, then start pulling. B obtains the same task inputs without A's working paths or resubmission. Two free workers racing for it produce one live lease. Reopen the experiment by ID → test: missing, M1 two-worker claim log and durable result after client exit.
-- C2 (UC-2, EM from PM onboarding): Under the worker account, compare cold, warm and evicted caches for a declared image and a supported Dockerfile-only base. Detect a stale success log. Prefer warm workers without blocking an eligible cold one. Check the same digest through an optional mirror → test: missing, M1 placement trace, image IDs and read-only bases on both hosts.
-- C3 (UC-2): Race prewarming with a cold start on one machine. Share one pull and extraction per image and store, cap concurrent pulls and stop admission at low space. Evict only unused rebuildable cache, preserving active sandboxes, trial directories, pending uploads and retained snapshots → test: missing, M1 pull counts and disk inventory before and after cleanup.
+- C1 (UC-1, PM): Submit a root, exit Python and connect B without A's paths. Check identity, credentials, input digests, rootless Podman, btrfs and capacity. Reject failed preflight. Optionally warm, then pull without resubmission. Exercise B-only pickup separately from two workers racing. Reopen by ID → `tests/extension/test_submission.py` — compare portable input bytes, preflight reports, claim receipts and lease intervals. Require one live lease and one durable result.
+- C2 (UC-2, EM from PM onboarding): Check declared images and supported Dockerfile-only bases on A and B after cold starts, warming and eviction. Reinspect stale successes. Prefer eligible idle warm workers and let a lone cold worker proceed. A mirror must match digest and platform → `tests/extension/test_cache.py` — retain candidate trace, effective wrapper, inspect records, image IDs, read-only bases and overlay results.
+- C3 (UC-2): Race cooperating warm-up and execution processes under shared image and store locks. Cap host pulls, pause admissions on low or unknown space and evict only idle rebuildable cache. Protect active sandboxes, task inputs, trial directories, pending uploads and retained snapshots → `tests/extension/test_capacity.py` — verify one pull and extraction per cold image and store, peak concurrency, space decisions and before/after inventory.
 
-### M2 — Local parents, recovery and cost
+### M2 — Local parents, recovery and actual cost
 
-- C4 (UC-3, PM): Finish a baseline on A, add B and disconnect A beyond lease expiry. B runs an independent root. A queued branch waits without spending. Uploaded history stays readable. Reconnect A and verify store identity, task, parent directory, run ID, step and snapshot before automatically releasing that branch once → test: missing, M2 two-host timeline, lineage and cost ledger.
-- C5 (UC-4, PM): Remove the snapshot or parent directory, or confirm permanent host loss. Keep history, show the missing input and offer cancel, another valid parent or explicit paid rerun. A returning host with the same name alone cannot unblock it → test: missing, M2 zero new calls until user choice.
-- C6 (UC-5, EM): Lose heartbeat acknowledgments during execution. Stop the isolated worker before lease expiry. Reclaim eligible work only after expiry with a new token and available budget. Archive a late result without replacing the winner or supplying a second sample → test: missing, M2 lease sequence, one accepted outcome and one sample.
-- C7 (UC-5, PM and EM): With sufficient budget, repeated infrastructure failures allow at most three total attempts per task. With exhausted budget or an unsuccessful agent solution, start no retry. Report each failure class separately. Deduplicate repeated usage by attempt and call ID, count distinct retries and late usage, keep unknown charges pending and reserve against them → test: missing, M2 reconcile injected calls, reservations and totals.
-- C8 (UC-6, PM and EM): Upload incremental trajectory records, parent ID and fork step. With A offline, export the uploaded parent prefix and child suffix once. Flag gaps and withhold incomplete samples → test: missing, M2 compare exported record IDs with local export and a deliberately incomplete upload.
+- C4 (UC-3, PM, D3 prototype): Finish and upload A's baseline, save its local export, add B and isolate A beyond actual lease expiry while the controller and store remain reachable. B finishes an independent root. Central history stays readable. The queued branch waits with no lease, reservation, retry, call or spend. On reconnect authenticate A's new session and match store and filesystem, task digest, parent directory, config, journal, run ID, captured step and unswept read-only snapshot identity. Pin and recheck before resume. Repeated valid proof automatically releases the matching branch once → `tests/extension/test_recovery.py` — require a two-host timeline, offline export, proof fields, parent edge, leases and cost deltas.
+- C5 (UC-4, PM): In separate disposable cases remove a snapshot or directory, confirm permanent loss, or return a same-name host. Distinguish missing inputs from silence. Retain history and require a choice after proven loss. Cancel for free, validate an alternate parent or explicitly authorize a new paid root → `tests/extension/test_missing_parent.py` — show identity mismatch, choice receipts, visible history and zero new calls before choice.
+- C6 (UC-5, EM): Drop heartbeat acknowledgments including a committed renewal with a lost reply. Prototype defaults are 30-second heartbeats, a 9-minute isolation deadline and a 10-minute lease. Stop child processes and containers before the earliest possible expiry, accounting for clock uncertainty. Reclaim only after the last committed server expiry with fresh authority, eligible inputs and funds. Archive late output without changing the winner → `tests/extension/test_fencing.py` — compare acknowledged send, exit and expiry times, generations, tokens by redacted identity, one accepted outcome and one requested sample in M3.
+- C7 (UC-5, PM and EM): Permit at most two funded infrastructure retries per task, three attempts total, using the same frozen inputs. Never retry an unsuccessful solution or exhausted budget automatically. Hold ambiguous and configuration failures for inspection. Inject duplicate, distinct, pending and late charges, including a replaced attempt → `tests/extension/test_accounting.py` — reconcile provider receipts by attempt and call ID with reservations and independent totals. Count each actual forward once and separate failure classes.
+- C8 (UC-6, PM and EM): Upload hashed journal chunks with sequence acknowledgments, parent identity, fork step and a terminal manifest. Replay a chunk and omit a range or tail. With A offline compare the central export to the saved local 12-field projection. Include ancestors through each fork and the child suffix once, preserving same-step retries. Show gaps and withhold incomplete history or usage from sampling → `tests/extension/test_history.py` — compare ordered run, step, occurrence and payload hashes, manifest, missing ranges and withheld delivery.
 
 ### M3 — Search and external RL sampling
 
-- C9 (UC-7, EM from group direction and PM): Continue an existing tree or start two isolated searches from one frozen baseline with identical inputs and equal incremental budgets. Strategy B sees no new results from strategy A. Report B's additional costs separately and charge the shared prefix once → test: missing, M3 compare visible lineage, inputs and per-strategy totals.
-- C10 (UC-8, EM from user request): An external trainer requests samples and receives complete requested trajectories with lineage and usage once per accepted result. The caller owns policy state, selection, training and updates. Disconnecting it leaves submitted work running and creates no further decisions → test: missing, M3 sampler transcript and task counts across reconnect.
+- C9 (UC-7, EM from group direction and PM): Continue a tree with its history and remaining account. Compare two isolated searches over the same frozen baseline, inputs, model, tasks, fork point, limits and equal incremental allowances. Deny B access to A's new nodes through lookup, parent selection or sampling → `tests/extension/test_search.py` — show visible IDs, rejected lookups, B's own incremental ledger including retries and late costs, pending holds separately and combined spend counting the shared prefix once.
+- C10 (UC-8, EM from user request): Disconnect an external sampler mid-work. Repeat the request and acknowledgment after reconnect. Only submitted work and eligible retries continue. Publish complete requested trajectories with lineage, outcome and reconciled usage. Transport may retry with the same delivery ID. The consumer must persist that ID together with consumption so a lost acknowledgment cannot apply a sample twice. Late cost adjustments update only the ledger → `tests/extension/test_sampling.py` — retain the external transcript, durable consumer IDs, acknowledgments and work and decision counts. Require one logical consumption per consumer and requested accepted result.
