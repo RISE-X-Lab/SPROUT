@@ -1,0 +1,524 @@
+Code commit: 70c337f9c1971956922eac32b7af0e1fdc488b1f (branch: feat/0014-mini-swe-agent-part3, base: refactor)
+Use case / Constraint: ADR-0014 UC-3 (C7, C2) — `sprout resume <trial_dir> --step 2` resumes a mini-swe-agent trial from step 2's snapshot without copying snapshot parameters; steps 1–2 do not re-run; source snapshot stays read-only (`ro=true`) and reusable; source trial files remain unchanged; Harbor verifier writes `result.json`; and `sprout sweep --yes` cleans up snapshots leaving only pre-existing protected entries.
+
+Source trial: `<tmp>/trials/uc1-baseline` (step 2 snapshot `sprout-64fd37ba3ee6-0002-step-2`, `source_run_id=96a05ab15ae54a04963832b7f0bec718`)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>` exported to `OPENAI_BASE_URL` / `OPENAI_API_KEY`)
+
+1. Resume from step 2 without copying snapshot kwargs or passing any message file:
+
+$ export OPENAI_BASE_URL=<base_url> OPENAI_API_KEY=<key>
+$ sprout resume <tmp>/trials/uc1-baseline --step 2 \
+    --trials-dir <tmp>/trials \
+    --trial-name uc3-resume-plain
+trial_name: uc3-resume-plain
+trial_dir: <tmp>/trials/uc3-resume-plain
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+2. List resumed trial snapshots (starts at step 3; steps 1–2 did not re-run):
+
+$ sprout snapshots <tmp>/trials/uc3-resume-plain
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                       RESUMABLE  FINAL  STORE    REASON  
+3     sprout-c4b0dc4b51f1-0001-step-3   yes        no     present  captured
+4     sprout-c4b0dc4b51f1-0002-step-4   yes        no     present  captured
+5     sprout-c4b0dc4b51f1-0003-step-5   yes        no     present  captured
+6     sprout-c4b0dc4b51f1-0004-step-6   yes        no     present  captured
+7     sprout-c4b0dc4b51f1-0005-step-7   yes        no     present  captured
+8     sprout-c4b0dc4b51f1-0006-step-8   yes        no     present  captured
+9     sprout-c4b0dc4b51f1-0007-step-9   yes        no     present  captured
+10    sprout-c4b0dc4b51f1-0008-step-10  yes        no     present  captured
+11    sprout-c4b0dc4b51f1-0009-step-11  yes        no     present  captured
+12    sprout-c4b0dc4b51f1-0010-step-12  yes        no     present  captured
+13    sprout-c4b0dc4b51f1-0011-step-13  yes        no     present  captured
+14    sprout-c4b0dc4b51f1-0012-step-14  yes        no     present  captured
+15    sprout-c4b0dc4b51f1-0013-step-15  yes        no     present  captured
+16    sprout-c4b0dc4b51f1-0014-step-16  yes        yes    present  captured
+
+14/14 resumable (store: <store>)
+[exit code: 0]
+
+3. Inspect Podman receipt, journal (`fork.origin`, checkpoints, gateway requests), and verifier result:
+
+$ cat <tmp>/trials/uc3-resume-plain/uc3-resume-plain__env.podman.json
+{
+  "backend": "podman",
+  "sandbox_id": "sprout-c4b0dc4b51f1",
+  "store": "<store>",
+  "image": "sprout-64fd37ba3ee6-0002-step-2",
+  "overlay": null,
+  "snapshot": "sprout-64fd37ba3ee6-0002-step-2",
+  "source_run_id": "96a05ab15ae54a04963832b7f0bec718",
+  "source_step": 2,
+  "is_separate_verifier": false,
+  "ignored_snapshot": null
+}
+[exit code: 0]
+
+$ python3 <tmp>/inspect_mini.py inspect <tmp>/trials/uc3-resume-plain
+{
+  "trial_dir": "<tmp>/trials/uc3-resume-plain",
+  "agent_info": {
+    "name": "mini-swe-agent",
+    "version": "2.4.6"
+  },
+  "mini_version": "2.4.6",
+  "exit_status": "Submitted",
+  "harbor_atif_steps": 18,
+  "run_started": {
+    "slot": "mini-swe-agent",
+    "slot_version": "2.4.6"
+  },
+  "run_finished": {
+    "v": 2,
+    "type": "run.finished",
+    "seq": 32,
+    "run_id": "6ea578bb655a425da42345f8d72560a8",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-c4b0dc4b51f1",
+    "status": "completed"
+  },
+  "fork_origin": {
+    "v": 2,
+    "type": "fork.origin",
+    "seq": 1,
+    "run_id": "6ea578bb655a425da42345f8d72560a8",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-c4b0dc4b51f1",
+    "snapshot_id": "sprout-64fd37ba3ee6-0002-step-2",
+    "source_run_id": "96a05ab15ae54a04963832b7f0bec718",
+    "source_step": 2,
+    "branch_step": 2
+  },
+  "checkpoints_count": 14,
+  "checkpoints": [
+    {
+      "step": 3,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0001-step-3",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 3,
+        "n_msgs": 8,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 4,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0002-step-4",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 4,
+        "n_msgs": 10,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 5,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0003-step-5",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 5,
+        "n_msgs": 12,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 6,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0004-step-6",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 6,
+        "n_msgs": 14,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 7,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0005-step-7",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 7,
+        "n_msgs": 16,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 8,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0006-step-8",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 8,
+        "n_msgs": 18,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 9,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0007-step-9",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 9,
+        "n_msgs": 20,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 10,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0008-step-10",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 10,
+        "n_msgs": 22,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 11,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0009-step-11",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 11,
+        "n_msgs": 24,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 12,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0010-step-12",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 12,
+        "n_msgs": 26,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 13,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0011-step-13",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 13,
+        "n_msgs": 28,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 14,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0012-step-14",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 14,
+        "n_msgs": 30,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 15,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0013-step-15",
+      "captured": true,
+      "final": false,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 15,
+        "n_msgs": 32,
+        "last_role": "tool",
+        "n_consecutive_format_errors": 0
+      }
+    },
+    {
+      "step": 16,
+      "run_id": "6ea578bb655a425da42345f8d72560a8",
+      "snapshot_id": "sprout-c4b0dc4b51f1-0014-step-16",
+      "captured": true,
+      "final": true,
+      "reason": "captured",
+      "ro": "ro=true",
+      "state_json": {
+        "mode": "0o644",
+        "api_calls": 16,
+        "n_msgs": 35,
+        "last_role": "exit",
+        "n_consecutive_format_errors": 0
+      }
+    }
+  ],
+  "gateway_requests_count": 14,
+  "gateway_statuses": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+  ],
+  "first_gateway_request": {
+    "v": 2,
+    "type": "gateway.request",
+    "seq": 4,
+    "run_id": "6ea578bb655a425da42345f8d72560a8",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-c4b0dc4b51f1",
+    "status": "ok",
+    "usage": {
+      "input_tokens": 1487,
+      "output_tokens": 81,
+      "cached_input_tokens": 1456,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 0
+    }
+  },
+  "second_gateway_request": {
+    "v": 2,
+    "type": "gateway.request",
+    "seq": 6,
+    "run_id": "6ea578bb655a425da42345f8d72560a8",
+    "agent_id": "mini-swe-agent",
+    "sandbox_id": "sprout-c4b0dc4b51f1",
+    "status": "ok",
+    "usage": {
+      "input_tokens": 1596,
+      "output_tokens": 58,
+      "cached_input_tokens": 1568,
+      "cache_creation_tokens": 0,
+      "reasoning_output_tokens": 0
+    }
+  },
+  "verifier_result": {
+    "rewards": {
+      "reward": 1.0
+    }
+  },
+  "exception_info": null,
+  "assistant_turns_count": 16,
+  "tool_calls_first_6": [
+    {
+      "msg_idx": 2,
+      "ids": [
+        "call_10bd97c2856549768ef768df"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 4,
+      "ids": [
+        "call_8210dd4d5082447bae7e5d50"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 6,
+      "ids": [
+        "call_73e4cde0ce0c45b59bb24c45"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 8,
+      "ids": [
+        "call_0debe285bc184f58b289c839"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 10,
+      "ids": [
+        "call_f191830964b44d74bb789ee8"
+      ],
+      "names": [
+        "bash"
+      ]
+    },
+    {
+      "msg_idx": 12,
+      "ids": [
+        "call_9f54ee145fb6459fb90f7a1b"
+      ],
+      "names": [
+        "bash"
+      ]
+    }
+  ]
+}
+[exit code: 0]
+
+4. Verify steps 1–2 did not re-run, source snapshot stays read-only, and source trial files are SHA-256 unchanged:
+
+$ python3 <tmp>/verify_uc_details.py uc3 <tmp>/trials/uc1-baseline <tmp>/trials/uc3-resume-plain
+prefix_6_messages_equal=True
+msg_idx=2 baseline_ids=['call_10bd97c2856549768ef768df'] resumed_ids=['call_10bd97c2856549768ef768df'] equal=True
+msg_idx=4 baseline_ids=['call_8210dd4d5082447bae7e5d50'] resumed_ids=['call_8210dd4d5082447bae7e5d50'] equal=True
+msg_idx=6 baseline_ids=['call_478e4e94f858494094f3792c'] resumed_ids=['call_73e4cde0ce0c45b59bb24c45'] equal=False
+[exit code: 0]
+
+$ btrfs property get <store>/snapshots/sprout-64fd37ba3ee6-0002-step-2 ro
+ro=true
+[exit code: 0]
+
+$ python3 <tmp>/inspect_mini.py hash-compare <tmp>/trials/uc1-baseline <tmp>/uc1-hashes.json
+source_trial_sha256_unchanged=True files_before=13 files_after=13
+[exit code: 0]
+
+5. Final cleanup with `sprout sweep --yes` (after UC-1..UC-5 acceptance runs complete) and shared store verification:
+
+$ ls -1 <store>/snapshots | wc -l
+156
+[exit code: 0]
+
+$ sprout sweep <tmp>/trials/uc1-baseline
+<tmp>/trials/uc1-baseline/agent/trajectory.jsonl: would delete 14 snapshot(s) from <store> (pass --yes to delete):
+  sprout-64fd37ba3ee6-0001-step-1
+  sprout-64fd37ba3ee6-0002-step-2
+  sprout-64fd37ba3ee6-0003-step-3
+  sprout-64fd37ba3ee6-0004-step-4
+  sprout-64fd37ba3ee6-0005-step-5
+  sprout-64fd37ba3ee6-0006-step-6
+  sprout-64fd37ba3ee6-0007-step-7
+  sprout-64fd37ba3ee6-0008-step-8
+  sprout-64fd37ba3ee6-0009-step-9
+  sprout-64fd37ba3ee6-0010-step-10
+  sprout-64fd37ba3ee6-0011-step-11
+  sprout-64fd37ba3ee6-0012-step-12
+  sprout-64fd37ba3ee6-0013-step-13
+  sprout-64fd37ba3ee6-0014-step-14
+[exit code: 0]
+
+$ ls -1 <store>/snapshots | wc -l
+156
+[exit code: 0]
+
+$ sprout sweep <tmp>/trials/uc1-baseline --yes
+<tmp>/trials/uc1-baseline/agent/trajectory.jsonl: deleted 14, failed 0 (store: <store>)
+[exit code: 0]
+
+$ sprout snapshots <tmp>/trials/uc1-baseline
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                       RESUMABLE  FINAL  STORE  REASON  
+1     sprout-64fd37ba3ee6-0001-step-1   no         no     swept  captured
+2     sprout-64fd37ba3ee6-0002-step-2   no         no     swept  captured
+3     sprout-64fd37ba3ee6-0003-step-3   no         no     swept  captured
+4     sprout-64fd37ba3ee6-0004-step-4   no         no     swept  captured
+5     sprout-64fd37ba3ee6-0005-step-5   no         no     swept  captured
+6     sprout-64fd37ba3ee6-0006-step-6   no         no     swept  captured
+7     sprout-64fd37ba3ee6-0007-step-7   no         no     swept  captured
+8     sprout-64fd37ba3ee6-0008-step-8   no         no     swept  captured
+9     sprout-64fd37ba3ee6-0009-step-9   no         no     swept  captured
+10    sprout-64fd37ba3ee6-0010-step-10  no         no     swept  captured
+11    sprout-64fd37ba3ee6-0011-step-11  no         no     swept  captured
+12    sprout-64fd37ba3ee6-0012-step-12  no         no     swept  captured
+13    sprout-64fd37ba3ee6-0013-step-13  no         no     swept  captured
+14    sprout-64fd37ba3ee6-0014-step-14  no         yes    swept  captured
+
+0/14 resumable (store: <store>) (swept)
+[exit code: 0]
+
+$ sprout sweep <tmp>/trials/uc3-resume-plain <tmp>/trials/uc4-resume-user-step2 <tmp>/trials/uc4-resume-wake-final <tmp>/trials/uc5-assistant-bash <tmp>/trials/uc5-assistant-text-only --yes
+<tmp>/trials/uc3-resume-plain/agent/trajectory.jsonl: deleted 14, failed 0 (store: <store>)
+<tmp>/trials/uc4-resume-user-step2/agent/trajectory.jsonl: deleted 14, failed 0 (store: <store>)
+<tmp>/trials/uc4-resume-wake-final/agent/trajectory.jsonl: deleted 8, failed 0 (store: <store>)
+<tmp>/trials/uc5-assistant-bash/agent/trajectory.jsonl: deleted 11, failed 0 (store: <store>)
+<tmp>/trials/uc5-assistant-text-only/agent/trajectory.jsonl: deleted 15, failed 0 (store: <store>)
+[exit code: 0]
+
+$ ls -1 <store>/snapshots
+sprout-ac280c609e96-0001-step-1
+sprout-ac280c609e96-0001-step-1.json
+sprout-ac280c609e96-0002-step-2
+sprout-ac280c609e96-0002-step-2.json
+[exit code: 0]
+
+$ sprout reap --dry-run
+No managed sandboxes found.
+[exit code: 0]
+
+Summary: `sprout resume --step 2` resumed from `sprout-64fd37ba3ee6-0002-step-2` starting at step 3 (14 new snapshots, steps 3..16), preserved steps 1–2 tool-call history unchanged without re-running them, scored with Harbor's verifier (`rewards: {'reward': 1.0}`), left the step-2 source snapshot `ro=true`, and kept all source trial files SHA-256 unchanged.
