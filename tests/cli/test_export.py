@@ -699,7 +699,7 @@ def test_export_preserves_retries_in_execution_order(tmp_path):
 
 
 def test_export_refuses_overwriting_target_or_parent_source_journal(tmp_path, capsys):
-    """ADR-0015 C5/C6: refusing to overwrite the target or any parent source journal leaves bytes intact."""
+    """ADR-0015 C5/C6: refusing to overwrite target, parent, or grandparent journals leaves bytes intact."""
     t0 = _make_trial(tmp_path / "T0", run_id="run-T0", raw_steps=[_raw_step(1), _raw_step(2)])
     t1 = _make_trial(
         tmp_path / "T1",
@@ -713,40 +713,66 @@ def test_export_refuses_overwriting_target_or_parent_source_journal(tmp_path, ca
         },
         raw_steps=[_raw_step(3)],
     )
-    t0_journal = t0 / "agent" / "trajectory.jsonl"
-    t1_journal = t1 / "agent" / "trajectory.jsonl"
-    t0_before = t0_journal.read_bytes()
-    t1_before = t1_journal.read_bytes()
-
-    # Exact CLI reproduction from the trial's agent/ directory using a relative output filename.
-    cli_same = subprocess.run(
-        [sys.executable, "-m", "sprout", "export", "..", "-o", t0_journal.name],
-        cwd=t0 / "agent",
-        capture_output=True,
-        text=True,
-        timeout=30,
+    t2 = _make_trial(
+        tmp_path / "T2",
+        run_id="run-T2",
+        fork_origin={
+            "snapshot_id": "snap-T1-3",
+            "source_run_id": "run-T1",
+            "source_step": 3,
+            "branch_step": 3,
+            "source_trial": str(t1.resolve()),
+        },
+        raw_steps=[_raw_step(4)],
     )
-    assert cli_same.returncode == 2
-    assert "overwrite source journal" in cli_same.stderr.lower()
-    assert t0_journal.read_bytes() == t0_before
+    journals = [t / "agent" / "trajectory.jsonl" for t in (t0, t1, t2)]
+    before = [j.read_bytes() for j in journals]
 
-    # Symlink to source journal and direct API call are also refused without touching bytes.
+    # Exact CLI reproduction from the trial's agent/ directory using direct and missing-dir/../ paths.
+    for idx, victim in enumerate((t0, t1, t2)):
+        for rel in ("trajectory.jsonl", f"fresh_cli_{idx}/../trajectory.jsonl"):
+            res = subprocess.run(
+                [sys.executable, "-m", "sprout", "export", str(t2), "-o", rel],
+                cwd=victim / "agent",
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert res.returncode == 2, (victim.name, rel, res.stderr)
+            assert "overwrite source journal" in res.stderr.lower(), res.stderr
+            assert [j.read_bytes() for j in journals] == before
+
+    # Symlink, hard link, direct paths, and missing-dir/../ paths across target, parent, and grandparent.
     link = tmp_path / "alias.jsonl"
-    link.symlink_to(t0_journal)
-    for target, dest in ((t0, t0_journal), (t0, link), (t1, t0_journal), (t1, t1_journal)):
+    link.symlink_to(journals[0])
+    hardlink = tmp_path / "hardlink.jsonl"
+    hardlink.hardlink_to(journals[0])
+    cases: list[tuple[Path, Path]] = [(t0, journals[0]), (t0, link), (t0, hardlink)]
+    for idx, victim in enumerate((t0, t1, t2)):
+        cases.append((t2, victim / "agent" / "trajectory.jsonl"))
+        cases.append((t2, victim / "agent" / f"fresh_cli_direct_{idx}" / ".." / "trajectory.jsonl"))
+
+    for target, dest in cases:
         rc = main(["export", str(target), "-o", str(dest)])
         err = capsys.readouterr().err
         assert rc == 2, (target, dest, err)
         assert "overwrite source journal" in err.lower(), err
+        assert [j.read_bytes() for j in journals] == before
+
+    api_cases: list[tuple[Path, Path]] = [(t0, journals[0]), (t0, link), (t0, hardlink)]
+    for idx, victim in enumerate((t0, t1, t2)):
+        api_cases.append((t2, victim / "agent" / "trajectory.jsonl"))
+        api_cases.append((t2, victim / "agent" / f"fresh_api_{idx}" / ".." / "trajectory.jsonl"))
+
+    for target, dest in api_cases:
         with pytest.raises(sprout.ExportError, match="overwrite source journal"):
             asyncio.run(sprout.export(target, output=dest))
-        assert t0_journal.read_bytes() == t0_before
-        assert t1_journal.read_bytes() == t1_before
+        assert [j.read_bytes() for j in journals] == before
 
-    # Source journals remain intact and readable on a subsequent export to a distinct file.
+    # All source journals remain intact and readable on a subsequent export to a distinct file.
     out_file = tmp_path / "out.jsonl"
-    assert main(["export", str(t1), "-o", str(out_file)]) == 0
-    assert [r["step"] for r in _load_jsonl_decimal(out_file)] == [1, 2, 3]
+    assert main(["export", str(t2), "-o", str(out_file)]) == 0
+    assert [r["step"] for r in _load_jsonl_decimal(out_file)] == [1, 2, 3, 4]
 
 
 @pytest.fixture(scope="module")

@@ -190,9 +190,9 @@ def export_records(target: str | Path, *, output: str | Path | None = None) -> l
     )
     if output is not None:
         out_path = Path(output).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         if out_path.exists() and any(out_path.samefile(src) for src in journals):
             raise ValueError(f"output path must not overwrite source journal: {output}")
-        out_path.parent.mkdir(parents=True, exist_ok=True)
         with out_path.open("w", encoding="utf-8") as fh:
             for record in records:
                 fh.write(encode_json(record) + "\n")
