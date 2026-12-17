@@ -13,6 +13,7 @@ from tests.repo.test_layering import modules_loaded_by
 from tests.support.paths import HARBOR_SHELL_TASK
 
 EXPECTED_ALL = [
+    "ExportError",
     "InvalidResumeError",
     "SnapshotInfo",
     "SnapshotList",
@@ -21,6 +22,7 @@ EXPECTED_ALL = [
     "SweepResult",
     "TrialNotFoundError",
     "TrialRun",
+    "export",
     "list_snapshots",
     "resume",
     "run",
@@ -28,15 +30,17 @@ EXPECTED_ALL = [
 ]
 
 
-def test_sprout_all_exposes_part1_async_api_types_and_errors():
+def test_sprout_all_exposes_public_async_api_types_and_errors():
     assert sorted(sprout.__all__) == EXPECTED_ALL
     for name in EXPECTED_ALL:
         assert hasattr(sprout, name)
-    assert not hasattr(sprout, "export")
-    assert not hasattr(sprout, "ExportError")
 
-    for fn_name in ("run", "list_snapshots", "resume", "sweep"):
+    for fn_name in ("run", "list_snapshots", "resume", "export", "sweep"):
         assert inspect.iscoroutinefunction(getattr(sprout, fn_name)), fn_name
+
+    # ADR-0016 C1 & ADR-0015 E20/E23: export has no include_parent switch.
+    export_params = list(inspect.signature(sprout.export).parameters)
+    assert export_params == ["target", "output"]
 
     # ADR-0017 C6: message_file is the sole message parameter on resume.
     resume_params = inspect.signature(sprout.resume).parameters
@@ -65,6 +69,7 @@ def test_import_sprout_does_not_load_harbor_or_internal_runtime_modules():
 
 
 def test_result_and_error_types_expose_expected_contracts():
+    assert issubclass(sprout.ExportError, sprout.SproutError)
     assert issubclass(sprout.InvalidResumeError, sprout.SproutError)
     assert issubclass(sprout.InvalidResumeError, ValueError)
     assert issubclass(sprout.SnapshotNotFoundError, sprout.SproutError)

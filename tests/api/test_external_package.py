@@ -71,6 +71,9 @@ async def run_search_workflow(
             agent_env={"LLM_API_KEY": "branch-2-secret"},
         ),
     )
+    plain_export = await sprout.export(branch_plain.trial_dir)
+    guided_export_path = message_dir / "guided.jsonl"
+    guided_export = await sprout.export(branch_guided.trial_dir, output=guided_export_path)
     swept = await sprout.sweep(baseline.trial_dir)
     swept_again = await sprout.sweep(baseline.trial_dir)
     return {
@@ -78,6 +81,9 @@ async def run_search_workflow(
         "listed": listed,
         "branch_plain": branch_plain,
         "branch_guided": branch_guided,
+        "plain_export": plain_export,
+        "guided_export": guided_export,
+        "guided_export_path": guided_export_path,
         "swept": swept,
         "swept_again": swept_again,
         "user_msg": user_msg,
@@ -99,13 +105,23 @@ async def sample_leaf_rollouts(
     *,
     trials_dir: Path,
     store: Path,
-) -> tuple[sprout.TrialRun, sprout.TrialRun, sprout.SnapshotList]:
+) -> tuple[
+    sprout.TrialRun,
+    sprout.TrialRun,
+    sprout.SnapshotList,
+    list[dict[str, object]],
+    list[dict[str, object]],
+]:
     fresh, resumed = await asyncio.gather(
         sprout.run(task, model="openai/scripted", snapshots=False, trials_dir=trials_dir, store=store),
         sprout.resume(source_trial, step=2, snapshots=False, trials_dir=trials_dir),
     )
     fresh_snapshots = await sprout.list_snapshots(fresh.trial_dir)
-    return fresh, resumed, fresh_snapshots
+    fresh_export, resumed_export = await asyncio.gather(
+        sprout.export(fresh.trial_dir),
+        sprout.export(resumed.trial_dir),
+    )
+    return fresh, resumed, fresh_snapshots, fresh_export, resumed_export
 """
 
 
@@ -205,6 +221,7 @@ class _FakeTrialHarness:
                     source_run_id=env_kwargs["source_run_id"],
                     source_step=source_step,
                     branch_step=source_step,
+                    source_trial=env_kwargs.get("source_trial"),
                 )
             journal.emit(
                 "sandbox.created",
@@ -214,9 +231,23 @@ class _FakeTrialHarness:
                 store=str(store),
             )
             journal.emit("run.started", slot="openhands-sdk", model=config.agent.model_name)
-            if snapshots_enabled:
-                steps = range(source_step + 1, 5)
-                for step in steps:
+            steps = range(source_step + 1, 5)
+            for step in steps:
+                journal.emit(
+                    "gateway.raw",
+                    step=step,
+                    status="ok",
+                    http_status=200,
+                    request={
+                        "model": config.agent.model_name,
+                        "messages": [{"role": "user", "content": f"step-{step}"}],
+                    },
+                    response={
+                        "id": f"chatcmpl-{self._counter}-{step}",
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": f"ok-{step}"}}],
+                    },
+                )
+                if snapshots_enabled:
                     snap_id = f"{sandbox_id}-{step:04d}-step-{step}"
                     (store / "snapshots" / snap_id).mkdir(parents=True, exist_ok=True)
                     (store / "snapshots" / f"{snap_id}.json").write_text("{}", encoding="utf-8")
@@ -269,9 +300,50 @@ async def test_uc1_external_package_runs_lists_parallel_resumes_and_sweeps(
     listed = out["listed"]
     branch_plain = out["branch_plain"]
     branch_guided = out["branch_guided"]
+    plain_export = out["plain_export"]
+    guided_export = out["guided_export"]
+    guided_export_path = out["guided_export_path"]
     swept = out["swept"]
     swept_again = out["swept_again"]
     user_msg = out["user_msg"]
+
+    expected_keys = {
+        "step",
+        "trial",
+        "run_id",
+        "parent",
+        "parent_run_id",
+        "source_step",
+        "from_parent",
+        "snapshot_id",
+        "status",
+        "http_status",
+        "request",
+        "response",
+    }
+    baseline_path = str(baseline.trial_dir.resolve())
+    for branch, exported in ((branch_plain, plain_export), (branch_guided, guided_export)):
+        assert [row["step"] for row in exported] == [1, 2, 3, 4]
+        for row in exported:
+            assert set(row) == expected_keys
+            assert "reward" not in row
+        assert all(
+            row["trial"] == baseline_path
+            and row["parent"] is None
+            and row["source_step"] is None
+            and row["from_parent"] is True
+            for row in exported[:2]
+        )
+        assert all(
+            row["trial"] == str(branch.trial_dir.resolve())
+            and row["parent"] == baseline_path
+            and row["source_step"] == 2
+            and row["from_parent"] is False
+            for row in exported[2:]
+        )
+    assert [
+        json.loads(line) for line in guided_export_path.read_text(encoding="utf-8").splitlines()
+    ] == guided_export
 
     assert isinstance(baseline, sprout.TrialRun) and baseline.ok and baseline.reward == 1.0
     assert isinstance(listed, sprout.SnapshotList)
@@ -326,7 +398,7 @@ async def test_uc2_no_snapshots_typed_result(tmp_path, monkeypatch, capsys, fake
     snapshots_before = sorted(p.name for p in (fake_btrfs_store / "snapshots").iterdir())
     plugin = _load_external_module(tmp_path / "external_rl_plugin", "rl_plugin", EXTERNAL_RL_PLUGIN)
 
-    fresh, resumed, fresh_snapshots = await plugin.sample_leaf_rollouts(
+    fresh, resumed, fresh_snapshots, fresh_export, resumed_export = await plugin.sample_leaf_rollouts(
         HARBOR_SHELL_TASK, source.trial_dir, trials_dir=trials_dir, store=fake_btrfs_store
     )
 
@@ -344,6 +416,30 @@ async def test_uc2_no_snapshots_typed_result(tmp_path, monkeypatch, capsys, fake
     assert harness.configs[2].agent.kwargs["snapshots"] is False
     assert fresh_snapshots.snapshots == ()
     assert fresh_snapshots.swept is False
+
+    # ADR-0016 C4: raw export records carry parent/source_step and zero Core RL fields.
+    assert [row["step"] for row in fresh_export] == [1, 2, 3, 4]
+    assert all(
+        row["parent"] is None
+        and row["source_step"] is None
+        and row["from_parent"] is False
+        and row["snapshot_id"] is None
+        and "reward" not in row
+        for row in fresh_export
+    )
+    assert [row["step"] for row in resumed_export] == [1, 2, 3, 4]
+    assert all(
+        row["from_parent"] is True and row["snapshot_id"] is not None and "reward" not in row
+        for row in resumed_export[:2]
+    )
+    assert all(
+        row["parent"] == str(source.trial_dir.resolve())
+        and row["source_step"] == 2
+        and row["from_parent"] is False
+        and row["snapshot_id"] is None
+        and "reward" not in row
+        for row in resumed_export[2:]
+    )
     with pytest.raises(sprout.SnapshotNotFoundError):
         await sprout.resume(fresh.trial_dir, step=1, trials_dir=trials_dir)
 
