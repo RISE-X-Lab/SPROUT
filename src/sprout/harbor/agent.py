@@ -158,7 +158,7 @@ async def run_with_gateway(
             if require_user_request and isinstance(message, bytes) and requests == 0:
                 raise ValueError(
                     "the user message was not delivered: the agent sent no model request "
-                    "(step_limit or cost_limit already reached)"
+                    "(cost_limit already reached)"
                 )
             status = "completed"
         finally:
