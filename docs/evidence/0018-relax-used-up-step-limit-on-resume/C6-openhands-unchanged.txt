@@ -1,0 +1,17 @@
+1b4effca36b16425394dc71497e11c6938389776
+Constraint: ADR-0018 C6 (D7) — OpenHands code and tests unchanged and passing
+
+$ git diff origin/refactor...HEAD -- src/sprout/harbor/openhands.py src/sprout/harbor/openhands_runner.py tests/harbor/test_openhands.py
+(empty output)
+[exit code: 0]
+
+$ python3 -m pytest tests/harbor/test_openhands.py -q -m 'not slow'
+..................................................................       [100%]
+=============================== warnings summary ===============================
+tests/harbor/test_openhands.py: 31 warnings
+  <venv>/lib/python3.13/site-packages/harbor/trial/trial.py:848: DeprecationWarning: Task.checksum will be deprecated soon. Use TrialLock.task.digest from the trial lock when you need the task content hash.
+    task_checksum=self.task.checksum,
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+66 passed, 18 deselected, 31 warnings in 26.59s
+[exit code: 0]

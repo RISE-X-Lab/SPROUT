@@ -1,0 +1,36 @@
+1b4effca36b16425394dc71497e11c6938389776
+Constraints: ADR-0018 C2, C3 (D4=no), C4 (D3=ii), C5 — runner limit behavior, trial cost_limit refusal, and ended-step behavior
+
+=== C2: Runner step_limit transitions ===
+used_up (LimitsExceeded): restored n_calls=2 step_limit=2 -> final step_limit=7 n_calls=7 sent_requests=5 exit='LimitsExceeded' saved_traj_step_limit=7
+used_up (Submitted): restored n_calls=2 step_limit=2 -> final step_limit=7 n_calls=7 sent_requests=5 exit='LimitsExceeded' saved_traj_step_limit=7
+remaining_budget: restored n_calls=1 step_limit=2 -> final step_limit=2 n_calls=2 sent_requests=1 exit='LimitsExceeded'
+disabled_limit: restored n_calls=2 step_limit=0 -> final step_limit=0 n_calls=3 exit='Submitted'
+
+=== C3 (D4 = no): Used-up cost_limit stays unchanged; trial fails with ValueError ===
+runner cost==cost_limit (step_limit=0): final cost_limit=1.0 n_calls=2 sent_requests=0 exit='LimitsExceeded'
+runner cost==cost_limit (step_limit=2): final cost_limit=1.0 n_calls=2 sent_requests=0 exit='LimitsExceeded'
+trial_exception_type='ValueError'
+trial_exception_message='the user message was not delivered: the agent sent no model request (cost_limit already reached)'
+trial_verifier_result=None
+
+=== C4 (D3 = ii): Direct resume past inherited step_limit (5 > 2 -> 10, 5 requests) ===
+direct_resume_past_limit: restored n_calls=5 step_limit=2 -> final step_limit=10 n_calls=10 sent_requests=5 exit='LimitsExceeded'
+
+=== C5: Ended last step at n_calls == step_limit (direct resume: 0 requests, limit untouched) ===
+ended_direct_resume: restored n_calls=2 step_limit=2 -> final step_limit=2 steps_called=0 exit='LimitsExceeded'
+
+=== Fast tests for C2, C3, C4, C5 ===
+$ python3 -m pytest --no-header -v -W ignore::DeprecationWarning tests/harbor/test_mini_swe_agent.py::test_runner_raises_used_up_step_limit_by_5_and_keeps_other_limits tests/harbor/test_mini_swe_agent.py::test_runner_keeps_used_up_cost_limit tests/harbor/test_mini_swe_agent.py::test_user_message_without_model_request_fails_trial_without_verifier tests/harbor/test_mini_swe_agent.py::test_runner_direct_resume_past_inherited_step_limit_runs_at_most_5_steps tests/harbor/test_mini_swe_agent.py::test_runner_exits_with_zero_steps_on_ended_state_and_handles_repeated_format_errors tests/harbor/test_mini_swe_agent.py::test_final_step_with_assistant_message_fails_trial_without_verifier
+============================= test session starts ==============================
+collecting ... collected 6 items
+
+tests/harbor/test_mini_swe_agent.py::test_runner_raises_used_up_step_limit_by_5_and_keeps_other_limits PASSED [ 16%]
+tests/harbor/test_mini_swe_agent.py::test_runner_keeps_used_up_cost_limit PASSED [ 33%]
+tests/harbor/test_mini_swe_agent.py::test_user_message_without_model_request_fails_trial_without_verifier[asyncio] PASSED [ 50%]
+tests/harbor/test_mini_swe_agent.py::test_final_step_with_assistant_message_fails_trial_without_verifier[asyncio] PASSED [ 66%]
+tests/harbor/test_mini_swe_agent.py::test_runner_direct_resume_past_inherited_step_limit_runs_at_most_5_steps PASSED [ 83%]
+tests/harbor/test_mini_swe_agent.py::test_runner_exits_with_zero_steps_on_ended_state_and_handles_repeated_format_errors PASSED [100%]
+
+============================== 6 passed in 3.34s ===============================
+[exit code: 0]

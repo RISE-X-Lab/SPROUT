@@ -1,0 +1,74 @@
+1b4effca36b16425394dc71497e11c6938389776
+Use case: ADR-0018 UC-1 (C1) & live C4 (D3 = ii) — sprout resume relaxes used-up mini-swe-agent step_limit by 5 (openai/scripted on real Podman + btrfs)
+
+Input <tmp>/user.json: {"role": "user", "content": "  Line one.\r\n\u68c0\u67e5 tests/test_app.py \u2014 {\"role\": \"assistant\", \"content\": \"caf\u00e9\"}\r\n  "}
+
+=== 1A. Source trial hits step_limit=2 (LimitsExceeded) -> sprout resume --step 2 --message-file (7 replies offered; capped at 5) ===
+source_trial=<tmp>/trials/uc1-source-limits ok=True model_requests=2 step_limit=2 api_calls=2 exit_status='LimitsExceeded'
+$ sprout resume <tmp>/trials/uc1-source-limits --step 2 --message-file <tmp>/user.json --store <store> --trials-dir <tmp>/trials --trial-name uc1-resume-capped
+trial_name: uc1-resume-capped
+trial_dir: <tmp>/trials/uc1-resume-capped
+rewards: {"reward": 1.0}
+[exit code: 0]
+offered_replies=7 sent_model_requests=5
+first_request_tail_roles=['assistant', 'tool', 'user'] exit_roles_in_request=[]
+user_message_occurrences=1 exact_bytes_match=True
+trajectory: step_limit=7 api_calls=7 exit_status='LimitsExceeded' last_msg_role='exit'
+result.json: exception_info=None verifier_rewards={'reward': 1.0}
+journal: gateway_requests=5 run_finished_status='completed'
+source_step2_snapshot: ro=ro=true sha256_unchanged=True
+
+=== 1B. Second resume from same step-2 snapshot submitting early (2 requests <= 5) ===
+$ sprout resume <tmp>/trials/uc1-source-limits --step 2 --message-file <tmp>/user.json --store <store> --trials-dir <tmp>/trials --trial-name uc1-resume-submitted
+trial_name: uc1-resume-submitted
+trial_dir: <tmp>/trials/uc1-resume-submitted
+rewards: {"reward": 1.0}
+[exit code: 0]
+sent_model_requests=2 exact_bytes_match=True
+trajectory: step_limit=7 api_calls=4 exit_status='Submitted' last_msg_role='exit'
+result.json: exception_info=None verifier_rewards={'reward': 1.0}
+source_step2_snapshot: ro=ro=true sha256_unchanged=True
+
+=== 1C. Source trial Submitted at exact step_limit=2 (replaces PR #13 case 4C) -> sprout resume succeeds ===
+source_trial=<tmp>/trials/uc1-source-submitted ok=True model_requests=2 step_limit=2 api_calls=2 exit_status='Submitted'
+$ sprout resume <tmp>/trials/uc1-source-submitted --step 2 --message-file <tmp>/user.json --store <store> --trials-dir <tmp>/trials --trial-name uc1-resume-after-submitted-limit
+trial_name: uc1-resume-after-submitted-limit
+trial_dir: <tmp>/trials/uc1-resume-after-submitted-limit
+rewards: {"reward": 1.0}
+[exit code: 0]
+sent_model_requests=2 trajectory: step_limit=7 api_calls=4 exit_status='Submitted'
+result.json: exception_info=None verifier_rewards={'reward': 1.0}
+source_step2_snapshot: ro=ro=true sha256_unchanged=True
+
+=== 1D. Live C4 (D3 = ii): Direct sprout resume (no --message-file) from non-ended step 5 of 1A's relaxed trial ===
+parent_config_inherited_step_limit=2 resumed_from_step=5
+$ sprout resume <tmp>/trials/uc1-resume-capped --step 5 --store <store> --trials-dir <tmp>/trials --trial-name c4-direct-resume-step5
+trial_name: c4-direct-resume-step5
+trial_dir: <tmp>/trials/c4-direct-resume-step5
+rewards: {"reward": 1.0}
+[exit code: 0]
+offered_replies=7 sent_model_requests=5
+trajectory: step_limit=10 api_calls=10 exit_status='LimitsExceeded'
+result.json: exception_info=None verifier_rewards={'reward': 1.0}
+source_step5_snapshot: ro=ro=true sha256_unchanged=True
+
+=== Cleanup: sprout sweep --yes on all created trials ===
+$ sprout sweep <tmp>/trials/c4-direct-resume-step5 --store <store> --yes
+<tmp>/trials/c4-direct-resume-step5/agent/trajectory.jsonl: deleted 5, failed 0 (store: <store>)
+[exit code: 0]
+$ sprout sweep <tmp>/trials/uc1-resume-after-submitted-limit --store <store> --yes
+<tmp>/trials/uc1-resume-after-submitted-limit/agent/trajectory.jsonl: deleted 2, failed 0 (store: <store>)
+[exit code: 0]
+$ sprout sweep <tmp>/trials/uc1-source-submitted --store <store> --yes
+<tmp>/trials/uc1-source-submitted/agent/trajectory.jsonl: deleted 2, failed 0 (store: <store>)
+[exit code: 0]
+$ sprout sweep <tmp>/trials/uc1-resume-submitted --store <store> --yes
+<tmp>/trials/uc1-resume-submitted/agent/trajectory.jsonl: deleted 2, failed 0 (store: <store>)
+[exit code: 0]
+$ sprout sweep <tmp>/trials/uc1-resume-capped --store <store> --yes
+<tmp>/trials/uc1-resume-capped/agent/trajectory.jsonl: deleted 5, failed 0 (store: <store>)
+[exit code: 0]
+$ sprout sweep <tmp>/trials/uc1-source-limits --store <store> --yes
+<tmp>/trials/uc1-source-limits/agent/trajectory.jsonl: deleted 2, failed 0 (store: <store>)
+[exit code: 0]
+store_snapshots_before=4 store_snapshots_after=4 new_snapshots_remaining=[]
