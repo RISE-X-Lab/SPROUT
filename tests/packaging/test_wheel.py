@@ -108,7 +108,7 @@ def test_wheel_installs_into_empty_venv_and_runs_sprout_doctor_without_go(tmp_pa
         [str(sprout_bin), "--help"], cwd=outside, env=env, capture_output=True, text=True, timeout=30
     )
     assert help_run.returncode == 0, help_run.stderr
-    assert "{snapshots,resume,sweep,doctor,reap}" in help_run.stdout
+    assert "{snapshots,resume,sweep,doctor,reap,export}" in help_run.stdout
 
     doctor_run = subprocess.run(
         [
@@ -180,7 +180,7 @@ def test_wheel_full_pip_install_with_dependencies_runs_sprout_doctor_without_go(
         [str(sprout_bin), "--help"], cwd=outside, env=env, capture_output=True, text=True, timeout=30
     )
     assert help_run.returncode == 0, help_run.stderr
-    assert "{snapshots,resume,sweep,doctor,reap}" in help_run.stdout
+    assert "{snapshots,resume,sweep,doctor,reap,export}" in help_run.stdout
 
     doctor_run = subprocess.run(
         [str(sprout_bin), "doctor", "--json"],
