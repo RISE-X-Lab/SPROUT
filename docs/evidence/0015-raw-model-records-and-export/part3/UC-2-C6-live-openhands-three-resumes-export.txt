@@ -1,0 +1,962 @@
+Code commit: 2e8fb1b3ef38ee969c46539b34667f6e4be39f5a
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, https://github.com/laude-institute/terminal-bench-2.git @ 2fd12b88aafdd04a52c298e3940bcb189f9766d6)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+Agent: `sprout.harbor:SproutOpenHandsSDK` (`version=1.68.0`) on rootless Podman + btrfs
+Use case / Constraints: ADR-0015 UC-2 (C2, C4, C6, C11, E17) — three live resumed branches from root step 2 (direct, user message file, assistant message file) exported with recursive parent-chain joining and input-to-output inserted-message verification
+
+=== 1. Branch A: Direct resume from step 2 ===
+$ sprout resume <tmp>/trials/oh-root --step 2 --trials-dir <tmp>/trials --trial-name oh-branch-direct
+trial_name: oh-branch-direct
+trial_dir: <tmp>/trials/oh-branch-direct
+rewards: {"reward": 0.0}
+[exit code: 0]
+$ sprout export <tmp>/trials/oh-branch-direct -o <tmp>/exports/branch-direct.jsonl
+[exit code: 0]
+row_count=16, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-69479bd7cbd7-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-69479bd7cbd7-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0001-step-3",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0002-step-4",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0003-step-5",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0004-step-6",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0005-step-7",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0006-step-8",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0007-step-9",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0008-step-10",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0009-step-11",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0010-step-12",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0011-step-13",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0012-step-14",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0013-step-15",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-branch-direct",
+    "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-6d4b87ed6d22-0014-step-16",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+
+=== 2. Branch B: Resume from step 2 with user --message-file ===
+Input file `<tmp>/user.json`:
+{
+  "role": "user",
+  "content": "Before finishing, verify the certificate files in /app/ssl with openssl x509 -noout -text."
+}
+$ sprout resume <tmp>/trials/oh-root --step 2 --message-file <tmp>/user.json --trials-dir <tmp>/trials --trial-name oh-branch-user
+trial_name: oh-branch-user
+trial_dir: <tmp>/trials/oh-branch-user
+rewards: {"reward": 0.0}
+[exit code: 0]
+$ sprout export <tmp>/trials/oh-branch-user -o <tmp>/exports/branch-user.jsonl
+[exit code: 0]
+row_count=20, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-69479bd7cbd7-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-69479bd7cbd7-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0001-step-3",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0002-step-4",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0003-step-5",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0004-step-6",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0005-step-7",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0006-step-8",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0007-step-9",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0008-step-10",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0009-step-11",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0010-step-12",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0011-step-13",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0012-step-14",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0013-step-15",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0014-step-16",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 17,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0015-step-17",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 18,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0016-step-18",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 19,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0017-step-19",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 20,
+    "trial": "<tmp>/trials/oh-branch-user",
+    "run_id": "c302a84683884a10b2fa970ac08537a6",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-1c75f040f8a4-0018-step-20",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+
+=== 3. Branch C: Resume from step 2 with assistant --message-file ===
+Input file `<tmp>/assistant.json`:
+{
+  "role": "assistant",
+  "content": "Inspect the working directory and certificate files first.",
+  "tool_calls": [
+    {
+      "id": "call_inserted_live_1",
+      "type": "function",
+      "function": {
+        "name": "terminal",
+        "arguments": "{\"command\": \"pwd && ls -la /app\"}"
+      }
+    }
+  ]
+}
+$ sprout resume <tmp>/trials/oh-root --step 2 --message-file <tmp>/assistant.json --trials-dir <tmp>/trials --trial-name oh-branch-assistant
+trial_name: oh-branch-assistant
+trial_dir: <tmp>/trials/oh-branch-assistant
+rewards: {"reward": 1.0}
+[exit code: 0]
+$ sprout export <tmp>/trials/oh-branch-assistant -o <tmp>/exports/branch-assistant.jsonl
+[exit code: 0]
+row_count=17, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-69479bd7cbd7-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": true,
+    "snapshot_id": "sprout-69479bd7cbd7-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0001-step-3",
+    "status": "inserted",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0002-step-4",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0003-step-5",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0004-step-6",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0005-step-7",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0006-step-8",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0007-step-9",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0008-step-10",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0009-step-11",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0010-step-12",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0011-step-13",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0012-step-14",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0013-step-15",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0014-step-16",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 17,
+    "trial": "<tmp>/trials/oh-branch-assistant",
+    "run_id": "5128e77e04bf493aaff96d3ac3648268",
+    "parent": "<tmp>/trials/oh-root",
+    "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "source_step": 2,
+    "from_parent": false,
+    "snapshot_id": "sprout-fc531a8b5de7-0015-step-17",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+
+=== 4. Input-to-output inserted message comparison (Gap 2) ===
+Comparison script (`<tmp>/verify_inserted.py`, selects producing trial & step 3, compares `user.json` against exported step-3 `request.messages`, and compares `assistant.json` against exported step-3 `response.choices[0].message` with exact key order):
+```python
+#!/usr/bin/env python3
+"""Compare user/assistant input message files against exported step-3 records in resumed branches."""
+
+from __future__ import annotations
+
+import json
+import sys
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+
+def exact_equal_ordered(a: Any, b: Any) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (float, Decimal)) and isinstance(b, (float, Decimal)):
+        da = Decimal(repr(a)) if isinstance(a, float) else a
+        db = Decimal(repr(b)) if isinstance(b, float) else b
+        return da == db
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return list(a.keys()) == list(b.keys()) and all(
+            exact_equal_ordered(a[k], b[k]) for k in a
+        )
+    if isinstance(a, list):
+        return len(a) == len(b) and all(exact_equal_ordered(x, y) for x, y in zip(a, b, strict=True))
+    return bool(a == b)
+
+
+def load_jsonl_decimal(path: Path) -> list[dict[str, Any]]:
+    return [
+        json.loads(line.decode("utf-8"), parse_float=Decimal)
+        for line in path.read_bytes().splitlines()
+        if line.strip()
+    ]
+
+
+def extract_text_parts(content: Any) -> list[str]:
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, list):
+        return [
+            part["text"]
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+        ]
+    return []
+
+
+def check_user(user_file: Path, branch_dir: Path, branch_jsonl: Path) -> dict[str, Any]:
+    inp = json.loads(user_file.read_text(encoding="utf-8"))
+    rows = load_jsonl_decimal(branch_jsonl)
+    branch_abs = str(branch_dir.resolve())
+    step3 = next(r for r in rows if r["trial"] == branch_abs and r["step"] == 3 and not r["from_parent"])
+    messages = step3["request"]["messages"]
+    matches = [
+        (idx, msg)
+        for idx, msg in enumerate(messages)
+        if msg.get("role") == inp["role"] and inp["content"] in extract_text_parts(msg.get("content"))
+    ]
+    assert len(matches) == 1, f"expected 1 exact inserted user message, found {len(matches)}"
+    matched_idx, matched_msg = matches[0]
+    matched_texts = extract_text_parts(matched_msg["content"])
+    exact_text = matched_texts == [inp["content"]]
+    assert exact_text, (matched_texts, inp["content"])
+    return {
+        "kind": "user",
+        "producing_trial": step3["trial"],
+        "selected_step": step3["step"],
+        "from_parent": step3["from_parent"],
+        "input_role": inp["role"],
+        "exported_message_role": matched_msg["role"],
+        "matched_request_message_index": matched_idx,
+        "total_request_messages": len(messages),
+        "input_text_chars": len(inp["content"]),
+        "exported_text_chars": len(matched_texts[0]),
+        "exact_text_equal": exact_text,
+    }
+
+
+def check_assistant(asst_file: Path, branch_dir: Path, branch_jsonl: Path) -> dict[str, Any]:
+    inp = json.loads(asst_file.read_text(encoding="utf-8"))
+    rows = load_jsonl_decimal(branch_jsonl)
+    branch_abs = str(branch_dir.resolve())
+    step3 = next(r for r in rows if r["trial"] == branch_abs and r["step"] == 3 and not r["from_parent"])
+    resp = step3["response"]
+    choice = resp["choices"][0]
+    msg_equal = exact_equal_ordered(choice["message"], inp)
+    zero_usage = resp["usage"] == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    has_int_created = type(resp.get("created")) is int
+    has_local_id = isinstance(resp.get("id"), str) and resp["id"].startswith("chatcmpl-sprout-")
+    assert step3["status"] == "inserted" and step3["http_status"] == 200
+    assert msg_equal and zero_usage and has_int_created and has_local_id
+    return {
+        "kind": "assistant",
+        "producing_trial": step3["trial"],
+        "selected_step": step3["step"],
+        "from_parent": step3["from_parent"],
+        "status": step3["status"],
+        "http_status": step3["http_status"],
+        "input_role": inp["role"],
+        "exported_message_role": choice["message"]["role"],
+        "assistant_message_exact_ordered_equal": msg_equal,
+        "finish_reason": choice["finish_reason"],
+        "zero_usage_equal": zero_usage,
+        "has_int_created": has_int_created,
+        "has_local_chatcmpl_id": has_local_id,
+        "response_top_keys": list(resp.keys()),
+    }
+
+
+def main() -> None:
+    user_file, user_dir, user_jsonl, asst_file, asst_dir, asst_jsonl = [Path(p) for p in sys.argv[1:7]]
+    report = {
+        "user_insertion": check_user(user_file, user_dir, user_jsonl),
+        "assistant_insertion": check_assistant(asst_file, asst_dir, asst_jsonl),
+    }
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
+```
+$ python3 <tmp>/verify_inserted.py <tmp>/user.json <tmp>/trials/oh-branch-user <tmp>/exports/branch-user.jsonl <tmp>/assistant.json <tmp>/trials/oh-branch-assistant <tmp>/exports/branch-assistant.jsonl
+{
+  "user_insertion": {
+    "kind": "user",
+    "producing_trial": "<tmp>/trials/oh-branch-user",
+    "selected_step": 3,
+    "from_parent": false,
+    "input_role": "user",
+    "exported_message_role": "user",
+    "matched_request_message_index": 6,
+    "total_request_messages": 7,
+    "input_text_chars": 90,
+    "exported_text_chars": 90,
+    "exact_text_equal": true
+  },
+  "assistant_insertion": {
+    "kind": "assistant",
+    "producing_trial": "<tmp>/trials/oh-branch-assistant",
+    "selected_step": 3,
+    "from_parent": false,
+    "status": "inserted",
+    "http_status": 200,
+    "input_role": "assistant",
+    "exported_message_role": "assistant",
+    "assistant_message_exact_ordered_equal": true,
+    "finish_reason": "tool_calls",
+    "zero_usage_equal": true,
+    "has_int_created": true,
+    "has_local_chatcmpl_id": true,
+    "response_top_keys": [
+      "id",
+      "object",
+      "created",
+      "model",
+      "choices",
+      "usage"
+    ]
+  }
+}
+[exit code: 0]
+
+Shortened excerpt of exported step-3 locally inserted assistant reply (omitted from this excerpt: `trial`, `run_id`, `parent_run_id`, `snapshot_id`, and `request` [all verified in `verify_fidelity.py` in UC-1]; placeholdered: `response.id`, `response.created`, `response.model`):
+{
+  "step": 3,
+  "status": "inserted",
+  "http_status": 200,
+  "from_parent": false,
+  "parent": "<tmp>/trials/oh-root",
+  "source_step": 2,
+  "response": {
+    "id": "<chatcmpl-sprout-id>",
+    "object": "chat.completion",
+    "created": "<unix_ts>",
+    "model": "<model>",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "Inspect the working directory and certificate files first.",
+          "tool_calls": [
+            {
+              "id": "call_inserted_live_1",
+              "type": "function",
+              "function": {
+                "name": "terminal",
+                "arguments": "{\"command\": \"pwd && ls -la /app\"}"
+              }
+            }
+          ]
+        },
+        "finish_reason": "tool_calls"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0
+    }
+  }
+}

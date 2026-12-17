@@ -1,0 +1,416 @@
+Code commit: 2e8fb1b3ef38ee969c46539b34667f6e4be39f5a
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, https://github.com/laude-institute/terminal-bench-2.git @ 2fd12b88aafdd04a52c298e3940bcb189f9766d6)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+Agent: `sprout.harbor:SproutOpenHandsSDK` (`version=1.68.0`) on rootless Podman + btrfs
+Use case / Constraints: ADR-0016 C3 & C4 (live export) — external Python script importing ONLY top-level `sprout` awaits `sprout.export(...)` across all 6 live trials (root, 3 resumed branches, `snapshots=false` baseline, `--no-snapshots` leaf), recursively compares every row including dict key order against independently read CLI JSONL files, and lists concrete `trial`, `run_id`, `parent`, `parent_run_id`, `source_step`, `from_parent` values per trial
+
+External script AST imports (no internal sprout.*/harbor/sprout_sandbox imports): ['__future__', 'asyncio', 'decimal', 'json', 'pathlib', 'sprout', 'sys', 'typing']
+Complete external script (`<tmp>/ext_api_check.py`):
+```python
+#!/usr/bin/env python3
+"""External package script importing ONLY top-level `sprout` (ADR-0016 C3 & C4 live export check)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import sprout
+
+EXPORT_KEYS = (
+    "step",
+    "trial",
+    "run_id",
+    "parent",
+    "parent_run_id",
+    "source_step",
+    "from_parent",
+    "snapshot_id",
+    "status",
+    "http_status",
+    "request",
+    "response",
+)
+RL_FIELDS = {
+    "reward",
+    "rewards",
+    "return",
+    "advantage",
+    "advantages",
+    "logprob",
+    "logprobs",
+    "token_ids",
+    "prompt_token_ids",
+}
+
+
+def exact_equal_ordered(a: Any, b: Any) -> bool:
+    """Recursive equality checking exact dict key insertion order and exact Decimal numbers."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (float, Decimal)) and isinstance(b, (float, Decimal)):
+        da = Decimal(repr(a)) if isinstance(a, float) else a
+        db = Decimal(repr(b)) if isinstance(b, float) else b
+        return da == db
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return list(a.keys()) == list(b.keys()) and all(
+            exact_equal_ordered(a[k], b[k]) for k in a
+        )
+    if isinstance(a, list):
+        return len(a) == len(b) and all(exact_equal_ordered(x, y) for x, y in zip(a, b, strict=True))
+    return bool(a == b)
+
+
+def summarize_provenance_groups(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: list[dict[str, Any]] = []
+    for row in rows:
+        key = (
+            row["trial"],
+            row["run_id"],
+            row["parent"],
+            row["parent_run_id"],
+            row["source_step"],
+            row["from_parent"],
+        )
+        if groups and groups[-1]["_key"] == key:
+            groups[-1]["steps"].append(row["step"])
+            groups[-1]["statuses"].append(row["status"])
+            groups[-1]["snapshot_nulls"].append(row["snapshot_id"] is None)
+        else:
+            groups.append(
+                {
+                    "_key": key,
+                    "trial": row["trial"],
+                    "run_id": row["run_id"],
+                    "parent": row["parent"],
+                    "parent_run_id": row["parent_run_id"],
+                    "source_step": row["source_step"],
+                    "from_parent": row["from_parent"],
+                    "steps": [row["step"]],
+                    "statuses": [row["status"]],
+                    "snapshot_nulls": [row["snapshot_id"] is None],
+                }
+            )
+    return [
+        {
+            "trial": g["trial"],
+            "run_id": g["run_id"],
+            "parent": g["parent"],
+            "parent_run_id": g["parent_run_id"],
+            "source_step": g["source_step"],
+            "from_parent": g["from_parent"],
+            "row_count": len(g["steps"]),
+            "step_range": [g["steps"][0], g["steps"][-1]],
+            "all_snapshot_ids_null": all(g["snapshot_nulls"]),
+            "any_snapshot_id_null": any(g["snapshot_nulls"]),
+            "distinct_statuses": sorted(set(g["statuses"])),
+        }
+        for g in groups
+    ]
+
+
+async def check_all(pairs: list[tuple[str, Path, Path]]) -> list[dict[str, Any]]:
+    api_batches = await asyncio.gather(*(sprout.export(trial_dir) for _, trial_dir, _ in pairs))
+    summary: list[dict[str, Any]] = []
+    for (label, _trial_dir, cli_jsonl), api_rows in zip(pairs, api_batches, strict=True):
+        cli_rows = [
+            json.loads(line.decode("utf-8"), parse_float=Decimal)
+            for line in cli_jsonl.read_bytes().splitlines()
+            if line.strip()
+        ]
+        row_count_mismatch = int(len(api_rows) != len(cli_rows))
+        schema_mismatches = sum(
+            1 for r in api_rows if tuple(r.keys()) != EXPORT_KEYS or any(k in RL_FIELDS for k in r)
+        )
+        ordered_value_mismatches = sum(
+            1 for a, b in zip(api_rows, cli_rows, strict=False) if not exact_equal_ordered(a, b)
+        )
+        rl_present = sorted({k for r in api_rows for k in r if k in RL_FIELDS})
+        summary.append(
+            {
+                "label": label,
+                "api_row_count": len(api_rows),
+                "cli_row_count": len(cli_rows),
+                "row_count_mismatch": row_count_mismatch,
+                "schema_mismatches": schema_mismatches,
+                "ordered_value_mismatches": ordered_value_mismatches,
+                "rl_fields_present": rl_present,
+                "provenance_groups": summarize_provenance_groups(api_rows),
+            }
+        )
+    return summary
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    assert len(args) >= 3 and len(args) % 3 == 0
+    pairs = [(args[i], Path(args[i + 1]), Path(args[i + 2])) for i in range(0, len(args), 3)]
+    report = asyncio.run(check_all(pairs))
+    print(json.dumps(report, indent=2))
+    for item in report:
+        assert item["row_count_mismatch"] == 0, item
+        assert item["schema_mismatches"] == 0, item
+        assert item["ordered_value_mismatches"] == 0, item
+        assert item["rl_fields_present"] == [], item
+
+
+if __name__ == "__main__":
+    main()
+```
+$ python3 <tmp>/ext_api_check.py oh-root <tmp>/trials/oh-root <tmp>/exports/out.jsonl oh-branch-direct <tmp>/trials/oh-branch-direct <tmp>/exports/branch-direct.jsonl oh-branch-user <tmp>/trials/oh-branch-user <tmp>/exports/branch-user.jsonl oh-branch-assistant <tmp>/trials/oh-branch-assistant <tmp>/exports/branch-assistant.jsonl oh-nosnap-base <tmp>/trials/oh-nosnap-base <tmp>/exports/nosnap-base.jsonl oh-nosnap-leaf <tmp>/trials/oh-nosnap-leaf <tmp>/exports/nosnap-leaf.jsonl
+[
+  {
+    "label": "oh-root",
+    "api_row_count": 17,
+    "cli_row_count": 17,
+    "row_count_mismatch": 0,
+    "schema_mismatches": 0,
+    "ordered_value_mismatches": 0,
+    "rl_fields_present": [],
+    "provenance_groups": [
+      {
+        "trial": "<tmp>/trials/oh-root",
+        "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "parent": null,
+        "parent_run_id": null,
+        "source_step": null,
+        "from_parent": false,
+        "row_count": 17,
+        "step_range": [
+          1,
+          17
+        ],
+        "all_snapshot_ids_null": false,
+        "any_snapshot_id_null": false,
+        "distinct_statuses": [
+          "ok"
+        ]
+      }
+    ]
+  },
+  {
+    "label": "oh-branch-direct",
+    "api_row_count": 16,
+    "cli_row_count": 16,
+    "row_count_mismatch": 0,
+    "schema_mismatches": 0,
+    "ordered_value_mismatches": 0,
+    "rl_fields_present": [],
+    "provenance_groups": [
+      {
+        "trial": "<tmp>/trials/oh-root",
+        "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "parent": null,
+        "parent_run_id": null,
+        "source_step": null,
+        "from_parent": true,
+        "row_count": 2,
+        "step_range": [
+          1,
+          2
+        ],
+        "all_snapshot_ids_null": false,
+        "any_snapshot_id_null": false,
+        "distinct_statuses": [
+          "ok"
+        ]
+      },
+      {
+        "trial": "<tmp>/trials/oh-branch-direct",
+        "run_id": "ebd484c67c0a4de3bc4a2ece0701c6ec",
+        "parent": "<tmp>/trials/oh-root",
+        "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "source_step": 2,
+        "from_parent": false,
+        "row_count": 14,
+        "step_range": [
+          3,
+          16
+        ],
+        "all_snapshot_ids_null": false,
+        "any_snapshot_id_null": false,
+        "distinct_statuses": [
+          "ok"
+        ]
+      }
+    ]
+  },
+  {
+    "label": "oh-branch-user",
+    "api_row_count": 20,
+    "cli_row_count": 20,
+    "row_count_mismatch": 0,
+    "schema_mismatches": 0,
+    "ordered_value_mismatches": 0,
+    "rl_fields_present": [],
+    "provenance_groups": [
+      {
+        "trial": "<tmp>/trials/oh-root",
+        "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "parent": null,
+        "parent_run_id": null,
+        "source_step": null,
+        "from_parent": true,
+        "row_count": 2,
+        "step_range": [
+          1,
+          2
+        ],
+        "all_snapshot_ids_null": false,
+        "any_snapshot_id_null": false,
+        "distinct_statuses": [
+          "ok"
+        ]
+      },
+      {
+        "trial": "<tmp>/trials/oh-branch-user",
+        "run_id": "c302a84683884a10b2fa970ac08537a6",
+        "parent": "<tmp>/trials/oh-root",
+        "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "source_step": 2,
+        "from_parent": false,
+        "row_count": 18,
+        "step_range": [
+          3,
+          20
+        ],
+        "all_snapshot_ids_null": false,
+        "any_snapshot_id_null": false,
+        "distinct_statuses": [
+          "ok"
+        ]
+      }
+    ]
+  },
+  {
+    "label": "oh-branch-assistant",
+    "api_row_count": 17,
+    "cli_row_count": 17,
+    "row_count_mismatch": 0,
+    "schema_mismatches": 0,
+    "ordered_value_mismatches": 0,
+    "rl_fields_present": [],
+    "provenance_groups": [
+      {
+        "trial": "<tmp>/trials/oh-root",
+        "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "parent": null,
+        "parent_run_id": null,
+        "source_step": null,
+        "from_parent": true,
+        "row_count": 2,
+        "step_range": [
+          1,
+          2
+        ],
+        "all_snapshot_ids_null": false,
+        "any_snapshot_id_null": false,
+        "distinct_statuses": [
+          "ok"
+        ]
+      },
+      {
+        "trial": "<tmp>/trials/oh-branch-assistant",
+        "run_id": "5128e77e04bf493aaff96d3ac3648268",
+        "parent": "<tmp>/trials/oh-root",
+        "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "source_step": 2,
+        "from_parent": false,
+        "row_count": 15,
+        "step_range": [
+          3,
+          17
+        ],
+        "all_snapshot_ids_null": false,
+        "any_snapshot_id_null": false,
+        "distinct_statuses": [
+          "inserted",
+          "ok"
+        ]
+      }
+    ]
+  },
+  {
+    "label": "oh-nosnap-base",
+    "api_row_count": 22,
+    "cli_row_count": 22,
+    "row_count_mismatch": 0,
+    "schema_mismatches": 0,
+    "ordered_value_mismatches": 0,
+    "rl_fields_present": [],
+    "provenance_groups": [
+      {
+        "trial": "<tmp>/trials/oh-nosnap-base",
+        "run_id": "e8d447ac1af44c4d99e72ea970dff2a3",
+        "parent": null,
+        "parent_run_id": null,
+        "source_step": null,
+        "from_parent": false,
+        "row_count": 22,
+        "step_range": [
+          1,
+          22
+        ],
+        "all_snapshot_ids_null": true,
+        "any_snapshot_id_null": true,
+        "distinct_statuses": [
+          "ok"
+        ]
+      }
+    ]
+  },
+  {
+    "label": "oh-nosnap-leaf",
+    "api_row_count": 20,
+    "cli_row_count": 20,
+    "row_count_mismatch": 0,
+    "schema_mismatches": 0,
+    "ordered_value_mismatches": 0,
+    "rl_fields_present": [],
+    "provenance_groups": [
+      {
+        "trial": "<tmp>/trials/oh-root",
+        "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "parent": null,
+        "parent_run_id": null,
+        "source_step": null,
+        "from_parent": true,
+        "row_count": 2,
+        "step_range": [
+          1,
+          2
+        ],
+        "all_snapshot_ids_null": false,
+        "any_snapshot_id_null": false,
+        "distinct_statuses": [
+          "ok"
+        ]
+      },
+      {
+        "trial": "<tmp>/trials/oh-nosnap-leaf",
+        "run_id": "502dfb892754442d879efdfea1efdb4e",
+        "parent": "<tmp>/trials/oh-root",
+        "parent_run_id": "1ff591c226d14e85be9ec27ee22274f1",
+        "source_step": 2,
+        "from_parent": false,
+        "row_count": 18,
+        "step_range": [
+          3,
+          20
+        ],
+        "all_snapshot_ids_null": true,
+        "any_snapshot_id_null": true,
+        "distinct_statuses": [
+          "ok"
+        ]
+      }
+    ]
+  }
+]
+[exit code: 0]

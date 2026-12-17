@@ -1,0 +1,700 @@
+Code commit: 2e8fb1b3ef38ee969c46539b34667f6e4be39f5a
+Task: public Terminal-Bench 2.0 task `openssl-selfsigned-cert` (prebuilt image `alexgshaw/openssl-selfsigned-cert:20251031`, https://github.com/laude-institute/terminal-bench-2.git @ 2fd12b88aafdd04a52c298e3940bcb189f9766d6)
+Model: a hosted model through an OpenAI-compatible endpoint (`--model openai/<model>`, `LLM_BASE_URL=<base_url>`, `LLM_API_KEY=<key>`)
+Agent: `sprout.harbor:SproutOpenHandsSDK` (`version=1.68.0`) on rootless Podman + btrfs
+Use case / Constraints: ADR-0015 UC-1 (C2, C4, C5, C11) — live OpenHands root trial (>= 3 steps) exported via `sprout export`, full per-call ordered field-level fidelity check across all 6 live exports, and C2 secret/slot scan scope across all 12 files
+
+=== 1. Run live OpenHands root trial ===
+$ export LLM_BASE_URL=<base_url> LLM_API_KEY=<key>
+$ harbor trial start --path <task_dir> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 --model openai/<model> --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name oh-root
+Starting trial: oh-root
+Task: openssl-selfsigned-cert
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: oh-root
+Task: terminal-bench/openssl-selfsigned-cert
+Started: 2026-12-17 09:15:02.830467+00:00
+Finished: 2026-12-17 09:16:17.192259+00:00
+Rewards: {'reward': 0.0}
+[exit code: 0]
+
+=== 2. Inspect snapshots (`sprout snapshots`) ===
+$ sprout snapshots <tmp>/trials/oh-root
+Note: SPROUT step != Harbor trajectory.json step_id: a SPROUT step is one model reply. Use the Sprout step numbers of this list.
+STEP  SNAPSHOT_ID                       RESUMABLE  FINAL  STORE    REASON  
+1     sprout-69479bd7cbd7-0001-step-1   yes        no     present  captured
+2     sprout-69479bd7cbd7-0002-step-2   yes        no     present  captured
+3     sprout-69479bd7cbd7-0003-step-3   yes        no     present  captured
+4     sprout-69479bd7cbd7-0004-step-4   yes        no     present  captured
+5     sprout-69479bd7cbd7-0005-step-5   yes        no     present  captured
+6     sprout-69479bd7cbd7-0006-step-6   yes        no     present  captured
+7     sprout-69479bd7cbd7-0007-step-7   yes        no     present  captured
+8     sprout-69479bd7cbd7-0008-step-8   yes        no     present  captured
+9     sprout-69479bd7cbd7-0009-step-9   yes        no     present  captured
+10    sprout-69479bd7cbd7-0010-step-10  yes        no     present  captured
+11    sprout-69479bd7cbd7-0011-step-11  yes        no     present  captured
+12    sprout-69479bd7cbd7-0012-step-12  yes        no     present  captured
+13    sprout-69479bd7cbd7-0013-step-13  yes        no     present  captured
+14    sprout-69479bd7cbd7-0014-step-14  yes        no     present  captured
+15    sprout-69479bd7cbd7-0015-step-15  yes        no     present  captured
+16    sprout-69479bd7cbd7-0016-step-16  yes        no     present  captured
+17    sprout-69479bd7cbd7-0017-step-17  yes        yes    present  captured
+
+17/17 resumable (store: <store>)
+[exit code: 0]
+
+=== 3. Export root trial (`sprout export`) ===
+$ sprout export <tmp>/trials/oh-root -o <tmp>/exports/out.jsonl
+[exit code: 0]
+row_count=17, max_step=17, steps=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], retry_steps=[]
+preserved_request_step1_keys=['model', 'messages', 'max_completion_tokens', 'tools', 'prompt_cache_key']
+preserved_response_top_keys_step1=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+preserved_response_top_keys_union=['choices', 'created', 'id', 'model', 'object', 'service_tier', 'usage']
+preserved_response_choice_keys_union=['finish_reason', 'index', 'logprobs', 'message']
+preserved_response_message_keys_union=['content', 'refusal', 'role', 'tool_calls']
+preserved_response_usage_keys_union=['completion_tokens', 'prompt_tokens', 'total_tokens', 'prompt_tokens_details']
+Exported provenance table (all rows):
+[
+  {
+    "keys_exact_12": true,
+    "step": 1,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0001-step-1",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 2,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0002-step-2",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 3,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0003-step-3",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 4,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0004-step-4",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 5,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0005-step-5",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 6,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0006-step-6",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 7,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0007-step-7",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 8,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0008-step-8",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 9,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0009-step-9",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 10,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0010-step-10",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 11,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0011-step-11",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 12,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0012-step-12",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 13,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0013-step-13",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 14,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0014-step-14",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 15,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0015-step-15",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 16,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0016-step-16",
+    "status": "ok",
+    "http_status": 200
+  },
+  {
+    "keys_exact_12": true,
+    "step": 17,
+    "trial": "<tmp>/trials/oh-root",
+    "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+    "parent": null,
+    "parent_run_id": null,
+    "source_step": null,
+    "from_parent": false,
+    "snapshot_id": "sprout-69479bd7cbd7-0017-step-17",
+    "status": "ok",
+    "http_status": 200
+  }
+]
+
+=== 4. Per-call ordered field-level fidelity check across all 6 exports (Gap 1) ===
+Comparison script (`<tmp>/verify_fidelity.py`, pairs every exported row in (trial, step, attempt) order against source `gateway.raw` journal records with `parse_float=Decimal` and recursive dict key-order equality):
+```python
+#!/usr/bin/env python3
+"""Compare exported JSONL rows against source `gateway.raw` journal events (values, nesting, key order)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+EXPORT_KEYS = (
+    "step",
+    "trial",
+    "run_id",
+    "parent",
+    "parent_run_id",
+    "source_step",
+    "from_parent",
+    "snapshot_id",
+    "status",
+    "http_status",
+    "request",
+    "response",
+)
+RL_FIELDS = {
+    "reward",
+    "rewards",
+    "return",
+    "advantage",
+    "advantages",
+    "logprob",
+    "logprobs",
+    "token_ids",
+    "prompt_token_ids",
+}
+
+
+def exact_equal_ordered(a: Any, b: Any) -> bool:
+    """Recursive JSON equality preserving dict key insertion order and exact Decimal numbers."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (float, Decimal)) and isinstance(b, (float, Decimal)):
+        da = Decimal(repr(a)) if isinstance(a, float) else a
+        db = Decimal(repr(b)) if isinstance(b, float) else b
+        return da == db
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return list(a.keys()) == list(b.keys()) and all(
+            exact_equal_ordered(a[k], b[k]) for k in a
+        )
+    if isinstance(a, list):
+        return len(a) == len(b) and all(exact_equal_ordered(x, y) for x, y in zip(a, b, strict=True))
+    return bool(a == b)
+
+
+def load_jsonl_decimal(path: Path) -> list[dict[str, Any]]:
+    return [
+        json.loads(line.decode("utf-8"), parse_float=Decimal)
+        for line in path.read_bytes().splitlines()
+        if line.strip()
+    ]
+
+
+def collect_expected_raw(trial_dir: Path, max_step: int | None = None) -> list[tuple[str, dict[str, Any]]]:
+    events = load_jsonl_decimal(trial_dir / "agent" / "trajectory.jsonl")
+    fork = next((e for e in events if e.get("type") == "fork.origin"), None)
+    pairs: list[tuple[str, dict[str, Any]]] = []
+    if fork is not None:
+        limit = fork["source_step"] if max_step is None else min(fork["source_step"], max_step)
+        pairs.extend(collect_expected_raw(Path(fork["source_trial"]), max_step=limit))
+    trial_abs = str(trial_dir.resolve())
+    for event in events:
+        if event.get("type") != "gateway.raw":
+            continue
+        if max_step is not None and event["step"] > max_step:
+            continue
+        pairs.append((trial_abs, event))
+    return pairs
+
+
+def verify_one(label: str, trial_dir: Path, export_jsonl: Path) -> dict[str, Any]:
+    expected = collect_expected_raw(trial_dir)
+    exported = load_jsonl_decimal(export_jsonl)
+    order_or_count_mismatches = int(len(expected) != len(exported))
+    schema_mismatches = 0
+    status_mismatches = 0
+    http_status_mismatches = 0
+    request_mismatches = 0
+    response_mismatches = 0
+    paired = 0
+    for (exp_trial, raw), row in zip(expected, exported, strict=False):
+        paired += 1
+        if tuple(row.keys()) != EXPORT_KEYS or any(k in RL_FIELDS for k in row):
+            schema_mismatches += 1
+        if row["trial"] != exp_trial or row["step"] != raw["step"] or row["run_id"] != raw["run_id"]:
+            order_or_count_mismatches += 1
+        if row["status"] != raw["status"]:
+            status_mismatches += 1
+        if row["http_status"] != raw["http_status"]:
+            http_status_mismatches += 1
+        if not exact_equal_ordered(row["request"], raw["request"]):
+            request_mismatches += 1
+        if not exact_equal_ordered(row["response"], raw["response"]):
+            response_mismatches += 1
+    return {
+        "label": label,
+        "source_raw_events": len(expected),
+        "exported_rows": len(exported),
+        "paired_calls": paired,
+        "schema_mismatches": schema_mismatches,
+        "order_or_count_mismatches": order_or_count_mismatches,
+        "status_mismatches": status_mismatches,
+        "http_status_mismatches": http_status_mismatches,
+        "request_mismatches": request_mismatches,
+        "response_mismatches": response_mismatches,
+    }
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    assert len(args) >= 3 and len(args) % 3 == 0
+    report = [
+        verify_one(args[i], Path(args[i + 1]), Path(args[i + 2])) for i in range(0, len(args), 3)
+    ]
+    print(json.dumps(report, indent=2))
+    for item in report:
+        for key in (
+            "schema_mismatches",
+            "order_or_count_mismatches",
+            "status_mismatches",
+            "http_status_mismatches",
+            "request_mismatches",
+            "response_mismatches",
+        ):
+            assert item[key] == 0, item
+
+
+if __name__ == "__main__":
+    main()
+```
+$ python3 <tmp>/verify_fidelity.py oh-root <tmp>/trials/oh-root <tmp>/exports/out.jsonl oh-branch-direct <tmp>/trials/oh-branch-direct <tmp>/exports/branch-direct.jsonl oh-branch-user <tmp>/trials/oh-branch-user <tmp>/exports/branch-user.jsonl oh-branch-assistant <tmp>/trials/oh-branch-assistant <tmp>/exports/branch-assistant.jsonl oh-nosnap-base <tmp>/trials/oh-nosnap-base <tmp>/exports/nosnap-base.jsonl oh-nosnap-leaf <tmp>/trials/oh-nosnap-leaf <tmp>/exports/nosnap-leaf.jsonl
+[
+  {
+    "label": "oh-root",
+    "source_raw_events": 17,
+    "exported_rows": 17,
+    "paired_calls": 17,
+    "schema_mismatches": 0,
+    "order_or_count_mismatches": 0,
+    "status_mismatches": 0,
+    "http_status_mismatches": 0,
+    "request_mismatches": 0,
+    "response_mismatches": 0
+  },
+  {
+    "label": "oh-branch-direct",
+    "source_raw_events": 16,
+    "exported_rows": 16,
+    "paired_calls": 16,
+    "schema_mismatches": 0,
+    "order_or_count_mismatches": 0,
+    "status_mismatches": 0,
+    "http_status_mismatches": 0,
+    "request_mismatches": 0,
+    "response_mismatches": 0
+  },
+  {
+    "label": "oh-branch-user",
+    "source_raw_events": 20,
+    "exported_rows": 20,
+    "paired_calls": 20,
+    "schema_mismatches": 0,
+    "order_or_count_mismatches": 0,
+    "status_mismatches": 0,
+    "http_status_mismatches": 0,
+    "request_mismatches": 0,
+    "response_mismatches": 0
+  },
+  {
+    "label": "oh-branch-assistant",
+    "source_raw_events": 17,
+    "exported_rows": 17,
+    "paired_calls": 17,
+    "schema_mismatches": 0,
+    "order_or_count_mismatches": 0,
+    "status_mismatches": 0,
+    "http_status_mismatches": 0,
+    "request_mismatches": 0,
+    "response_mismatches": 0
+  },
+  {
+    "label": "oh-nosnap-base",
+    "source_raw_events": 22,
+    "exported_rows": 22,
+    "paired_calls": 22,
+    "schema_mismatches": 0,
+    "order_or_count_mismatches": 0,
+    "status_mismatches": 0,
+    "http_status_mismatches": 0,
+    "request_mismatches": 0,
+    "response_mismatches": 0
+  },
+  {
+    "label": "oh-nosnap-leaf",
+    "source_raw_events": 20,
+    "exported_rows": 20,
+    "paired_calls": 20,
+    "schema_mismatches": 0,
+    "order_or_count_mismatches": 0,
+    "status_mismatches": 0,
+    "http_status_mismatches": 0,
+    "request_mismatches": 0,
+    "response_mismatches": 0
+  }
+]
+[exit code: 0]
+
+=== 5. C2 secret & slot-token scan across all 6 journals and 6 exports (12 files; counts only) ===
+Scan script (`<tmp>/verify_c2_secrets.py`, reads live `LLM_API_KEY` from env without printing it and scans every journal and exported JSONL file):
+```python
+#!/usr/bin/env python3
+"""Scan all trial journals and exported JSONL files for provider API key and slot token leaks (C2)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+
+def main() -> None:
+    secret = os.environ["LLM_API_KEY"]
+    assert len(secret) >= 16, "LLM_API_KEY missing or too short"
+    slot_re = re.compile(r"sprout-slot-[A-Za-z0-9_-]{6,}")
+    rows = []
+    for raw_path in sys.argv[1:]:
+        p = Path(raw_path)
+        data = p.read_bytes()
+        text = data.decode("utf-8")
+        key_hits = text.count(secret) + text.count(secret[:16]) + text.count(secret[-16:])
+        slot_hits = len(slot_re.findall(text))
+        rows.append(
+            {
+                "file": str(p),
+                "bytes": len(data),
+                "lines": len(data.splitlines()),
+                "provider_key_matches": key_hits,
+                "slot_token_matches": slot_hits,
+            }
+        )
+    print(json.dumps(rows, indent=2))
+    for r in rows:
+        assert r["provider_key_matches"] == 0 and r["slot_token_matches"] == 0, r
+
+
+if __name__ == "__main__":
+    main()
+```
+$ python3 <tmp>/verify_c2_secrets.py <tmp>/trials/oh-root/agent/trajectory.jsonl <tmp>/trials/oh-branch-direct/agent/trajectory.jsonl <tmp>/trials/oh-branch-user/agent/trajectory.jsonl <tmp>/trials/oh-branch-assistant/agent/trajectory.jsonl <tmp>/trials/oh-nosnap-base/agent/trajectory.jsonl <tmp>/trials/oh-nosnap-leaf/agent/trajectory.jsonl <tmp>/exports/out.jsonl <tmp>/exports/branch-direct.jsonl <tmp>/exports/branch-user.jsonl <tmp>/exports/branch-assistant.jsonl <tmp>/exports/nosnap-base.jsonl <tmp>/exports/nosnap-leaf.jsonl
+[
+  {
+    "file": "<tmp>/trials/oh-root/agent/trajectory.jsonl",
+    "bytes": 754149,
+    "lines": 54,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/trials/oh-branch-direct/agent/trajectory.jsonl",
+    "bytes": 628627,
+    "lines": 46,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/trials/oh-branch-user/agent/trajectory.jsonl",
+    "bytes": 898916,
+    "lines": 58,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/trials/oh-branch-assistant/agent/trajectory.jsonl",
+    "bytes": 624323,
+    "lines": 49,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/trials/oh-nosnap-base/agent/trajectory.jsonl",
+    "bytes": 969458,
+    "lines": 47,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/trials/oh-nosnap-leaf/agent/trajectory.jsonl",
+    "bytes": 838481,
+    "lines": 40,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/exports/out.jsonl",
+    "bytes": 736316,
+    "lines": 17,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/exports/branch-direct.jsonl",
+    "bytes": 676205,
+    "lines": 16,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/exports/branch-user.jsonl",
+    "bytes": 943056,
+    "lines": 20,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/exports/branch-assistant.jsonl",
+    "bytes": 671101,
+    "lines": 17,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/exports/nosnap-base.jsonl",
+    "bytes": 955325,
+    "lines": 22,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  },
+  {
+    "file": "<tmp>/exports/nosnap-leaf.jsonl",
+    "bytes": 889294,
+    "lines": 20,
+    "provider_key_matches": 0,
+    "slot_token_matches": 0
+  }
+]
+[exit code: 0]
+
+=== 6. Redacted structural excerpt of exported step 1 ===
+Omitted/placeholdered in this excerpt only (full unredacted step-1 request/response verified by `verify_fidelity.py` above with 0 mismatches): `request.model`, `request.messages[*].content`, `request.tools`, `request.prompt_cache_key`, `response.id`, `response.model`, `response.service_tier`, `response.choices[0].message.content`, `response.choices[0].message.tool_calls[*].id/arguments`.
+{
+  "step": 1,
+  "trial": "<tmp>/trials/oh-root",
+  "run_id": "1ff591c226d14e85be9ec27ee22274f1",
+  "parent": null,
+  "parent_run_id": null,
+  "source_step": null,
+  "from_parent": false,
+  "snapshot_id": "sprout-69479bd7cbd7-0001-step-1",
+  "status": "ok",
+  "http_status": 200,
+  "request": {
+    "model": "<model>",
+    "messages": [
+      {
+        "role": "system",
+        "content_summary": "<list, redacted>"
+      },
+      {
+        "role": "user",
+        "content_summary": "<user message, 1443 chars>"
+      }
+    ],
+    "max_completion_tokens": 16384,
+    "tools": [
+      "<4 tool definitions omitted>"
+    ],
+    "prompt_cache_key": "<cache_key>"
+  },
+  "response": {
+    "choices": [
+      {
+        "finish_reason": "tool_calls",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "<306 chars>",
+          "refusal": null,
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "<tool_call_id>",
+              "type": "function",
+              "function_name": "terminal"
+            }
+          ]
+        }
+      }
+    ],
+    "created": 1797498925,
+    "id": "<id>",
+    "model": "<model>",
+    "object": "chat.completion",
+    "service_tier": "<service_tier>",
+    "usage": {
+      "completion_tokens": 106,
+      "prompt_tokens": 6763,
+      "total_tokens": 6869
+    }
+  }
+}
