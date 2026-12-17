@@ -365,6 +365,7 @@ async def test_the_receipt_names_the_sandbox_its_store_and_its_image(
         "snapshot": None,
         "source_run_id": None,
         "source_step": None,
+        "source_trial": None,
         "is_separate_verifier": False,
         "ignored_snapshot": None,
     }
@@ -394,3 +395,46 @@ async def test_a_failed_snapshot_is_none_and_the_sandbox_stays(make_environment,
 
     assert (failed, (await environment.exec("echo ok")).stdout) == (None, "ok")
     await environment.stop(delete=True)
+
+
+async def test_source_trial_is_validated_and_written_to_receipt(
+    make_environment, saved_snapshot, tmp_path, monkeypatch
+):
+    """ADR-0015 C9: ``source_trial`` needs a resume, resolves in receipt, and verifier ignores it."""
+    with pytest.raises(ValueError, match="source_trial needs a resume"):
+        make_environment(source_trial=tmp_path / "parent-trial")
+
+    for bad in ("", "   ", 123):
+        with pytest.raises(ValueError, match="source_trial must be a non-empty path"):
+            make_environment(**RESUME, source_trial=bad)
+
+    manual = make_environment(session_id="manual__env", **RESUME)
+    await manual.start(force_build=False)
+    manual_receipt = json.loads((tmp_path / "trial" / "manual__env.podman.json").read_text())
+    assert (manual.source_trial, manual_receipt["source_trial"]) == (None, None)
+    await manual.stop(delete=True)
+
+    monkeypatch.chdir(tmp_path)
+    expected = str((tmp_path / "parent-trial").resolve())
+    for idx, value in enumerate(("parent-trial", tmp_path / "parent-trial")):
+        resumed = make_environment(session_id=f"resumed_{idx}__env", **RESUME, source_trial=value)
+        await resumed.start(force_build=False)
+        receipt = json.loads((tmp_path / "trial" / f"resumed_{idx}__env.podman.json").read_text())
+        assert (resumed.source_trial, receipt["source_trial"]) == (expected, expected)
+        await resumed.stop(delete=True)
+
+    verifier = make_environment(
+        session_id="verifier__env",
+        mounts=VERIFIER_MOUNTS,
+        **RESUME,
+        source_trial=tmp_path / "parent-trial",
+    )
+    await verifier.start(force_build=False)
+    verifier_receipt = json.loads((tmp_path / "trial" / "verifier__env.podman.json").read_text())
+    assert (
+        verifier.is_separate_verifier,
+        verifier.source_trial,
+        verifier_receipt["source_trial"],
+        verifier_receipt["ignored_snapshot"],
+    ) == (True, None, None, SNAPSHOT)
+    await verifier.stop(delete=True)

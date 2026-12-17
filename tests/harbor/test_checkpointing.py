@@ -18,6 +18,8 @@ from sprout._run.journal import JournalWriter, read_journal
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable
 from sprout.gateway.server import GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
+from tests.gateway.test_server import Reply
+from tests.gateway.test_server import provider as raw_provider
 from tests.harbor.model import last_reply, terminal_reply
 from tests.support.http import chat_server, silent_endpoint
 from tests.support.waiting import wait_until
@@ -444,3 +446,160 @@ def test_disabling_snapshots_skips_captures_but_keeps_step_counts_and_close_sema
     ) as run:
         with pytest.raises(ValueError, match="not inserted"):
             run.policy.capture_final()
+
+
+def test_raw_records_match_step_numbers_across_retries_resumes_and_inserted_replies(tmp_path):
+    """ADR-0015 C1 & C3: ``gateway.raw`` steps match checkpoints across retries, resumes, and inserts."""
+    fresh_dir = tmp_path / "fresh"
+    overloaded = (503, {"error": {"message": "overloaded"}})
+    with running(
+        fresh_dir, Sandbox(), terminal_reply("a"), overloaded, terminal_reply("b"), last_reply()
+    ) as run:
+        run.agent.turn()
+        assert run.agent.request().status_code == 503
+        run.agent.turn()
+        run.agent.turn()
+        run.policy.capture_final()
+        started = time.monotonic()
+        run.policy.close()
+        elapsed_fresh = time.monotonic() - started
+        fresh_checkpoints = run.checkpoints("step", "final")
+
+    assert elapsed_fresh < 1.0
+    fresh_records = read_journal(fresh_dir / "trajectory.jsonl")
+    fresh_raws = [r for r in fresh_records if r["type"] == "gateway.raw"]
+    fresh_reqs = [r for r in fresh_records if r["type"] == "gateway.request"]
+    assert [(r["step"], r["status"], r["http_status"]) for r in fresh_raws] == [
+        (1, "ok", 200),
+        (2, "upstream_503", 503),
+        (2, "ok", 200),
+        (3, "ok", 200),
+    ]
+    assert [r["status"] for r in fresh_reqs] == ["ok", "upstream_503", "ok", "ok"]
+    assert fresh_checkpoints == [(1, False), (2, False), (3, True)]
+
+    resumed_dir = tmp_path / "resumed"
+    inserted = {
+        "role": "assistant",
+        "content": "Check the log first.",
+        "tool_calls": [
+            {
+                "id": "call_inserted_1",
+                "type": "function",
+                "function": {"name": "terminal", "arguments": '{"command": "echo inserted >> log.txt"}'},
+            }
+        ],
+    }
+    with running(
+        resumed_dir,
+        Sandbox(),
+        terminal_reply("d"),
+        last_reply(),
+        first_step=3,
+        inserted_message=inserted,
+    ) as run:
+        assert run.agent.request().status_code == 200
+        run.agent.turn()
+        run.agent.turn()
+        run.agent.turn()
+        run.policy.capture_final()
+        started = time.monotonic()
+        run.policy.close()
+        elapsed_resumed = time.monotonic() - started
+        resumed_checkpoints = run.checkpoints("step", "final")
+
+    assert elapsed_resumed < 1.0
+    resumed_records = read_journal(resumed_dir / "trajectory.jsonl")
+    resumed_raws = [r for r in resumed_records if r["type"] == "gateway.raw"]
+    resumed_reqs = [r for r in resumed_records if r["type"] == "gateway.request"]
+    assert [(r["step"], r["status"], r["http_status"]) for r in resumed_raws] == [
+        (3, "inserted", 200),
+        (3, "inserted", 200),
+        (4, "ok", 200),
+        (5, "ok", 200),
+    ]
+    assert resumed_raws[0]["response"]["choices"][0]["message"] == inserted
+    assert [r["status"] for r in resumed_reqs] == ["inserted", "inserted", "ok", "ok"]
+    assert resumed_checkpoints == [(3, False), (4, False), (5, True)]
+
+
+def test_steps_are_numbered_in_raw_records_when_snapshots_are_off(tmp_path):
+    """ADR-0015 C7: ``take_snapshot=None`` still numbers every ``gateway.raw`` step (fresh and resumed)."""
+    fresh_path = tmp_path / "no-snap-fresh.jsonl"
+    transient = (500, {"error": {"message": "temporary failure"}})
+    with chat_server([terminal_reply("a"), transient, terminal_reply("b"), last_reply()]) as provider:
+        with running_against(provider.url, fresh_path, None, requests=provider.requests) as run:
+            run.agent.turn()
+            assert run.agent.request().status_code == 500
+            run.agent.turn()
+            run.agent.turn()
+            run.policy.capture_final()
+            run.policy.close()
+            assert run.policy._step == 3
+            assert run.checkpoints("step") == []
+
+    fresh_raws = [r for r in read_journal(fresh_path) if r["type"] == "gateway.raw"]
+    assert [(r["step"], r["status"], r["http_status"]) for r in fresh_raws] == [
+        (1, "ok", 200),
+        (2, "upstream_500", 500),
+        (2, "ok", 200),
+        (3, "ok", 200),
+    ]
+
+    resumed_path = tmp_path / "no-snap-resumed.jsonl"
+    inserted = {
+        "role": "assistant",
+        "content": "Inserted with snapshots off.",
+        "tool_calls": [
+            {
+                "id": "call_inserted_nosnap",
+                "type": "function",
+                "function": {"name": "terminal", "arguments": '{"command": "echo ok"}'},
+            }
+        ],
+    }
+    with chat_server([last_reply()]) as provider:
+        with running_against(
+            provider.url,
+            resumed_path,
+            None,
+            first_step=3,
+            inserted_message=inserted,
+            requests=provider.requests,
+        ) as run:
+            run.agent.turn()
+            run.agent.turn()
+            run.policy.capture_final()
+            run.policy.close()
+            assert run.policy._step == 4
+            assert run.checkpoints("step") == []
+
+    resumed_raws = [r for r in read_journal(resumed_path) if r["type"] == "gateway.raw"]
+    assert [(r["step"], r["status"], r["http_status"]) for r in resumed_raws] == [
+        (3, "inserted", 200),
+        (4, "ok", 200),
+    ]
+    assert resumed_raws[0]["response"]["choices"][0]["message"] == inserted
+
+
+def test_out_of_range_usage_count_still_writes_summary_and_close_returns_immediately(tmp_path):
+    """ADR-0015 C3 & E20: an overflowing usage count keeps client bytes, summary, and fast ``close()``."""
+    body = b'{"choices":[],"usage":{"prompt_tokens":1e400}}'
+    journal_path = tmp_path / "overflow.jsonl"
+
+    with raw_provider(Reply(body=body)) as upstream:
+        with running_against(upstream.url, journal_path, None) as run:
+            response = run.agent.request()
+            started = time.monotonic()
+            run.policy.close()
+            elapsed = time.monotonic() - started
+
+    assert response.status_code == 200
+    assert response.content == body
+    assert elapsed < 1.0
+    records = read_journal(journal_path)
+    raws = [r for r in records if r["type"] == "gateway.raw"]
+    reqs = [r for r in records if r["type"] == "gateway.request"]
+    assert [(r["step"], r["status"], r["http_status"]) for r in raws] == [(1, "ok", 200)]
+    assert [r["status"] for r in reqs] == ["ok"]
+    assert reqs[0]["usage"]["input_tokens"] == 0

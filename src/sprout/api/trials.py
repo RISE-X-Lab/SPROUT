@@ -298,6 +298,7 @@ async def resume(
             "snapshot": info.snapshot_id,
             "source_run_id": source_run_id,
             "source_step": step,
+            "source_trial": str(source_dir),
             "store": str(snapshot_list.store),
         }
     )

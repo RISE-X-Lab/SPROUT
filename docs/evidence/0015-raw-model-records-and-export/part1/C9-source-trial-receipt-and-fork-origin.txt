@@ -1,0 +1,149 @@
+Code commit: 89695774370c09ef89642c2b4cf832757800c055
+Constraint: ADR-0015 C9 (D2 option 1) — `sprout resume` records resolved absolute `source_trial` in Podman receipt and `fork.origin` for both OpenHands and mini-swe-agent; fork of a fork records its direct parent; separate verifier ignores `source_trial`
+
+=== 1. OpenHands fork 1 from relative path `trials/oh-root` (step 2) ===
+$ sprout resume trials/oh-root --step 2 --message-file <tmp>/assistant.json --trials-dir <tmp>/trials --trial-name oh-fork1-assistant
+trial_name: oh-fork1-assistant
+trial_dir: <tmp>/trials/oh-fork1-assistant
+rewards: {"reward": 1.0}
+Receipt (oh-fork1-assistant):
+{
+  "backend": "podman",
+  "sandbox_id": "sprout-74086cd20504",
+  "store": "<store>",
+  "image": "sprout-700f53287def-0002-step-2",
+  "overlay": null,
+  "snapshot": "sprout-700f53287def-0002-step-2",
+  "source_run_id": "52072da903b74353b2cf96384de8bda1",
+  "source_step": 2,
+  "source_trial": "<tmp>/trials/oh-root",
+  "is_separate_verifier": false,
+  "ignored_snapshot": null
+}
+fork.origin (oh-fork1-assistant):
+{
+  "v": 2,
+  "type": "fork.origin",
+  "seq": 1,
+  "agent_id": "openhands-sdk",
+  "snapshot_id": "sprout-700f53287def-0002-step-2",
+  "source_run_id": "52072da903b74353b2cf96384de8bda1",
+  "source_step": 2,
+  "branch_step": 2,
+  "source_trial": "<tmp>/trials/oh-root"
+}
+
+=== 2. OpenHands fork 2 (fork of a fork) from relative path `trials/oh-fork1-assistant` (step 3) ===
+$ sprout resume trials/oh-fork1-assistant --step 3 --no-snapshots --trials-dir <tmp>/trials --trial-name oh-fork2-leaf
+trial_name: oh-fork2-leaf
+trial_dir: <tmp>/trials/oh-fork2-leaf
+rewards: {"reward": 1.0}
+Receipt (oh-fork2-leaf):
+{
+  "backend": "podman",
+  "sandbox_id": "sprout-1f4d9a18b7a5",
+  "store": "<store>",
+  "image": "sprout-74086cd20504-0001-step-3",
+  "overlay": null,
+  "snapshot": "sprout-74086cd20504-0001-step-3",
+  "source_run_id": "3f45c7403cc048149f2d58128d19bb1f",
+  "source_step": 3,
+  "source_trial": "<tmp>/trials/oh-fork1-assistant",
+  "is_separate_verifier": false,
+  "ignored_snapshot": null
+}
+fork.origin (oh-fork2-leaf):
+{
+  "v": 2,
+  "type": "fork.origin",
+  "seq": 1,
+  "agent_id": "openhands-sdk",
+  "snapshot_id": "sprout-74086cd20504-0001-step-3",
+  "source_run_id": "3f45c7403cc048149f2d58128d19bb1f",
+  "source_step": 3,
+  "branch_step": 3,
+  "source_trial": "<tmp>/trials/oh-fork1-assistant"
+}
+
+=== 3. Separate verifier ignores `source_trial` ===
+Agent receipt (oh-separate-verifier):
+{
+  "backend": "podman",
+  "sandbox_id": "sprout-70d4a9c15db8",
+  "store": "<store>",
+  "image": "sprout-700f53287def-0002-step-2",
+  "overlay": null,
+  "snapshot": "sprout-700f53287def-0002-step-2",
+  "source_run_id": "52072da903b74353b2cf96384de8bda1",
+  "source_step": 2,
+  "source_trial": "<tmp>/trials/oh-root",
+  "is_separate_verifier": false,
+  "ignored_snapshot": null
+}
+Separate verifier receipt (oh-separate-verifier):
+{
+  "backend": "podman",
+  "sandbox_id": "sprout-5d484b639681",
+  "store": "<store>",
+  "image": "python:3.11-slim",
+  "overlay": {
+    "base": "python:3.11-slim",
+    "runs": [
+      "chmod +x /tests/test.sh"
+    ]
+  },
+  "snapshot": null,
+  "source_run_id": null,
+  "source_step": null,
+  "source_trial": null,
+  "is_separate_verifier": true,
+  "ignored_snapshot": "sprout-700f53287def-0002-step-2"
+}
+
+=== 4. mini-swe-agent fork from relative path `trials/mini-root` (step 2, shared agent.py) ===
+$ sprout resume trials/mini-root --step 2 --no-snapshots --trials-dir <tmp>/trials --trial-name mini-fork-leaf
+trial_name: mini-fork-leaf
+trial_dir: <tmp>/trials/mini-fork-leaf
+rewards: {"reward": 1.0}
+Receipt (mini-fork-leaf):
+{
+  "backend": "podman",
+  "sandbox_id": "sprout-5b281634b363",
+  "store": "<store>",
+  "image": "sprout-36dbbe304970-0002-step-2",
+  "overlay": null,
+  "snapshot": "sprout-36dbbe304970-0002-step-2",
+  "source_run_id": "a011beaf28ef47acbf414bce011746c9",
+  "source_step": 2,
+  "source_trial": "<tmp>/trials/mini-root",
+  "is_separate_verifier": false,
+  "ignored_snapshot": null
+}
+fork.origin (mini-fork-leaf):
+{
+  "v": 2,
+  "type": "fork.origin",
+  "seq": 1,
+  "agent_id": "mini-swe-agent",
+  "snapshot_id": "sprout-36dbbe304970-0002-step-2",
+  "source_run_id": "a011beaf28ef47acbf414bce011746c9",
+  "source_step": 2,
+  "branch_step": 2,
+  "source_trial": "<tmp>/trials/mini-root"
+}
+
+=== 5. `source_trial` without resume refused with ValueError (0 containers started) ===
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --environment-kwarg source_trial=<tmp>/trials/oh-root --agent harbor.agents.nop:NopAgent --trials-dir <tmp>/trials --trial-name c9-source-without-resume
+[exit code: 1]
+CLI output tail:
+│ ❱ 305 │   │   │   raise ValueError(f"source_trial needs a resume, got source_trial={source_trial!r}")                                                                                                                                                                                                                                                                                                        │
+│   306 │   │   return                                                                                                                                                                                                                                                                                                                                                                                         │
+│   307 │   if not isinstance(snapshot, str) or not snapshot:                                                                                                                                                                                                                                                                                                                                                  │
+│   308 │   │   raise ValueError(f"a resume needs the id of a snapshot, got snapshot={snapshot!r}")                                                                                                                                                                                                                                                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ValueError: source_trial needs a resume, got source_trial='<tmp>/trials/oh-root'
+result.json exists: False
+podman receipts created: 0
+
+=== 6. Store cleanup check ===
+Store snapshots remaining (4 protected entries only): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']

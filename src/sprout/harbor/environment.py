@@ -55,18 +55,22 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         snapshot: str | None = None,
         source_run_id: str | None = None,
         source_step: int | None = None,
+        source_trial: str | Path | None = None,
         **kwargs: Any,
     ) -> None:
         """Check the task and the options. Raises ``ValueError`` for what the environment cannot run.
 
         ``store`` defaults to ``default_podman_store()``. ``snapshot``, ``source_run_id`` and
-        ``source_step`` go together. A separate verifier ignores them."""
+        ``source_step`` go together, with optional ``source_trial``. A separate verifier ignores them."""
         super().__init__(*args, **kwargs)
         self._ignored_snapshot = snapshot if self.is_separate_verifier else None
         if self.is_separate_verifier:
-            snapshot = source_run_id = source_step = None
-        _check_source(snapshot, source_run_id, source_step)
+            snapshot = source_run_id = source_step = source_trial = None
+        _check_source(snapshot, source_run_id, source_step, source_trial)
         self.snapshot, self.source_run_id, self.source_step = snapshot, source_run_id, source_step
+        self.source_trial: str | None = (
+            str(Path(source_trial).expanduser().resolve()) if source_trial is not None else None
+        )
         self._sandbox: Sandbox | None = None
         self._pool = PodmanPool(
             Path(store or default_podman_store()).expanduser(),
@@ -181,6 +185,7 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
             "snapshot": self.snapshot,
             "source_run_id": self.source_run_id,
             "source_step": self.source_step,
+            "source_trial": self.source_trial,
             "is_separate_verifier": self.is_separate_verifier,
             "ignored_snapshot": self._ignored_snapshot,
         }
@@ -293,9 +298,11 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
             return None
 
 
-def _check_source(snapshot: object, run_id: object, step: object) -> None:
-    """Raise ``ValueError`` unless the three options of a resume are all absent, or all valid."""
+def _check_source(snapshot: object, run_id: object, step: object, source_trial: object = None) -> None:
+    """Raise ``ValueError`` unless resume options are all absent, or all valid."""
     if snapshot is None and run_id is None and step is None:
+        if source_trial is not None:
+            raise ValueError(f"source_trial needs a resume, got source_trial={source_trial!r}")
         return
     if not isinstance(snapshot, str) or not snapshot:
         raise ValueError(f"a resume needs the id of a snapshot, got snapshot={snapshot!r}")
@@ -303,3 +310,9 @@ def _check_source(snapshot: object, run_id: object, step: object) -> None:
         raise ValueError(f"a resume needs the run that made the snapshot, got source_run_id={run_id!r}")
     if type(step) is not int or step < 1:
         raise ValueError(f"a resume needs the step of the snapshot, 1 or more, got source_step={step!r}")
+    if source_trial is not None and (
+        not isinstance(source_trial, (str, Path)) or not str(source_trial).strip()
+    ):
+        raise ValueError(
+            f"source_trial must be a non-empty path when given, got source_trial={source_trial!r}"
+        )

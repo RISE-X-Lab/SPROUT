@@ -16,10 +16,27 @@ import threading
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from sprout._run.events import JOURNAL_SCHEMA_VERSION, TOOL_STARTED
+
+
+def _encode_json(value: Any) -> str:
+    """Encode ``value`` as JSON like ``json.dumps(..., ensure_ascii=False, default=str)``,
+    preserving finite ``Decimal`` values as JSON numbers."""
+    if isinstance(value, Decimal) and value.is_finite():
+        return str(value)
+    if isinstance(value, dict):
+        items = ", ".join(
+            f"{json.dumps(k if isinstance(k, str) else str(k), ensure_ascii=False)}: {_encode_json(v)}"
+            for k, v in value.items()
+        )
+        return "{" + items + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_encode_json(item) for item in value) + "]"
+    return json.dumps(value, ensure_ascii=False, default=str)
 
 
 def new_run_id() -> str:
@@ -94,7 +111,7 @@ class JournalWriter:
             record.update(payload)
             if event_type == TOOL_STARTED and call_id:
                 self._tools[call_id] = record
-            self._fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+            self._fh.write(_encode_json(record) + "\n")
             self._fh.flush()
 
         self._notify(record)

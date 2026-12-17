@@ -1,0 +1,422 @@
+Code commit: 92347933d0a803041f759c8909b651eadc75d388
+Constraint: ADR-0015 C1 (E20) — gateway writes one `gateway.raw` per model call with step, status, http_status, forwarded request, and field-level unchanged response (extension fields + key order, exact decimal precision as JSON numbers, declared charset decoding for non-JSON text, one raw record even when usage fields are non-integer, upstream 400/500, 502 connection error, inserted LocalReply, retries and resumes)
+
+=== 1. Real Podman + btrfs trial with scripted OpenAI-compatible model (4 steps + 500 retry on step 2) ===
+$ harbor trial start --path <task> --env sprout.harbor:PodmanEnvironment --environment-kwarg store=<store> --agent sprout.harbor:SproutOpenHandsSDK --agent-kwarg version=1.68.0 --model openai/scripted --timeout-multiplier 2.0 --trials-dir <tmp>/trials --trial-name oh-root
+Starting trial: oh-root
+Task: shell-task
+Agent: sprout.harbor:SproutOpenHandsSDK
+Environment: sprout.harbor:PodmanEnvironment
+Trials directory: <tmp>/trials
+
+Trial completed!
+Trial name: oh-root
+Task: shell-task
+Started: 2026-12-16 22:15:29.537581+00:00
+Finished: 2026-12-16 22:16:07.322621+00:00
+Rewards: {'reward': 1.0}
+[exit code: 0]
+
+gateway.raw summary (oh-root):
+[
+  [
+    1,
+    "ok",
+    200
+  ],
+  [
+    2,
+    "upstream_500",
+    500
+  ],
+  [
+    2,
+    "ok",
+    200
+  ],
+  [
+    3,
+    "ok",
+    200
+  ],
+  [
+    4,
+    "ok",
+    200
+  ]
+]
+checkpoint.captured steps: [1, 2, 3, 4]
+step 1 response top-level key order preserved: ['z_ext', 'id', 'object', 'model', 'prompt_token_ids', 'choices', 'usage']
+step 1 response z_ext key order preserved: ['z_key', 'a_key', 'm_key']
+
+Sample gateway.raw record (oh-root step 1, scripted model; long prompt/tools trimmed for readability):
+{
+  "v": 2,
+  "type": "gateway.raw",
+  "seq": 3,
+  "agent_id": "openhands-sdk",
+  "step": 1,
+  "status": "ok",
+  "http_status": 200,
+  "request": {
+    "model": "scripted",
+    "messages": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "<SOUL>\nYou are OpenHands agent, a helpful AI assistant that can interact with a computer to solve tasks.\n</SOUL>\n\n<ROLE>... [truncated for evidence brevity]"
+          },
+          {
+            "type": "text",
+            "text": "<CURRENT_DATETIME>\nThe current date and time is: 2026-12-16T22:15\n</CURRENT_DATETIME>"
+          }
+        ],
+        "role": "system"
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Write `ready` followed by a newline into `/app/answer.txt`.\n"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "max_completion_tokens": 16384,
+    "tools": [
+      "<4 tool definitions omitted for brevity>"
+    ],
+    "prompt_cache_key": "5bd0c7e2-6f0b-4c2c-9d35-0a6f5f2b9e10"
+  },
+  "response": {
+    "z_ext": {
+      "z_key": 1,
+      "a_key": 2,
+      "m_key": "step1"
+    },
+    "id": "chatcmpl-scripted-step1",
+    "object": "chat.completion",
+    "model": "scripted",
+    "prompt_token_ids": [
+      101,
+      102,
+      103
+    ],
+    "choices": [
+      {
+        "index": 0,
+        "finish_reason": "tool_calls",
+        "message": {
+          "role": "assistant",
+          "content": "Working.",
+          "reasoning_content": "Inspect the actual file.",
+          "tool_calls": [
+            {
+              "id": "call-1",
+              "type": "function",
+              "function": {
+                "name": "terminal",
+                "arguments": "{\"command\": \"mkdir -p /app && echo one > /app/one.txt\"}"
+              }
+            }
+          ]
+        },
+        "token_ids": [
+          201,
+          202,
+          203
+        ],
+        "logprobs": {
+          "content": [
+            {
+              "token": "step1",
+              "logprob": -0.05,
+              "bytes": [
+                115,
+                116,
+                101,
+                112,
+                49
+              ],
+              "top_logprobs": [
+                {
+                  "token": "step1",
+                  "logprob": -0.05,
+                  "bytes": [
+                    115,
+                    116,
+                    101,
+                    112,
+                    49
+                  ]
+                }
+              ]
+            }
+          ],
+          "refusal": null
+        },
+        "custom_extra": {
+          "kept": true,
+          "tag": "step1"
+        }
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 11,
+      "completion_tokens": 7,
+      "prompt_tokens_details": {
+        "cached_tokens": 3
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 5
+      }
+    }
+  }
+}
+
+=== 2. Real Podman + btrfs resumed trial from step 2 with inserted assistant message (first_step=3) ===
+$ sprout resume trials/oh-root --step 2 --message-file <tmp>/assistant.json --trials-dir <tmp>/trials --trial-name oh-fork1-assistant
+trial_name: oh-fork1-assistant
+trial_dir: <tmp>/trials/oh-fork1-assistant
+rewards: {"reward": 1.0}
+[exit code: 0]
+
+gateway.raw summary (oh-fork1-assistant):
+[
+  [
+    3,
+    "inserted",
+    200
+  ],
+  [
+    4,
+    "ok",
+    200
+  ],
+  [
+    5,
+    "ok",
+    200
+  ]
+]
+Sample inserted gateway.raw record (step 3, status='inserted'):
+{
+  "v": 2,
+  "type": "gateway.raw",
+  "seq": 4,
+  "agent_id": "openhands-sdk",
+  "step": 3,
+  "status": "inserted",
+  "http_status": 200,
+  "request": {
+    "model": "scripted",
+    "messages": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "<SOUL>\nYou are OpenHands agent, a helpful AI assistant that can interact with a computer to solve tasks.\n</SOUL>\n\n<ROLE>... [truncated for evidence brevity]"
+          },
+          {
+            "type": "text",
+            "text": "<CURRENT_DATETIME>\nThe current date and time is: 2026-12-16T22:15\n</CURRENT_DATETIME>"
+          }
+        ],
+        "role": "system"
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Write `ready` followed by a newline into `/app/answer.txt`.\n"
+          }
+        ],
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Working."
+          }
+        ],
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call-1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\": \"mkdir -p /app && echo one > /app/one.txt\"}"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "\u001b[?2004l\u001b[?2004h\n[The command completed with exit code 0.]\n[Current working directory: /]\n[Python interpreter: /usr/loca... [truncated for evidence brevity]"
+          }
+        ],
+        "role": "tool",
+        "tool_call_id": "call-1",
+        "name": "terminal"
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Working."
+          }
+        ],
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call-2",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\": \"echo two > /app/two.txt\"}"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "\u001b[?2004l\u001b[?2004h\n[The command completed with exit code 0.]\n[Current working directory: /]\n[Python interpreter: /usr/loca... [truncated for evidence brevity]"
+          }
+        ],
+        "role": "tool",
+        "tool_call_id": "call-2",
+        "name": "terminal"
+      }
+    ],
+    "max_completion_tokens": 16384,
+    "tools": [
+      "<4 tool definitions omitted for brevity>"
+    ],
+    "prompt_cache_key": "5bd0c7e2-6f0b-4c2c-9d35-0a6f5f2b9e10"
+  },
+  "response": {
+    "id": "chatcmpl-sprout-b336112a0ad64a72a71315e7c96e0eff",
+    "object": "chat.completion",
+    "created": 1797459375,
+    "model": "scripted",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "Write inserted marker before finishing.",
+          "tool_calls": [
+            {
+              "id": "call_inserted_1",
+              "type": "function",
+              "function": {
+                "name": "terminal",
+                "arguments": "{\"command\": \"echo inserted > /app/inserted.txt\"}"
+              }
+            }
+          ]
+        },
+        "finish_reason": "tool_calls"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0
+    }
+  }
+}
+
+=== 3. Real GatewayServer probe for upstream 400, non-JSON 200 text, and 502 connection error ===
+[
+  {
+    "v": 2,
+    "type": "gateway.raw",
+    "seq": 1,
+    "agent_id": "agent-c1",
+    "step": 1,
+    "status": "upstream_400",
+    "http_status": 400,
+    "request": {
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "content": "a"
+        }
+      ]
+    },
+    "response": {
+      "error": {
+        "type": "invalid_request_error",
+        "message": "bad payload"
+      }
+    }
+  },
+  {
+    "v": 2,
+    "type": "gateway.raw",
+    "seq": 3,
+    "agent_id": "agent-c1",
+    "step": 2,
+    "status": "ok",
+    "http_status": 200,
+    "request": {
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "content": "b"
+        }
+      ]
+    },
+    "response": "<html><body>plain non-json text</body></html>"
+  },
+  {
+    "v": 2,
+    "type": "gateway.raw",
+    "seq": 5,
+    "agent_id": "agent-c1",
+    "step": 3,
+    "status": "upstream_error",
+    "http_status": 502,
+    "request": {
+      "model": "down",
+      "messages": [
+        {
+          "role": "user",
+          "content": "c"
+        }
+      ]
+    },
+    "response": {
+      "error": {
+        "type": "api_error",
+        "message": "upstream failure: All connection attempts failed"
+      }
+    }
+  }
+]
+
+=== 4. Repro regression checks (usage, failure, charset, decimal) via journal_check.py ===
+$ python3 journal_check.py usage failure charset decimal
+usage 200 True [200] ['ok']
+failure 500 True [500] ['upstream_500']
+charset 502 café ['café']
+decimal [Decimal('0.1234567890123456789'), Decimal('1E-400')] [[Decimal('0.1234567890123456789'), Decimal('1E-400')]]
+[exit code: 0]
+
+=== Store cleanup ===
+$ sprout sweep <tmp>/trials/oh-root --yes
+<tmp>/trials/oh-root/agent/trajectory.jsonl: deleted 4, failed 0 (store: <store>)
+$ sprout sweep <tmp>/trials/oh-fork1-assistant --yes
+<tmp>/trials/oh-fork1-assistant/agent/trajectory.jsonl: deleted 3, failed 0 (store: <store>)
+Store snapshots before == after (4 protected entries): ['sprout-ac280c609e96-0001-step-1', 'sprout-ac280c609e96-0001-step-1.json', 'sprout-ac280c609e96-0002-step-2', 'sprout-ac280c609e96-0002-step-2.json']

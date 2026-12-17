@@ -743,6 +743,43 @@ async def test_a_trial_from_the_final_step_with_an_assistant_message_fails_witho
     assert records[-1]["type"] == "run.finished" and records[-1]["status"] == "failed"
 
 
+@pytest.mark.parametrize("source_trial_arg", ["parent-trial", None], ids=["with-source-trial", "none"])
+async def test_fork_origin_records_source_trial(
+    tmp_path, monkeypatch, make_environment, podman_store, source_trial_arg
+):
+    """ADR-0015 C9: ``fork.origin`` records the resolved ``source_trial`` path (or ``None``)."""
+    source = _seed_snapshot(podman_store, step=2)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+
+    async def no_op_run(self, instruction, environment, context):
+        return None
+
+    monkeypatch.setattr(OpenHandsSDK, "run", no_op_run)
+
+    resumed = make_environment(**source, source_trial=source_trial_arg)
+    await resumed.start(force_build=False)
+    try:
+        agent = SproutOpenHandsSDK(logs_dir=tmp_path / "logs", extra_env=CONNECTION)
+        await agent.run("Solve the task.", resumed, AgentContext())
+    finally:
+        await resumed.stop(delete=True)
+
+    origin = read_journal(tmp_path / "logs" / "trajectory.jsonl")[0]
+    expected = str((tmp_path / "parent-trial").resolve()) if source_trial_arg is not None else None
+    assert origin["type"] == "fork.origin"
+    assert {
+        key: origin[key]
+        for key in ("snapshot_id", "source_run_id", "source_step", "branch_step", "source_trial")
+    } == {
+        "snapshot_id": source["snapshot"],
+        "source_run_id": "run-1",
+        "source_step": 2,
+        "branch_step": 2,
+        "source_trial": expected,
+    }
+
+
 # --- The runner, on the real SDK ---
 
 INSTRUCTION = "Write three lines to log.txt."
