@@ -82,31 +82,29 @@ def _load_chain(
     max_step: int | None,
     visited: frozenset[Path],
     expected_run_id: str | None,
+    journals: set[Path],
 ) -> tuple[str, list[dict[str, Any]]]:
     journal_abs = _resolve_journal(target)
     trial_label = _trial_label(journal_abs)
     if journal_abs in visited:
         raise ValueError(f"parent trial cycle detected at {trial_label}")
+    journals.add(journal_abs)
 
     events = _load_events(journal_abs)
     raw_events = [event for event in events if event.get("type") == GATEWAY_RAW]
     if not raw_events:
         raise ValueError(f"no raw model records in {journal_abs}")
 
-    trial_run_id = raw_events[0].get("run_id")
-    if not isinstance(trial_run_id, str) or not trial_run_id:
-        raise ValueError(f"missing run_id in {journal_abs}")
+    trial_run_id: str = raw_events[0]["run_id"]
     if expected_run_id is not None and trial_run_id != expected_run_id:
         raise ValueError(
             f"parent trial {trial_label} has run_id {trial_run_id!r}, expected {expected_run_id!r}"
         )
 
     snapshots_by_step = {
-        event["step"]: (
-            event["snapshot_id"] if event.get("captured", True) and event.get("snapshot_id") else None
-        )
+        event["step"]: (event["snapshot_id"] if event["captured"] else None)
         for event in events
-        if event.get("type") == CHECKPOINT_CAPTURED and type(event.get("step")) is int
+        if event.get("type") == CHECKPOINT_CAPTURED
     }
 
     fork_origin = next((event for event in events if event.get("type") == FORK_ORIGIN), None)
@@ -116,25 +114,21 @@ def _load_chain(
     parent_records: list[dict[str, Any]] = []
 
     if fork_origin is not None:
-        raw_source_step = fork_origin.get("source_step")
-        if type(raw_source_step) is not int or raw_source_step < 1:
-            raise ValueError(f"invalid fork.origin source_step in {journal_abs}: {raw_source_step!r}")
-        raw_source_run_id = fork_origin.get("source_run_id")
-        if not isinstance(raw_source_run_id, str) or not raw_source_run_id:
-            raise ValueError(f"missing fork.origin source_run_id in {journal_abs}")
         raw_source_trial = fork_origin.get("source_trial")
         if not isinstance(raw_source_trial, str) or not raw_source_trial.strip():
             raise ValueError(f"resumed trial {trial_label} has no recorded source_trial parent path")
 
-        source_step = raw_source_step
-        parent_run_id = raw_source_run_id
-        parent_limit = min(source_step, max_step) if max_step is not None else source_step
+        fork_step: int = fork_origin["source_step"]
+        source_step = fork_step
+        parent_run_id = fork_origin["source_run_id"]
+        parent_limit = min(fork_step, max_step) if max_step is not None else fork_step
         parent_label, parent_records = _load_chain(
             Path(raw_source_trial),
             is_target=False,
             max_step=parent_limit,
             visited=visited | {journal_abs},
             expected_run_id=parent_run_id,
+            journals=journals,
         )
         parent_steps = {record["step"] for record in parent_records}
         missing_parent = [s for s in range(1, parent_limit + 1) if s not in parent_steps]
@@ -143,17 +137,7 @@ def _load_chain(
 
     own_records: list[dict[str, Any]] = []
     for event in raw_events:
-        step = event.get("step")
-        status = event.get("status")
-        http_status = event.get("http_status")
-        if type(step) is not int or step < 1:
-            raise ValueError(f"invalid gateway.raw step in {journal_abs}: {step!r}")
-        if not isinstance(status, str) or type(http_status) is not int:
-            raise ValueError(f"invalid gateway.raw status/http_status in {journal_abs} at step {step}")
-        if "request" not in event or "response" not in event:
-            raise ValueError(f"missing request/response in {journal_abs} at step {step}")
-        if source_step is not None and step <= source_step:
-            raise ValueError(f"resumed trial {trial_label} has step {step} <= source_step {source_step}")
+        step = event["step"]
         if max_step is not None and step > max_step:
             continue
         own_records.append(
@@ -166,8 +150,8 @@ def _load_chain(
                 "source_step": source_step,
                 "from_parent": not is_target,
                 "snapshot_id": snapshots_by_step.get(step),
-                "status": status,
-                "http_status": http_status,
+                "status": event["status"],
+                "http_status": event["http_status"],
                 "request": event["request"],
                 "response": event["response"],
             }
@@ -180,8 +164,6 @@ def _load_chain(
                 f"non-monotonic step order in {trial_label}: step {curr['step']} after {prev['step']}"
             )
     if is_target:
-        if not combined:
-            raise ValueError(f"no raw model records in {journal_abs}")
         present = {record["step"] for record in combined}
         last_step = combined[-1]["step"]
         missing = [s for s in range(1, last_step + 1) if s not in present]
@@ -191,23 +173,27 @@ def _load_chain(
     return trial_label, combined
 
 
-def export_records(target: str | Path) -> list[dict[str, Any]]:
-    """Return all exported raw model records for ``target``, joining its full parent chain."""
+def export_records(target: str | Path, *, output: str | Path | None = None) -> list[dict[str, Any]]:
+    """Return all exported raw model records for ``target``, joining its full parent chain.
+
+    When ``output`` is provided, writes UTF-8 JSONL after validating the chain and refusing any
+    path that resolves to a source journal in the chain.
+    """
+    journals: set[Path] = set()
     _, records = _load_chain(
         Path(target),
         is_target=True,
         max_step=None,
         visited=frozenset(),
         expected_run_id=None,
+        journals=journals,
     )
+    if output is not None:
+        out_path = Path(output).expanduser()
+        if out_path.exists() and any(out_path.samefile(src) for src in journals):
+            raise ValueError(f"output path must not overwrite source journal: {output}")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("w", encoding="utf-8") as fh:
+            for record in records:
+                fh.write(encode_json(record) + "\n")
     return records
-
-
-def write_export(records: list[dict[str, Any]], output: str | Path) -> Path:
-    """Write ``records`` as UTF-8 JSONL to ``output`` preserving exact JSON numbers and key order."""
-    out_path = Path(output).expanduser()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with out_path.open("w", encoding="utf-8") as fh:
-        for record in records:
-            fh.write(encode_json(record) + "\n")
-    return out_path

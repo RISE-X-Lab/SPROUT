@@ -698,6 +698,57 @@ def test_export_preserves_retries_in_execution_order(tmp_path):
     assert steps == sorted(steps)
 
 
+def test_export_refuses_overwriting_target_or_parent_source_journal(tmp_path, capsys):
+    """ADR-0015 C5/C6: refusing to overwrite the target or any parent source journal leaves bytes intact."""
+    t0 = _make_trial(tmp_path / "T0", run_id="run-T0", raw_steps=[_raw_step(1), _raw_step(2)])
+    t1 = _make_trial(
+        tmp_path / "T1",
+        run_id="run-T1",
+        fork_origin={
+            "snapshot_id": "snap-T0-2",
+            "source_run_id": "run-T0",
+            "source_step": 2,
+            "branch_step": 2,
+            "source_trial": str(t0.resolve()),
+        },
+        raw_steps=[_raw_step(3)],
+    )
+    t0_journal = t0 / "agent" / "trajectory.jsonl"
+    t1_journal = t1 / "agent" / "trajectory.jsonl"
+    t0_before = t0_journal.read_bytes()
+    t1_before = t1_journal.read_bytes()
+
+    # Exact CLI reproduction from the trial's agent/ directory using a relative output filename.
+    cli_same = subprocess.run(
+        [sys.executable, "-m", "sprout", "export", "..", "-o", t0_journal.name],
+        cwd=t0 / "agent",
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert cli_same.returncode == 2
+    assert "overwrite source journal" in cli_same.stderr.lower()
+    assert t0_journal.read_bytes() == t0_before
+
+    # Symlink to source journal and direct API call are also refused without touching bytes.
+    link = tmp_path / "alias.jsonl"
+    link.symlink_to(t0_journal)
+    for target, dest in ((t0, t0_journal), (t0, link), (t1, t0_journal), (t1, t1_journal)):
+        rc = main(["export", str(target), "-o", str(dest)])
+        err = capsys.readouterr().err
+        assert rc == 2, (target, dest, err)
+        assert "overwrite source journal" in err.lower(), err
+        with pytest.raises(sprout.ExportError, match="overwrite source journal"):
+            asyncio.run(sprout.export(target, output=dest))
+        assert t0_journal.read_bytes() == t0_before
+        assert t1_journal.read_bytes() == t1_before
+
+    # Source journals remain intact and readable on a subsequent export to a distinct file.
+    out_file = tmp_path / "out.jsonl"
+    assert main(["export", str(t1), "-o", str(out_file)]) == 0
+    assert [r["step"] for r in _load_jsonl_decimal(out_file)] == [1, 2, 3]
+
+
 @pytest.fixture(scope="module")
 def live_store() -> Iterator[Path]:
     """Exclusive live Podman + btrfs store for the two slow export tests."""

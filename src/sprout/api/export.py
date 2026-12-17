@@ -19,15 +19,9 @@ async def export(
     """
     import asyncio
 
-    from sprout._run.export import export_records, write_export
-
-    def _run() -> list[dict[str, Any]]:
-        records = export_records(target)
-        if output is not None:
-            write_export(records, output)
-        return records
+    from sprout._run.export import export_records
 
     try:
-        return await asyncio.to_thread(_run)
+        return await asyncio.to_thread(export_records, target, output=output)
     except (ValueError, OSError) as error:
         raise ExportError(str(error)) from error

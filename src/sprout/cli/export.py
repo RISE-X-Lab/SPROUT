@@ -28,13 +28,12 @@ def _encode_json_line(value: Any) -> str:
         return str(value)
     if isinstance(value, dict):
         items = ", ".join(
-            f"{json.dumps(k if isinstance(k, str) else str(k), ensure_ascii=False)}: {_encode_json_line(v)}"
-            for k, v in value.items()
+            f"{json.dumps(k, ensure_ascii=False)}: {_encode_json_line(v)}" for k, v in value.items()
         )
         return "{" + items + "}"
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, list):
         return "[" + ", ".join(_encode_json_line(item) for item in value) + "]"
-    return json.dumps(value, ensure_ascii=False, default=str)
+    return json.dumps(value, ensure_ascii=False)
 
 
 def run_command(args: argparse.Namespace) -> int:

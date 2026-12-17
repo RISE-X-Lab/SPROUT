@@ -75,7 +75,7 @@ sprout resume <trial directory> --step 2
 sprout resume <trial directory> --step 2 --message-file <message.json> --no-snapshots
 
 # Export raw model requests and responses (always joining the parent chain) as JSONL
-sprout export <trial directory> -o trajectory.jsonl
+sprout export <trial directory> -o out.jsonl
 
 # Clean up snapshots (dry run by default; --yes deletes) and dead-process sandboxes
 sprout sweep <trial directory> --yes
