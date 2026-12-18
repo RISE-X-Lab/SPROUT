@@ -1,37 +1,37 @@
 # ADR-0021: Continuous sampling for fully asynchronous RL
 
-Status: Proposed · Stage: draft · Date: 2026-12-17
+Status: Proposed · Stage: spec · Date: 2026-12-17
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
 
-**Change.** Approval would supersede ADR-0019 for continuous, traceable RL sampling.
+**Change.** If approved, this supersedes ADR-0019 so researchers can consume finished rollouts while others run.
 
 **What changes vs. today**
 
 | Stays | Moves out | Dropped | New |
 | --- | --- | --- | --- |
-| ADR-0019 still governs | None | None | UC-8 expansion |
+| ADR-0019 governs pending approval | None | None | Continuous UC-8 sampling |
 
 **Decisions**
 
-- D1 [DECIDE] Include continuous delivery, turn-level `policy_version`, cancellation, required-on-request `logprobs` and joint acceptance? (EM, PM)
-  Options: expand / narrow / defer · Recommended: review together · Revert cost: revise eligibility · Gives up: smaller scope.
+- D1 [DECIDE] Expand UC-8 with continuous delivery, per-call `policy_version`, cancellation, requested `logprobs` and joint validation? (EM, PM, Engineer)
+  Options: expand / narrow / defer · Recommended: review together · Revert cost: preserve replay compatibility · Gives up: smaller scope.
 - D2 [CONFIRM] Mengyang Liu asked 「现在run store 里面会存什么东西，能支持我们fully async的training吗」 and 「能做成postgres 的那种吗，然后我觉得policy version需要做一下，甚至来说可能要到turn的granularity。然后允许cancel。然后logprobs 有存吗」. These questions grant no approval.
-- D3 [DECIDE] Which single backend? (EM)
-  Options: SQLite / PostgreSQL · Recommended: compare restart and concurrency first · Revert cost: migrate data and revalidate transactions · Gives up: immediate selection.
-- D4 [DECIDE] Assumption: validate actual weights, token alignment and consumer deduplication before acceptance? (EM)
-  Options: prototype first / accept unverified · Recommended: prototype first · Revert cost: revise guarantees · Gives up: earlier commitment.
-- D5 [DECIDE] Store trajectory chunks separately? (Cindy)
-  Options: separate / keep together · Recommended: measure first · Revert cost: migrate history · Gives up: write isolation.
-- D6 [DECIDE] Accept a trusted version response header? (Cindy)
-  Options: body only / allow one header · Recommended: verify first · Revert cost: revisit provenance · Gives up: immediate support.
-- D7 [FYI] Exclude training loops, policy lag decisions and engine changes. No end-to-end exactly-once training guarantee. (EM)
-- D8 [FYI] The 5–10 engineering days include review and exclude prefill and joint checks. (EM)
-- D9 [CONFIRM] Mengyang Liu requires `inserted` to persist. Preserve content and origin across forks, export, rescoring and redelivery.
-- D10 [DECIDE] Offer optional prefill scoring? (Mengyang Liu, Cindy)
-  Options: unscored only / opt-in prefill · Recommended: prototype first · Revert cost: preserve score provenance and charges · Gives up: immediate scores.
-- D11 [FYI] PM separates content origin, probability source and eligibility. By default, generated tokens use sampling logprobs and contribute to loss. Unscored insertions remain deliverable as masked context without an upstream call by default. Prefill scores have separate versions, token IDs, logprobs and actual costs. They never represent sampling. Scored insertions stay masked unless the trainer explicitly enables them. Separately, if scores are required, failure or misalignment disqualifies that sample for that request. Never fill gaps with zeros.
+- D3 [DECIDE] Which single backend? (Engineer)
+  Options: SQLite / PostgreSQL · Recommended: retain SQLite if load and recovery suffice, otherwise compare PostgreSQL performance and operating cost · Revert cost: migrate and reconcile · Gives up: immediate selection.
+- D4 [DECIDE] Assumption: prove actual weights, token alignment and consumer deduplication first? (Engineer)
+  Options: prototype / accept unverified · Recommended: prototype · Revert cost: revise eligibility · Gives up: earlier commitment.
+- D5 [DECIDE] Separate trajectory chunks? (Cindy, Engineer)
+  Options: together / separate · Recommended: separate only for meaningful delay reductions with equivalent recovery · Revert cost: verify copied history · Gives up: simpler restores if separated.
+- D6 [DECIDE] Trust a version header? (Cindy, Engineer)
+  Options: body only / one authenticated header · Recommended: prefer authoritative bodies pending header validation · Revert cost: quarantine conflicts · Gives up: some version coverage.
+- D7 [FYI] Exclude training loops, policy lag decisions and engine changes. No exactly-once training guarantee. (EM)
+- D8 [FYI] Remaining effort including ADR-0019 spans 19–47 engineering days without prefill or 22.5–54 with it. (Engineer)
+- D9 [CONFIRM] Mengyang Liu requires `inserted` to survive scoring, forks, export and replay.
+- D10 [DECIDE] Offer prefill scoring? (Mengyang Liu, Cindy, Engineer)
+  Options: unscored only / opt-in · Recommended: opt-in after alignment and billing checks · Revert cost: retain scores and charges · Gives up: zero-call simplicity.
+- D11 [FYI] Generated tokens contribute to loss by default. Insertions remain masked context unless validly scored and explicitly enabled. Requiring scores never triggers payment. Missing required scores disqualify only that request. (PM, Engineer)
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 81bcc6480f3334a5937fc3e1c2a22c806893273a -->
@@ -87,7 +87,7 @@ Status: Proposed · Stage: draft · Date: 2026-12-17
 
 ### What the repository establishes
 
-Source and test inspection on 2026-12-17. Extension paths refer to [81bcc64](https://github.com/RISE-X-Lab/SPROUT/tree/81bcc6480f3334a5937fc3e1c2a22c806893273a), core paths to [refactor d0413b5](https://github.com/RISE-X-Lab/SPROUT/tree/d0413b53b56cc734b96f5df9b76b04593ed67f11). The cited core files match across these revisions. This draft branches from [main](https://github.com/RISE-X-Lab/SPROUT/tree/6b73b753d27d1829630f0f840e11d749f4f49dac). No runtime tests or prototypes were run for this review.
+Source and test inspection on 2026-12-17. Extension paths refer to [81bcc64](https://github.com/RISE-X-Lab/SPROUT/tree/81bcc6480f3334a5937fc3e1c2a22c806893273a), core paths to [refactor d0413b5](https://github.com/RISE-X-Lab/SPROUT/tree/d0413b53b56cc734b96f5df9b76b04593ed67f11). The cited core files match across these revisions. This ADR branches from [main](https://github.com/RISE-X-Lab/SPROUT/tree/6b73b753d27d1829630f0f840e11d749f4f49dac). No runtime tests or prototypes were run for this review.
 
 - E4 → D3: [ADR-0019's execution boundary](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md#L78-L82) assumes one service with local SQLite. `sprout_ext/store.py:15-62` locks one file exclusively and serializes transactions. `sprout_ext/service.py:137-175` checks role and experiment in the transaction and exposes session operations at `/v1/session`. Revoking a session does not cancel a rollout. This revision has no completed-sample feed. Multiple clients could still share one service. The lock alone cannot establish whether SQLite meets demand.
 - E5 → D3: `tests/extension/test_store.py:70-85` checks 32 threaded increments and lines 99–123 check committed data after abrupt exit. `tests/extension/test_sessions.py:78-97` checks access boundaries and rollback. Neither counter integrity nor session recovery demonstrates concurrent delivery, PostgreSQL behavior or recovery of unconsumed samples.
@@ -131,30 +131,177 @@ Source and test inspection on 2026-12-17. Extension paths refer to [81bcc64](htt
 2. **Boundary (D1, D7).** Consider continuous submission and recovery, per-inference provenance, cancellation, token completeness and the joint UC-8 check. Review optional scoring separately under D10. The external framework retains training and staleness decisions. Exclude engine modifications and dual-backend support.
 3. **Conflict (D3).** PostgreSQL would replace ADR-0019's SQLite assumption and require revisiting ownership, connection settings, dependencies and transaction tests (E4–E5). SQLite avoids a new database service. Neither choice has workload evidence here.
 4. **Simplicity (D4–D6).** Keep one backend and reuse `gateway.raw`, export and `RunControl`. First seek real engine and consumer evidence. Keep extra paths tied to UC-8, including missing data, cancellation and replay. D5 and D6 are independent options from Cindy. The recommendations to defer them pending evidence are review suggestions.
-5. **Increment (D8).** EM estimates 5–10 engineering days including review, split by observable behavior. Storage and restart checks cost 2–4 days. Version attribution, cancellation and token validation each cost 1–2 days. Separate fixtures, behavior and live checks into requests of at most one day if authorized. This range excludes the joint case and optional prefill. Both await Engineer estimates.
+5. **Historical subtotal (D8).** EM's 5–10 engineering days covered four changes and review. The Engineer estimate below adds prototypes, joint checks and integrated review, with optional work priced separately.
+
+### Review record
+
+- E16 → D1: Mengyang Liu, SPROUT group message `001fb0e9-a750-446d-a40f-e8fa691a88af`, 「你自己推进就可以，然后把evidence摆给我，发图片也好，log 也好 让我看看customer会怎么用就行了，全部都你自己推进，你觉得需要我验收的时候」. This specifies how to show researcher evidence. Approval of this ADR remains open.
+- E17 → D1: Product Manager, SPROUT group message `9b5df4d9-4677-4ce5-accb-8ff9a833a4f4`, 2026-12-17, reviewing only the [initial draft at 730998e](https://github.com/RISE-X-Lab/SPROUT/blob/730998e3687e25eef6e0acb14bbfec7b290028a7/docs/decisions/0021-async-rl-sampling.md#L136-L159): 「C11–C20 均符合预期，产品侧无新增阻塞。」「C21–C22 保留为待验证选项。」「技术方案回传后，只需复核变化部分。真实引擎验收仍待执行。」
+- E18 → D1: Engineer, *Continuous RL sampling in SPROUT Extension*, 2026-12-17. The baseline reviewed by PM had SHA-256 `41c96e31de63632e5507e46b995344214099364bf1c728840098189177b8ce40`. The following sections summarize the proposal. All six choices remain open. No example, prototype or runtime check ran.
+
+- E19 → D1: Product Manager, SPROUT group message `53fb34fa-f5a3-4b50-9505-a63857bbb84d`, 2026-12-17. Final product review, verbatim below. PM confirmed the use cases and corrected the walkthrough order and C17 replay check. This leaves the user decisions, execution, spending and live validation open.
+
+> **[UC 确认] ADR-0021｜产品复核通过，有两处验收细节需要修订。**
+>
+> 已逐行核对 `SPEC.md` 指定段落。
+>
+> | 验收项 | 产品判定 |
+> |---|---|
+> | C11 持续消费、重启与去重 | ✅ 完整 |
+> | C12 实际采样版本、重试与分叉继承 | ✅ 完整 |
+> | C13 排队及运行中取消、费用保留 | ✅ 完整 |
+> | C14–C15 逐 token 数据及联合验收 | ✅ 完整 |
+> | C16–C20 插入来源、prefill、训练资格与成本 | ✅ 完整 |
+> | C21–C22 存储对比及版本来源 | ✅ 验证设计合理，选型待证据 |
+>
+> **请修订两处：**
+>
+> 1. **第 122–125 行**：慢任务在第 5 步才解除等待，第 4 步却要求父任务完成后分叉。将分叉操作移到解除等待之后，确保研究员能按顺序复现。
+> 2. **C17 增补重评分与重连交叉验证**：样本首次交付、尚未确认时重新评分，再断线重连。原交付必须保持相同的评分版本、内容和训练 mask，避免训练端重放时收到不同数据。
+>
+> PM 原意记录准确，无新增产品需求。以上可直接纳入技术稿，**无需再次确认用例**。真实引擎和研究员端到端实操仍待验证。
+
+- E20 → D11: Product Manager, SPROUT group message `8d3d6768-742f-4148-bf54-37811ad5d9cc`, verbatim. This confirms the four boundaries only. Both corrections in E19 still apply.
+
+> **ADR-0021 四项新增边界均通过产品复核，无需修订。**
+>
+> - 版本冲突标记 `unknown`，保留冲突原因。
+> - 取消确认前显示 `pending`，已完成任务保持原状态。
+> - 要求插入段评分不会自动产生费用。
+> - 重新评分不覆盖待交付样本的原始内容、评分版本和训练 mask。
+>
+> 已核对 `SPEC.md` 第 85–115 行。C21、C22 保留为待验证选项。产品侧无新增阻塞，真实原型验收仍待执行。
+
+- E21 → D4: The revised Engineer document inspected for this proposal had SHA-256 `444bc9d39cf5dd952a045786e702eb427a09e87a47bacb008a6bedba8e3c6a80`. Against the E18 baseline only lines 124–126 and 162 changed. They implement both PM corrections. The separately reported digest `0fa8afee4230f49a39f88063b2a9c72012d4d6628afc9d7ab7b5954c89c7cb8e` could not be verified against this copy.
+
+### Researcher-visible changes reviewed by PM
+
+Engineer proposal, sections on identity, cancellation and eligibility (lines 80–115). These are expected researcher-visible differences from the initial draft.
+
+| Operation | What the researcher would observe | Check |
+| --- | --- | --- |
+| Submit, reconnect and inspect a reward | Repeating a key within the same experiment and subject returns the original handles. Changing the request conflicts. After a crash, even results committed behind the poll cursor can be recovered. A replay keeps its delivery ID, score revision and payload digest. A later cost adjustment changes only the ledger. Preserve the verifier map, scalar and presence separately, including zero and an absent scalar on a multi-key map. | C10, C11, C15 |
+| Trace a turn or fork | Show the source and reason for each inference version. Missing or conflicting evidence yields `unknown`. Flag conflicts visibly. Never infer from submission, timing or a model alias. Keep failed occurrences and the original parent prefix. Withhold samples whose required call mapping is ambiguous. | C12, C14, C22 |
+| Cancel while a worker may finish | Show `pending` until the dispatch owner closes admission or is fenced. If completion won first, retain that terminal outcome. Otherwise prevent new calls, attempt interruption and preserve completed events, snapshots and actual late charges. Repeat cancellation has no extra effect. Partial results remain inspectable and excluded by default. | C13, C15 |
+| Request scores or enable loss | Requiring insertion scores alone never starts a paid call. Only an explicit scoring operation may do that. Invalid or unavailable scores leave inserted text masked even with opt-in. They disqualify that sample only for requests requiring them. Valid scores still require trainer opt-in for loss. | C16, C18, C20 |
+| Rescore an insertion | Keep the original text and `inserted` origin. Attach a new score revision with its own call, actual scoring version or `unknown`, positions, token IDs, prompt logprobs, usage and receipts. Outstanding deliveries keep their selected revision and content. A rescore after completion needs a separate authorized task and lease. The rollout stays closed. | C17–C20 |
+
+### Engineer recommendations and tradeoffs
+
+The evidence references below point to the pinned observations above. The Engineer recommends comparing the options before committing to a backend, layout, version source or scoring capability.
+
+| Decision and alternatives | Engineer recommendation and evidence | Cost, sacrifice and reversal |
+|---|---|---|
+| D1. Expand UC-8 together, narrow to selected capabilities or defer to C10. | Review the continuous feed, actual per-call versions, cancellation, requested generated scores and C15 together. Early consumption without provenance or spend controls leaves unusable data in the trainer. See E4 and E7–E11. | More integration work now. Narrowing leaves explicit unsupported requests. Reversal needs versioned eligibility and replay compatibility. Historical absent facts stay unknown. |
+| D3. Operate SQLite alone or PostgreSQL alone. | Compare both in isolated prototypes. Retain SQLite if it meets the agreed load and recovery needs. Prefer PostgreSQL if serialized work misses those needs and the same run passes with row transactions at acceptable operating cost. See E4–E5 and the draft comparison below. | SQLite concentrates contention and outages. PostgreSQL adds a service, operations and migration. Either reversal requires quiescence, transfer and replay checks. No dual production path. |
+| D4. Prototype first or accept assumptions before proof. | Prototype first. Check real weight attribution, exact token boundaries and crash-safe external consumption before promising them. See E7–E9 and E11. | Costs early access and review time. Skipping risks revising eligibility and invalidating earlier exports. Withdrawing a claim cannot recover missing engine facts. |
+| D5. Store chunks with metadata or separately. | Start comparison co-located. Prefer separate immutable chunks only if C21 shows useful delay relief with identical recovery. See E4, E6, E8 and C8. | Co-location competes with renewals. Separation adds orphan handling and coordinated restores. Reversal copies and verifies every referenced digest before switching manifests. |
+| D6. Body only or one trusted response header. | Prefer a documented authoritative body. Consider one header only after C22 proves its binding and filtering. See E7. | Body only can yield more unknowns. A header adds trust configuration and conflict cases. Disable prospectively, retain source labels and quarantine contested historical claims. |
+| D10. Unscored insertions only or opt-in prefill. | Preserve masked zero-call context in either case. Offer opt-in only if C17, C19 and C20 establish alignment and cost on the selected engine. See E8–E9 and E12–E14. | Deferral loses insertion scores. Opt-in pays for context and rescoring. Turning it off retains provenance, pending receipts and old score revisions. No refund or retrospective generation claim. |
+
+### How the proposed service would work
+
+**Storage and recovery (D3, D5).** Keep one independent HTTPS service. Check role, subject, experiment and search permissions on every operation, including replay, acknowledgment, cancellation and export. Keep database files and provider credentials away from workers. With SQLite, verify bundles outside short serialized transactions, then recheck authorization and keys. Fence the old owner before restoring local storage. PostgreSQL would use a bounded pool, conditional writes, ordered locks and server-side expiry checks after lock waits. A busy account still serializes. Allow transaction retries only after abort and before external effects.
+
+Commit an accepted result with its pending publication record. Revisit missing ranges and receipts after restart and create the unique delivery atomically with closing that record. Scan outstanding records independently of cursor position. Commit co-located chunks with their index. For separate storage, verify immutable bytes before committing a reference and acknowledging it. Reject conflicting ranges and check the final sequence, count, digest, terminal event and parent edge. Recheck references after restore. Expose gaps, block damaged reads and retain orphans until safe to collect.
+
+**Migration and reuse (D3).** Initialize an empty store directly. Otherwise pause admissions and paid calls, fence or drain leases, preserve holds and receipt intake, and back up metadata with referenced bytes. Check identities, ordered digests, balances, pending work and delivery sets after transfer. Rotate authority, reject stale credentials and reconcile arrivals before reopening. Roll back to the frozen source before new writes. After writes, fence the destination and reconcile its changes first. Stop on unexplained differences. Never operate two writable authorities.
+
+The Engineer identified potential reuse in the paused drafts. [#24](https://github.com/RISE-X-Lab/SPROUT/pull/24) (`2239399`) supplies bundle, handle and conflict scenarios. PostgreSQL would require replacing SQLite bindings and row ordering. [#25](https://github.com/RISE-X-Lab/SPROUT/pull/25) (`4bf7289`) supplies replay and watchdog cases. Both backends need fenced replacement, cancellation and budget checks. [#26](https://github.com/RISE-X-Lab/SPROUT/pull/26) (`7b14cbe`) supplies cache selection and diagnosis. Recheck freshness at claim time. These drafts earn no acceptance credit.
+
+**Call identity and replay (D1, D4, D6).** Keep the core 12-field export unchanged. An Extension record would link run, journal sequence and step occurrence to attempt, unique call ID, provider ID, versions, spans, masks, score revisions, outcome and usage. Capture the response and provider identity before relay at the metered route. Corroborate the mapping against engine traces, including collisions and lost replies. Preserve unmatched calls and holds. Return D4 for review if reliable binding needs core or engine changes. Scope each delivery to experiment, search, consumer, request and accepted result. The consumer must commit its ID and consumption together before acknowledging. A replay after commit repeats the acknowledgment only.
+
+**Dispatch and costs (D1, D10).** Order claim, completion and cancellation on the same task. Persist cancel intent before waiting for the dispatch owner to order the final admission check and send against cancellation. A reservation alone cannot authorize a later send. Leave uncertain exposure reserved after a crash and avoid blind retransmission. Each generation or score needs an available store, valid lease, uncancelled authorization, frozen tariff and bounded exposure. Under the account lock require `confirmed + pending + increase in exposure <= limit`. Account for each receipt revision once against the original account, quarantine conflicts, record overages in full and freeze further spending. Keep inherited totals and free local insertions out of incremental charges.
+
+**Token evidence (D4, D9–D11).** Compare ordered IDs and selected log probabilities at engine precision against the actual serialized context, model, template, tokenizer revision and special tokens. Check byte boundaries and half-open token ranges, including the first and last tokens in the scored span. Reject ambiguous choices, missing or duplicate positions, nonfinite values, changed text and tokens crossing a boundary. Preserve numeric zero. Never pad gaps. Prefill uses the original preceding tokens and context digest without generating a continuation. Keep missing versions separate from alignment failures. Trainers decide policy lag.
+
+### Researcher walkthrough and evidence capture
+
+**Unexecuted example.** The Engineer proposed these six steps (lines 117–140). PM corrected the sequence in steps 4–6. The names describe proposed operations and future artifacts. No command output or screenshot is claimed. Use synthetic public content and authorized accounts. Correlate real captures by timestamp and opaque IDs.
+
+1. On the controller open experiment `study` and search `s1`. Submit the portable baseline on A. Save `sprout snapshots "$TRIAL"` and `sprout export "$TRIAL" -o local.jsonl` before disconnecting A. From B reopen the same experiment. Save `01-parent.png` with the accepted run, step and snapshot identity.
+2. Start four independent submitters with distinct scoped identities. Use keys `slow`, `fast-1`, `fast-2` and `running`. Queue `queued` behind a capacity limit. Request generated logprobs and keep insertion scoring off. Repeat `fast-1` from its original identity, then change its body under the same key. Save `02-submit.jsonl` with equal handles and the conflict. Hold the slow run before its terminal event, leaving the weight changes possible. Reserve a second slot for the fast results, then admit the running case. Keep queued work ineligible until cancelled.
+3. In the external consumer open `consumer-7` for the same search. Poll outstanding results. Commit the first fast delivery while slow work is active. Show the trainer's received reward, run, delivery and result beside the verifier record. Save `03-consume.png` and the independent sink transaction. Withhold its acknowledgment. Leave the next result unread.
+4. On the `slow` parent, switch serving weights at turn 4 through authorized controls. Record the parent's step 7 snapshot ID before switching weights again at turn 8. Preserve a same-step failure and retry. During the parent run, cancel `queued` twice before admission and `running` twice during a call after a captured turn. Save `04-cancel.jsonl` with worker, transport, provider and ledger events. Keep a separate C15 run where eligible results arrive during the updates.
+5. Restart the consumer, reopen the request and poll again. Acknowledge the replay twice. Consume the unread result. Compare the durable sink before and after a late charge. Save `05-reconnect.png` with the same replay ID, one consumption, the recovered result and the cost delta. Release the `slow` barrier. Confirm that the parent has finished and its result is accepted. Only then fork from the recorded step 7 snapshot under fresh weights.
+6. Wait for the child to finish. Then save local reference exports for the child and the available partial events before taking A offline. If local export requires closure, keep the partial journal as the reference and report the missing tail. Export the cancelled prefix and child centrally with A offline. Compare ordered fields with the saved local projection after normalizing path labels only. Inspect the envelope for versions, unknowns, retries, masks, snapshots and separate score calls. Save `06-export.jsonl` as sanitized field counts and hashes. If approved, run C20 on the same inserted bytes. Save `07-scores.png` showing the four paths side by side.
+
+For example, a replayed delivery `d1` would keep one consumer record and a present reward of zero. A missing reward would remain absent. With one token per generated, inserted and generated span, the default loss mask would be `[1,0,1]`. Valid prefill alone would leave it unchanged. Explicit trainer opt-in for valid scores would yield `[1,1,1]`. These are illustrative expectations.
+
+A screenshot illustrates the workflow. Keep machine-readable joins for every assertion. Include commit, dependency versions, environment, host aliases, clock uncertainty, invocation, start and end, exit code, skips and redaction notes. Never publish prompts, full response headers, sensitive paths, secrets, raw trajectories or consumer data. Retain private originals under existing access controls.
+
+### Engineer effort estimate (D8)
+
+**Engineering days from Extension `81bcc64`.** The Engineer's estimate (lines 173–194) includes the common comparison of both backends, both layouts and the version-source probe. No selection is implied. The increment is additional to the remaining ADR-0019 work. Totals already include it.
+
+| Scenario | Increment over remaining ADR-0019 | Remaining total including ADR-0019 |
+|---|---:|---:|
+| SQLite, co-located, body only, no prefill | 9.5 to 19 | 19 to 38 |
+| Same with prefill | 13 to 26 | 22.5 to 45 |
+| PostgreSQL, co-located, body only, no prefill | 11.5 to 23 | 21 to 42 |
+| Same with prefill | 15 to 30 | 24.5 to 49 |
+| Any row with separate chunks | add 1.5 to 3 | add 1.5 to 3 once |
+| Any row with trusted header | add 1 to 2 | add 1 to 2 once |
+| Across choices without prefill | 9.5 to 28 | 19 to 47 |
+| Across choices with prefill | 13 to 35 | 22.5 to 54 |
+
+**Remaining ADR-0019.** Its original 12–20 days covered all stages. M1a and M1b landed. The remaining 7 M1, 8 M2 and 4 M3 units total 9.5–19 engineering days. This includes the live C4 prototype, C10 reward and replay, and final C6 and C8 checks. Exclude installation and merged work. Give no credit for elapsed time or draft status.
+
+**Incremental work.** The historical EM estimate of 5–10 days covers only 10 units including review. Storage and restart take 2–4 days, with 1–2 each for versions, cancellation and generated scores. The last includes C16 and unavailable scoring. A further nine units add 4.5–9 days. Five cover placement, provenance, external consumer recovery and comparison review, two cover joint C15, and two cover independent integrated reproduction and revisions.
+
+**Options.** Prefill adds seven units (3.5–7 days) including the scoring prototype, full C20 and corrections. PostgreSQL adds four (2–4 days) beyond common schema and rollback rehearsal. Separate chunks add three (1.5–3 days) and a trusted header adds two (1–2 days) for production work after comparisons. The PostgreSQL rows already include its cost. Count each option and prototype once.
+
+**Assumptions.** Each independently reviewable unit budgets 0.5–1 engineering day including local review and ordinary corrections. Split larger requests before starting. The range reflects draft reuse versus integration work. It assumes prepared accounts and fixtures, accessible existing engine capabilities, one participating consumer and bounded migration rehearsal. A new engine, trainer, high availability deployment or unbounded migration requires a new estimate.
+
+**Illustrative schedule only.** After separate authorization, compare first, resolve storage, rehearse migration and recovery, then retain M1 → M2 → M3. Version, cancellation and generated-score work can overlap before C15. Optional scoring also needs those results and joins C15 before C20. Finish with independent reproduction and corrections. With enough people and isolated fixtures the common critical path is 24 units (12–24 working days) or 27 units (13.5–27 days) with prefill. Adding PostgreSQL, separate chunks and a trusted header together gives 16.5–33 days without prefill and 18–36 with it. One engineer uses the remaining effort column. Shared resources may serialize work. Approval, access, hardware, settlement and reviewer waits are additional and unknown.
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
 
-These candidate UC-8 checks extend ADR-0019 C10. Its existing test reference does not establish coverage for the additions. New test paths are unassigned. Compare against independent engine traces, verifier results, provider receipts and durable consumer records. Retain sanitized evidence with revisions and correlated IDs. Scripted responses alone cannot establish engine support.
+### Retained use cases
+
+[Accepted ADR-0019 C1–C10](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md#L95-L116) governs every retained check, including PM's C2, C9 and C10 additions. The Engineer's summary below preserves the original test targets. C11–C22 extend UC-8. All paths describe planned checks and carry no claim of execution.
+
+- C1 (UC-1, ADR-0019): Submit once, exit Python, connect B without A's paths. Check identity, credentials, bytes, rootless Podman, btrfs and space. Refuse bad preflight. Reopen by ID. Try B alone and race A and B. → `tests/extension/test_submission.py` — Compare digests, admission reports, lease intervals and one durable result.
+- C2 (UC-2, ADR-0019): On both hosts inspect declared and Dockerfile-only bases cold, warm and after eviction. Prefer an idle warm candidate. Allow cold-only pickup. Match mirror platform and digest. Deny uncached access, show image, reason and remedy, then retry after access returns. → `tests/extension/test_cache.py` — Save wrapper, placement, readiness, denial, recovery, image IDs, read-only bases and overlay observations.
+- C3 (UC-2, ADR-0019): Race cooperating warm-up and execution. Require one pull and extraction per cold image and store within the host cap. Pause on low or unknown space. Evict only idle rebuildable data. → `tests/extension/test_capacity.py` — Compare peak pulls and inventories. Protect live sandboxes, inputs, trials, uploads and snapshots.
+- C4 (UC-3, ADR-0019): Upload the baseline and save its export. Isolate A beyond expiry while B finishes an independent root. Read history. Require zero lease, retry, reservation, calls and spend on the waiting branch. Authenticate A anew. Verify host, store, filesystem, input, directory, config, journal, run, step and unswept read-only snapshot. Pin and recheck. → `tests/extension/test_recovery.py` — Require **two real hosts** and an independent reachable controller and store. Save proofs, offline export, timeline, one resumed edge on repeated proof and account deltas. No snapshot migration.
+- C5 (UC-4, ADR-0019): Separately remove a snapshot or directory on disposable copies, confirm permanent loss and try a same-name impostor. Silence alone keeps waiting. Show the missing input and history. Offer free cancellation, a verified alternate or an explicitly funded new root. → `tests/extension/test_missing_parent.py` — Keep mismatch and choice receipts. Zero calls before choice.
+- C6 (UC-5, ADR-0019): Drop replies including one after commit. Prototype heartbeat 30 s, isolation 9 min, lease 10 min. Stop child and containers before earliest expiry with clock uncertainty. Reclaim after last committed expiry with fresh authority and funds. Archive late output. → `tests/extension/test_fencing.py` — Pair acknowledged send, exit and server times with generations, one winner and one requested sample in M3.
+- C7 (UC-5, ADR-0019): Retry only funded infrastructure failures on identical inputs at most twice per task. Stop on unsuccessful solutions or exhausted funds. Hold configuration and ambiguous failures for inspection. → `tests/extension/test_accounting.py` — Join duplicate, distinct, pending and late provider charges including replaced attempts. Compare independent sums and failure classes.
+- C8 (UC-6, ADR-0019): Upload hashed sequences and acknowledge ranges. Replay, omit a middle range and omit the tail. With A offline compare the ordered 12 fields against the saved export, ancestral prefixes through each fork and suffix once. Preserve same-step retries. → `tests/extension/test_history.py` — Match run, step, occurrence, payload hashes, terminal event and manifest. Show gaps. Withhold incomplete history or usage.
+- C9 (UC-7, ADR-0019): Continue with remaining funds. Let strategy B branch at A's accepted node. Separately compare isolated searches on frozen membership, tasks, inputs, model, limits, fork and equal extra allowances. Deny B lookup, sampling and parent selection of A's later nodes. → `tests/extension/test_search.py` — Check edge and step, visibility, denials, B's retries and late charges, holds separately and shared prefix charged once.
+- C10 (UC-8, ADR-0019): Disconnect mid-work. Repeat request and acknowledgment. Only submitted work and eligible retries proceed. Deliver complete lineage, outcome and reconciled usage once logically. Compare verifier and consumer rewards for nonzero, zero and absent on replay. → `tests/extension/test_sampling.py` — Save external transcript, decision count, accepted result and run IDs, durable consumption and acknowledgments. Cost corrections change only the ledger. C11 through C22 extend this case.
+
+### Verification requirements
+
+**CI.** On the future integrated line and applicable changes run `./gate/run.sh`, `python3 -m pytest -q` and `python3 ops/contracts/ci_check.py --slot harbor`. Use deterministic fixtures for races, injected faults and invalid inputs. Leave live tests off unless separately authorized.
+
+**Independent reproduction.** Use a clean setup at the exact revision. Record the single backend and restore point. Run C1–C10 at the accepted gates on two distinct Linux workers with separate rootless Podman and btrfs stores and an independent reachable controller and store. Repeat C6 and C8 through actual M3 delivery. Compare independent engine, verifier, provider and consumer records.
+
+**Researcher validation.** Run the walkthrough and C15 with the intended engine and external consumer on authorized infrastructure. Add C20 if enabled. Keep unsupported capabilities, absent receipts and failed assumptions open for review. Scripted servers and injected faults cannot establish live behavior.
+
+**Per-case replay.** Use `python3 -m pytest -q -rs <path>` with the path below, adding `-m "not slow"` for deterministic cases or `-m slow` for approved live fixtures. Retain per-case reports, redacted traces and identifiers. Empty selections, required skips, missing traces and unmatched identifiers cannot pass. The Engineer proposed the following cases in lines 156–171, including the PM amendment in C17.
 
 ### Continuous sampling
 
-- C11 (UC-8, PM, D3): Keep one rollout running while several sampling processes submit work. Observe the external consumer take eligible results before the slow rollout finishes. Restart with an unconsumed result and separately lose an acknowledgment after consumption. Recover outstanding results, replay stable delivery IDs and compare durable consumption records per consumer and requested result → test: missing, concurrent submission, early delivery and consumer restart with one logical consumption per result on the candidate backend.
-- C12 (UC-8, PM, D4): Change actual serving weights across turns 1–3 (v100), 4–7 (v101) and 8–10 (v103). Compare each inference, including same-step retries, with engine records. Fork and preserve the parent's exact prefix while recording new versions for child calls. Missing evidence yields `unknown` even with a known submission version. Leave lag tolerance to the trainer → test: missing, live weight changes, fork, retry and missing-version cases.
-- C13 (UC-8, PM): Cancel queued work twice and verify no execution, upstream calls or inference fees. Cancel running work twice. Observe an attempted interruption, no subsequent inference or automatic retry, and export completed turns with versions, logprobs and available snapshots. Exclude incomplete cancelled samples by default. Match actual charges including delayed receipts once → test: missing, cancellation before dispatch and during inference with export, delivery and cost checks.
-- C14 (UC-8, PM): Explicitly require generated-token `logprobs`. Compare every position of the generated sequence, token ID and log probability with engine output. Keep injected content distinct. Null, missing, truncated or misaligned required data makes the sample visibly ineligible for that request. Never pad with zeros → test: missing, real engine alignment and negative cases including E9's two IDs and one probability.
-- C15 (UC-8, PM joint case): Update weights during sampling, cancel some rollouts and keep consuming other completed results. Disconnect and reconnect. Reconcile each turn's versions and probabilities, cancellation status, calls and actual costs including late adjustments. Compare rewards by accepted run and result ID, including nonzero, zero and absent values on redelivery. Confirm no duplicate consumption or new delivery from a cost adjustment → test: missing, simultaneous weight changes, cancellation, delivery, reward fidelity and recovery under ADR-0019 C6–C10.
+- C11 (UC-8): On each candidate separately, run 4 submitters, 1 held rollout, 2 fast results. Restart service and external consumer with one unread. Lose an ack after commit. Also crash before sink commit and replay the request. First fast commit precedes slow completion. Recover all outstanding results with stable IDs. Exactly one committed effect per consumer and requested result. Fail on a cursor gap, duplicate or batch wait. → `tests/extension/test_continuous.py` — Server commit order, request digests, poll pages, consumer transaction log, ack trace and outstanding set across restart.
+- C12 (UC-8): Serve turns 1 to 3 on v100, 4 to 7 on v101 and 8 to 10 on v103. Retry at step 4. Fork at 7 and switch child weights. Omit version evidence on another call with a known submission label. Match each attempt to weights actually used. Keep both occurrences and the exact inherited prefix. Missing evidence yields unknown. Fail on inferred labels, overwritten errors or rewritten parents. → `tests/extension/test_turn_versions.py` — Engine request IDs and loaded weight digests per inference, switch log, journal sequences, fork hashes and envelope.
+- C13 (UC-8): Cancel queued twice, running twice after a snapshot, race finish and pause after reserve. Disconnect worker. Deliver a late bill twice. Queued has zero executions, calls and fees. Running shows an abort attempt, no subsequent forwards or retries, retained versions, scores and snapshots, one charge and no partial delivery. A prior winner stays terminal. Fail on any extra effect. → `tests/extension/test_cancel.py` — Dispatch timeline, provider calls and receipts, cancel receipts, child exit, exported prefix, holds and consumer exclusions.
+- C14 (UC-8): Require generated logprobs on a real response. Compare every position. Inject null, absent, truncated, shifted, wrong ID, changed bytes and [40,41] with one -0.1. Include inserted text. Match ordered sequence, IDs and selected probabilities. Reject each invalid required sample visibly for that request. Fail on padding, acceptance of the short vector or counting inserted text as generated. → `tests/extension/test_generated_scores.py` — Engine token trace, byte offsets, normalized positions, delivered vectors and rejection reasons.
+- C15 (UC-8, joint check): In one live timeline overlap C11 through C14, C6 expiry and replacement, C7 late bill, C8 gap repair and C9 isolation. Reconnect after losing an ack. Exercise nonzero, explicit zero and absent rewards. Other results flow during updates and cancellations. Match every attempt, token, cancel state, actual cost and accepted reward by run and result on first transfer and replay. Fail on lost zero, duplicate effect, premature sample, foreign node or new delivery after an adjustment. → `tests/extension/test_joint_sampling.py` — Joined engine, verifier, provider, host and consumer records, gap timeline, ledger before and after, and walkthrough screens 02 to 06.
+### Insertion, scoring and training eligibility
 
-### Inserted content
+- C16 (UC-8): Use generated, inserted and generated spans. Require generated scores only. Disable prefill. Fork, export and replay. Preserve origin, source and loss independently. Sampling tokens participate. Insertion remains masked context at zero calls and cost. Fail on dropped trajectory, invented probabilities or missing insertion. → `tests/extension/test_origins.py` — Engine call count, journal, token masks in the consumer, source fields, zero insertion ledger and content hashes.
+- C17 (UC-8, PM replay correction): If enabled, use a real engine to score a multi-token insertion in its original context. Include leading whitespace and multibyte text. Capture the first scored delivery `d1` at revision `r1`. Withhold its ACK. Change scoring weights and rescore the same insertion. Confirm a distinct revision `r2` with a different scorer version while `d1` remains unacknowledged. Disconnect and reconnect as the same consumer and replay the original request. Also test a fork and a separate call without version evidence. Match both span edges, every prompt position, token ID and score. Record the actual scorer version or `unknown` when evidence is absent. Before ACK, compare the replay with the first delivery. Fail if the delivery ID differs from `d1`, if the revision differs from `r1`, or if the original scorer version, scores, content bytes or per-token loss mask change. Fail on lost `inserted` origin, a generating policy, sampling attribution or an overwritten revision. → `tests/extension/test_prefill.py` — Keep the engine context digest, tokenizer and template, token trace, both call IDs, scorer versions, revisions and fork hashes. Pair the consumer's first and replayed envelopes by delivery ID. Save their content hashes, scores and mask vectors alongside the rescore, disconnect, reconnect and ACK timeline.
+- C18 (UC-8): Cross require insertion scores yes or no with trainer opt-in yes or no. Try valid, absent, unsupported, failed, missing field, partial, left-shifted and right-shifted spans. Valid scores stay masked unless enabled. Invalid scores stay masked and disqualify only when required. Fail on opt-in granting eligibility, zero substitution or automatic paid scoring. → `tests/extension/test_eligibility.py` — Request matrix, visible reasons, real consumer mask by position, delivery decisions and provider count. With prefill off verify the unavailable path.
+- C19 (UC-8): If enabled, score and rescore. Try expired lease, missing bound and limit 10 with confirmed 6, pending 3 and extra 2 or 1 in synthetic units. Exercise delayed, duplicate, conflicting and over-limit receipts. Block 2 and admit 1 only with valid authority. Match each real call and usage once. Hold unknowns, quarantine conflicts, freeze on overage. Fail on paid refusal, released uncertainty or a charged local insert. → `tests/extension/test_score_cost.py` — Lease checks, pre-send holds, independent engine counts, tariff, provider receipt revisions and original account totals. Synthetic boundaries supplement real bills.
+- C20 (UC-8, joint check): Use one frozen inserted trajectory in four requests. Leave unscored, score successfully, force failure and shift a boundary. Repeat with required scores and trainer opt-in independently. Same content and inserted origin throughout. Compare scorer version, source, scores or absence, eligibility, mask and actual cost in every row. Fail on substituted scores, leaked eligibility or changed history. → `tests/extension/test_joint_insertions.py` — Real engine success and failure traces, marked fault injection for misalignment, receipts, consumer masks and screen 07. Full acceptance requires prefill.
+### Independent comparisons
 
-- C16 (UC-8, PM, D9–D11): Check content origin, probability source and loss eligibility independently. Normal `generated` tokens use sampling probabilities and participate in loss by default. Unscored `inserted` text has no probabilities, makes no upstream call by default and costs zero. Keep it as masked context in an otherwise complete deliverable trajectory even when generated-token logprobs are required → test: missing, mixed generated and unscored content with no insertion scoring requirement.
-- C17 (UC-8, optional prefill): Explicitly score the inserted span in the same actual model context. Compare prompt logprobs, token IDs, positions and both span boundaries token by token against a real engine. Record the scoring call's actual `policy_version` or `unknown`. Never assign the insertion a generating policy or treat prefill scores as behavior probabilities. Verify unchanged original content and `inserted` through export, forks, rescoring and redelivery → test: missing, real prompt scoring, alignment, provenance and missing-version checks.
-- C18 (UC-8, PM): Vary the request's requirement for insertion scores independently of the trainer's choice to include scored insertions in loss. A valid score alone leaves the span masked. Only explicit trainer opt-in enables it. Show unsupported scoring, failure, missing fields, partial scores and shifted token boundaries without inventing values. If required scores are unavailable or misaligned, flag the sample as ineligible for that request. Never substitute zero → test: missing, cross score requirements and loss choices with valid, unavailable and invalid scores.
-- C19 (UC-8, Cindy, D10): Apply ADR-0019's lease, reservation and budget checks before each paid scoring call. Block calls without adequate bounds or funds. Compare independent engine usage and receipts to each actual call, including rescoring and delayed charges. Count duplicate receipts once, keep uncertain exposure reserved and keep the original zero-call insertion separate → test: missing, live scoring usage and billing reconciliation including late fees, duplicate receipts and budget refusal.
-- C20 (UC-8, PM joint case): Use the same inserted trajectory unscored, successfully scored by prefill and with scoring failure. Repeat with misaligned token positions. Compare the unchanged trajectory, origin, probability source, actual versions, token-level scores or absence, delivery eligibility, loss mask and actual costs across all paths → test: missing, same-trajectory comparison across three scoring paths and a token misalignment case.
+- C21 (UC-8): Compare identical co-located and separate histories on each candidate under concurrent claims. Replay, conflict, omit middle and tail. Crash after byte write, index commit and before ack. Restore metadata with a missing object. Same recovered order, outstanding set and gap detection. Fail on silent loss, premature acknowledgment, broken lease or incomplete delivery. Report delay distribution for both. A speedup alone cannot settle D5. → `tests/extension/test_chunk_placement.py` — Input digests, manifest ranges, recovery inventory, renewal timestamps, acknowledgment and publish-to-consume percentiles.
+- C22 (UC-8): Compare body only and one designated authenticated header to live engine weights. Omit both, send an unrelated sentinel header, spoof a client value, duplicate or contradict the trusted value. Match actual weights only on proven authority. No authority gives unknown. Flag conflicts. Fail on spoof acceptance or any unrelated header in persisted records or exports. → `tests/extension/test_version_header.py` — Engine trace, trust configuration fingerprint, extracted value and source, sentinel absence scan across store, journal, evidence and export.
 
-### Independent options
+**Comparison design for D3 and D5.** Record the pinned Extension baseline first for its existing operations. For missing operations record unavailable. Then compare isolated SQLite and PostgreSQL prototypes, each with both placements, on equal hardware and identical histories. Suggested inputs for review are 1, 4 and 16 producers, two workers, one consumer, 64 KiB and 4 MiB chunks, three repeated runs of 100 results per cell. Include one hot account and disjoint accounts. Keep provider latency fixed for this storage comparison. Replay the real joint case separately. Report throughput, p50 and p95 submission, eligibility-to-consumption, renewal wait and restart-to-first-outstanding delivery, plus bytes written and restore time. Preserve raw samples and run order. Check cancellation and the C6 time margin under pressure. Any lost committed result, second winner, duplicate logical consumption, unintended dispatch or missed safety deadline fails. No product latency target was supplied. Show the tradeoff to the reviewer without inventing a threshold.
 
-- C21 (UC-8, D5): If evaluating separate trajectory storage, replay and omit chunks under concurrent submissions. Compare recovery, delivery delays and missing-range detection against co-located storage with identical data → test: missing, comparative placement check preserving ADR-0019 C8.
-- C22 (UC-8, D6): If evaluating header support, compare the designated trusted value against actual engine weights. Omit the value and supply unrelated headers. Verify `unknown` without authoritative evidence and no unrelated response headers in stored or exported records → test: missing, allowlisted version extraction and header exclusion.
+**Evidence boundary.** Without prefill, C16, unavailable C18 and the unscored C20 control still apply. Mark C17, paid C19 and full C20 deferred. C21 and C22 are comparisons for independent options. If the engine offers no trusted header, record the missing evidence and keep that option open. Do not count an injected failure as a real provider event. A failed capability assumption goes back for review.
