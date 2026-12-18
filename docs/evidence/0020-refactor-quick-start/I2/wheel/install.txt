@@ -1,0 +1,231 @@
+UC-2 / C3 | I1 local handoff, verified against the separately retained record.
+The dependency download list is elided. The installed versions follow.
+
+ADR-0020 I2 | 2026-12-17 | Bash | Home path and user redacted
+Guide commit 494154d06d135ae529f1e369d372859854f2a824
+Reviewed source 0f6f58504670f4e316dad50db8699d6729768c3b
+Launcher: isolated environment (HOME USER LOGNAME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS LANG if present, explicit PATH, PYTHONNOUSERSITE=1, PIP_CONFIG_FILE=/dev/null, PIP_DISABLE_PIP_VERSION_CHECK=1).
+
+$ pwd && test -z "$(ls -A)" && echo "$PATH" && ls -1 "$PATH" && test -z "${PYTHONPATH+x}" && test -z "${VIRTUAL_ENV+x}" && ! command -v go
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/local-bin
+awk
+basename
+bash
+btrfs
+cat
+chmod
+cp
+cut
+dbus-run-session
+diff
+dirname
+env
+false
+find
+findmnt
+grep
+gzip
+head
+id
+ls
+mkdir
+mktemp
+newgidmap
+newuidmap
+ps
+pwd
+readlink
+realpath
+sed
+sh
+sha256sum
+slirp4netns
+sort
+stat
+systemctl
+tail
+tar
+touch
+tr
+true
+uname
+unshare
+[exit 0]
+
+$ uname -sm && /usr/bin/python3 --version
+Linux x86_64
+Python 3.12.3
+[exit 0]
+
+$ repo=https://github.com/RISE-X-Lab/SPROUT.git
+revision=0f6f58504670f4e316dad50db8699d6729768c3b
+[exit 0]
+
+$ wheel="$(realpath ../../walk/recipient/sprout-0.2.0-py3-none-any.whl)" && record="$(realpath ../../walk/trusted/build.txt)" && echo "$record" && cat "$record" && sha256sum "$wheel"
+$HOME/.codync/engineer/SPROUT-0020-i1/walk/trusted/build.txt
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf  $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl
+[exit 0]
+
+$ printf "%s  %s\n" 0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf "$wheel" | sha256sum -c -
+$HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl: OK
+[exit 0]
+
+$ verify_wheel() {
+    [[ -n "$repo" && "$revision" =~ ^[0-9a-f]{40}$ && -f "$wheel" && -f "$record" ]] || return 1
+    local actual
+    actual=$(sha256sum "$wheel") || return 1
+    printf '%s\n' "$repo" "$revision" "${actual%% *}" | diff -u "$record" -
+}
+verify_wheel || exit 1
+[exit 0]
+
+$ test ! -e wheel-env && /usr/bin/python3 -m venv wheel-env && source wheel-env/bin/activate
+[exit 0]
+
+$ echo "$PATH" && python3 -c 'import os,sys,shutil,importlib.util; print(sys.executable,sys.path); assert not os.getenv("PYTHONPATH") and not shutil.which("go") and not importlib.util.find_spec("sprout")'
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin:$HOME/.codync/engineer/SPROUT-0020-i1/i2/local-bin
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/python3 ['', '/usr/lib/python312.zip', '/usr/lib/python3.12', '/usr/lib/python3.12/lib-dynload', '$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages']
+[exit 0]
+
+$ python3 -m pip install "$wheel"
+Processing $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl
+[...]
+Successfully installed MarkupSafe-3.0.4 aiohappyeyeballs-2.7.1 aiohttp-3.14.5 aiosignal-1.4.0 annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 attrs-26.1.0 boto3-1.45.3 botocore-1.45.3 cachetools-7.3.6 certifi-2026.11.20 cffi-2.1.1 charset_normalizer-3.5.3 click-8.5.1 cryptography-51.0.1 deprecation-2.1.0 dirhash-0.5.0 fastapi-0.168.3 fastuuid-0.14.0 filelock-4.6.2 frozenlist-1.8.0 fsspec-2026.9.0 h11-0.16.0 h2-4.4.1 harbor-0.22.0 hf-xet-1.8.2 hpack-4.2.0 httpcore-1.0.9 httpcore2-2.18.1 httpx-0.28.1 httpx2-2.18.1 huggingface-hub-2.8.0 hyperframe-6.1.0 idna-3.22 importlib-metadata-8.9.0 jinja2-3.1.6 jiter-0.21.0 jmespath-1.1.0 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 litellm-1.114.0 markdown-it-py-4.4.0 mdurl-0.1.2 multidict-7.3.0 openai-3.72.0 opentelemetry-api-1.46.2 packaging-26.4 pathspec-1.1.1 platformdirs-4.16.0 postgrest-2.34.3 propcache-0.5.4 pycparser-3.12 pydantic-2.14.4 pydantic-core-2.50.5 pydantic-settings-2.16.4 pygments-2.21.0 pyjwt-2.15.1 python-dateutil-4.0.0 python-dotenv-1.2.4 pyyaml-6.0.5 realtime-2.34.3 referencing-0.37.0 regex-2026.12.10 requests-2.34.2 rich-15.0.0 rpds-py-2026.9.1 s3transfer-0.19.4 scantree-0.0.4 shellingham-1.5.4 shortuuid-1.0.13 sniffio-1.3.1 sprout-0.2.0 starlette-1.10.0 storage3-2.34.3 supabase-2.34.3 supabase-auth-2.34.3 supabase-functions-2.34.3 tenacity-9.2.1 tiktoken-0.14.0 tokenizers-0.23.3 toml-0.10.2 tqdm-4.70.2 truststore-0.10.5 typer-0.29.4 typing-extensions-4.16.0 typing-inspection-0.4.5 tzdata-2026.6 urllib3-2.8.1 uvicorn-0.58.0 websockets-15.0.1 yarl-1.25.1 zipp-4.1.2
+[exit 0]
+
+$ python3 -m pip check
+No broken requirements found.
+[exit 0]
+
+$ command -v python3 pip sprout harbor && python3 -m pip --version && python3 -m pip list --editable --format=json
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/python3
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/pip
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/sprout
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/harbor
+pip 24.0 from $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages/pip (python 3.12)
+[]
+[exit 0]
+
+$ python3 - <<'CHECK'
+import importlib.metadata as md, os, sys, shutil, json
+from pathlib import Path
+import harbor, sprout
+from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK
+v=Path(os.environ["VIRTUAL_ENV"])
+print("prefix",sys.prefix,"base",sys.base_prefix)
+print("sys.path",sys.path)
+assert v == Path(sys.prefix) and sys.prefix != sys.base_prefix
+assert "PYTHONPATH" not in os.environ and shutil.which("go") is None
+assert all(not Path(x).joinpath(".git").exists() and not Path(x).joinpath("sprout/__init__.py").exists() or Path(x).is_relative_to(v) for x in sys.path)
+for c in ("python3","pip","sprout","harbor"):
+    p=Path(shutil.which(c))
+    print(c,p)
+    assert p.parent==v/"bin"
+for m in (sprout,harbor):
+    print(m.__name__,m.__file__)
+    assert Path(m.__file__).resolve().is_relative_to(v)
+print("harbor",harbor.__version__,PodmanEnvironment.__name__,SproutOpenHandsSDK.__name__)
+assert harbor.__version__=="0.22.0"
+d=json.loads(md.distribution("sprout").read_text("direct_url.json"))
+print("installed archive",d["archive_info"]["hashes"]["sha256"])
+assert d["archive_info"]["hashes"]["sha256"]=="0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf"
+print("no Go, no PYTHONPATH, verified venv and wheel")
+CHECK
+prefix $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env base /usr
+sys.path ['', '/usr/lib/python312.zip', '/usr/lib/python3.12', '/usr/lib/python3.12/lib-dynload', '$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages']
+python3 $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/python3
+pip $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/pip
+sprout $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/sprout
+harbor $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/harbor
+sprout $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages/sprout/__init__.py
+harbor $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages/harbor/__init__.py
+harbor 0.22.0 PodmanEnvironment SproutOpenHandsSDK
+installed archive 0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+no Go, no PYTHONPATH, verified venv and wheel
+[exit 0]
+
+$ sprout --help
+usage: sprout [-h] {snapshots,resume,sweep,doctor,reap,export} ...
+
+Inspect, resume, export, and clean up checkpointed Harbor trials on Podman and
+btrfs.
+
+positional arguments:
+  {snapshots,resume,sweep,doctor,reap,export}
+    snapshots           list SPROUT steps and resumable snapshots of a trial
+    resume              resume a Harbor trial from a recorded SPROUT step
+    sweep               delete recorded snapshots of one or more trials (dry
+                        run without --yes)
+    doctor              check Podman, btrfs store, and keyring readiness on
+                        this host
+    reap                reclaim Podman sandboxes left by dead processes (never
+                        deletes snapshots)
+    export              export raw model records of a trial (and its parent
+                        chain) as JSONL
+
+options:
+  -h, --help            show this help message and exit
+[exit 0]
+
+$ for cmd in snapshots resume sweep doctor reap export; do sprout "$cmd" --help >/dev/null && echo "$cmd --help OK" || exit 1; done
+snapshots --help OK
+resume --help OK
+sweep --help OK
+doctor --help OK
+reap --help OK
+export --help OK
+[exit 0]
+
+$ test -O "$HOME/sprout-btrfs" && store=$(mktemp -d "$HOME/sprout-btrfs/i2-wheel.XXXXXXXX") && test -O "$store" && test -z "$(ls -A "$store")" && echo "$store"
+$HOME/sprout-btrfs/i2-wheel.7f4f1OED
+[exit 0]
+
+$ export SPROUT_PODMAN_BIN="$(realpath ../../walk/podman/bin/podman)" SPROUT_PODMAN_STORE="$store"
+[exit 0]
+
+$ echo "SPROUT_PODMAN_BIN=${SPROUT_PODMAN_BIN-unset} SPROUT_PODMAN_STORE=${SPROUT_PODMAN_STORE-unset}"
+bin="$HOME/.local/opt/podman/bin/podman"
+[[ -x "$bin" ]] || bin=podman
+bin=${SPROUT_PODMAN_BIN:-$bin}
+store=${SPROUT_PODMAN_STORE:-$HOME/sprout-btrfs}
+command -v "$bin"
+"$bin" info --format '{{.Host.Security.Rootless}}'
+findmnt -no TARGET,FSTYPE,OPTIONS --target "$store"
+[[ -O "$store" ]] || exit 1
+sprout doctor || exit 1
+SPROUT_PODMAN_BIN=$HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman SPROUT_PODMAN_STORE=$HOME/sprout-btrfs/i2-wheel.7f4f1OED
+$HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman
+true
+$HOME/sprout-btrfs btrfs  rw,noatime,ssd,discard=async,space_cache=v2,user_subvol_rm_allowed,subvolid=5,subvol=/
+ok    podman    podman 6.1.3 ($HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman)
+ok    store     $HOME/sprout-btrfs/i2-wheel.7f4f1OED: btrfs, user_subvol_rm_allowed
+warn  keyring   kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000
+[exit 0]
+
+Separate packaging regression on the reviewed checkout (builds its own wheel).
+ADR-0020 I2 | 2026-12-17 | Bash | Home path and user redacted
+Guide commit 494154d06d135ae529f1e369d372859854f2a824
+Reviewed source 0f6f58504670f4e316dad50db8699d6729768c3b
+Launcher: isolated environment (HOME USER LOGNAME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS LANG if present, explicit PATH, PYTHONNOUSERSITE=1, PIP_CONFIG_FILE=/dev/null, PIP_DISABLE_PIP_VERSION_CHECK=1).
+
+$ pwd && /usr/bin/git rev-parse HEAD && /usr/bin/git status --porcelain
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout
+0f6f58504670f4e316dad50db8699d6729768c3b
+[exit 0]
+
+$ source .venv/bin/activate && echo "$PATH" && python3 --version && test -z "${PYTHONPATH+x}" && ! command -v go
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin:$HOME/.codync/engineer/SPROUT-0020-i1/i2/local-bin
+Python 3.12.3
+[exit 0]
+
+$ export SPROUT_PODMAN_BIN="$(realpath ../../../walk/podman/bin/podman)" SPROUT_PODMAN_STORE="$HOME/sprout-btrfs/i2-wheel.7f4f1OED"
+[exit 0]
+
+$ python3 -m pytest tests/packaging/test_wheel.py::test_wheel_full_pip_install_with_dependencies_runs_sprout_doctor_without_go -m slow -q
+.                                                                        [100%]
+1 passed in 23.03s
+[exit 0]

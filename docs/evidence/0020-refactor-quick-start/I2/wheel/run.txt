@@ -1,0 +1,263 @@
+UC-3 / C4 | wheel | INCOMPLETE: preflight only
+
+Installation evidence: see wheel/install.txt. The private Podman prefix from I1 is idle. This run has its own empty btrfs store.
+
+ADR-0020 I2 | 2026-12-17 | Bash | Home path and user redacted
+Guide commit 494154d06d135ae529f1e369d372859854f2a824
+Reviewed source 0f6f58504670f4e316dad50db8699d6729768c3b
+Launcher: isolated environment (HOME USER LOGNAME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS LANG if present, explicit PATH, PYTHONNOUSERSITE=1, PIP_CONFIG_FILE=/dev/null, PIP_DISABLE_PIP_VERSION_CHECK=1).
+
+$ pwd && source wheel-env/bin/activate && echo "$PATH" && python3 --version
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin:$HOME/.codync/engineer/SPROUT-0020-i1/i2/local-bin
+Python 3.12.3
+[exit 0]
+
+$ python3 -c 'import sys,os,shutil;print(sys.path);assert "PYTHONPATH" not in os.environ and shutil.which("go") is None'
+['', '/usr/lib/python312.zip', '/usr/lib/python3.12', '/usr/lib/python3.12/lib-dynload', '$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages']
+[exit 0]
+
+$ python3 -m pip list --editable --format=json
+[]
+[exit 0]
+
+$ export SPROUT_PODMAN_BIN="$(realpath ../../walk/podman/bin/podman)" SPROUT_PODMAN_STORE="$HOME/sprout-btrfs/i2-wheel.7f4f1OED"
+[exit 0]
+
+$ command -v python3 pip sprout harbor
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/python3
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/pip
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/sprout
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/harbor
+[exit 0]
+
+$ python3 -c 'import harbor, sprout; from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK; print(harbor.__version__, sprout.__file__, PodmanEnvironment.__name__, SproutOpenHandsSDK.__name__); assert harbor.__version__=="0.22.0"'
+0.22.0 $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages/sprout/__init__.py PodmanEnvironment SproutOpenHandsSDK
+[exit 0]
+
+$ export LITELLM_LOCAL_MODEL_COST_MAP=True
+[exit 0]
+
+$ harbor trial start --help >/dev/null && echo "Harbor trial start CLI available"
+Harbor trial start CLI available
+[exit 0]
+
+$ python3 -m pip index versions openhands-sdk | sed -n "1p"
+WARNING: pip index is currently an experimental command. It may be removed/changed in a future release without prior warning.
+openhands-sdk (1.73.1)
+[exit 0]
+
+$ active=$("$SPROUT_PODMAN_BIN" ps -aq) && test -z "$active" && echo "0 containers in dedicated Podman prefix"
+0 containers in dedicated Podman prefix
+[exit 0]
+
+$ store=$SPROUT_PODMAN_STORE && test -O "$store" && test -O "$HOME/sprout-btrfs" && test "$(findmnt -no FSTYPE --target "$store")" = btrfs && findmnt -no OPTIONS --target "$store" | grep -w user_subvol_rm_allowed
+rw,noatime,ssd,discard=async,space_cache=v2,user_subvol_rm_allowed,subvolid=5,subvol=/
+[exit 0]
+
+$ for dir in sandboxes snapshots; do if [[ -d "$store/$dir" ]]; then test -z "$(ls -A "$store/$dir")" || exit 1; fi; echo "0 entries in $dir"; done
+0 entries in sandboxes
+0 entries in snapshots
+[exit 0]
+
+$ test "$("$SPROUT_PODMAN_BIN" info --format '{{.Host.Security.Rootless}}')" = true && echo "rootless confirmed"
+rootless confirmed
+[exit 0]
+
+$ echo "SPROUT_PODMAN_BIN=${SPROUT_PODMAN_BIN-unset} SPROUT_PODMAN_STORE=${SPROUT_PODMAN_STORE-unset}"
+bin="$HOME/.local/opt/podman/bin/podman"
+[[ -x "$bin" ]] || bin=podman
+bin=${SPROUT_PODMAN_BIN:-$bin}
+store=${SPROUT_PODMAN_STORE:-$HOME/sprout-btrfs}
+command -v "$bin"
+"$bin" info --format '{{.Host.Security.Rootless}}'
+findmnt -no TARGET,FSTYPE,OPTIONS --target "$store"
+[[ -O "$store" ]] || exit 1
+sprout doctor || exit 1
+SPROUT_PODMAN_BIN=$HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman SPROUT_PODMAN_STORE=$HOME/sprout-btrfs/i2-wheel.7f4f1OED
+$HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman
+true
+$HOME/sprout-btrfs btrfs  rw,noatime,ssd,discard=async,space_cache=v2,user_subvol_rm_allowed,subvolid=5,subvol=/
+ok    podman    podman 6.1.3 ($HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman)
+ok    store     $HOME/sprout-btrfs/i2-wheel.7f4f1OED: btrfs, user_subvol_rm_allowed
+warn  keyring   kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000
+[exit 0]
+
+$ mkdir trials && cd trials && pwd && test -z "$(ls -A)"
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/trials
+[exit 0]
+
+$ python3 -c 'import os; names=("TASK","MODEL","LLM_BASE_URL","LLM_API_KEY"); print({k:bool(os.environ.get(k)) for k in names}); raise SystemExit(0 if all(os.environ.get(k) for k in names) else 1)'
+{'TASK': False, 'MODEL': False, 'LLM_BASE_URL': False, 'LLM_API_KEY': False}
+[stopped, exit 1]
+
+Task process outside the isolated trial environments, presence only
+$ python3 -c 'import os; names=("TASK","MODEL","LLM_BASE_URL","LLM_API_KEY"); print({k:bool(os.environ.get(k)) for k in names})'
+{'TASK': False, 'MODEL': False, 'LLM_BASE_URL': False, 'LLM_API_KEY': False}
+[exit 0]
+
+The SDK index response describes host package availability only. No sandbox SDK version was observed.
+The designated task, its revision and prebuilt image identity, and approved model access were unavailable.
+Stopped before Harbor trial start. No model call, parent or child trial, snapshot listing, fork, export
+or row comparison was produced. The adjacent lineage.jsonl is intentionally empty. C4 is open.
+
+2026-12-17 (Pacific) | UC-3 / C4 wheel follow-up | STOPPED
+The initial preflight above predates the designated task and the two wheel attempts.
+Wheel totals: 2 parent trials, 0 successful, 0 resumes. Source trials: 0.
+Both Harbor CLI calls exited 0. The result files show both trials failed.
+
+Attempt 1 | Container startup
+Harbor CLI exit 0. Guarded launcher exit 0. Podman exit 126.
+result.json recorded PodmanError during cgroup setup (interactive authentication
+required). No agent trajectory, model dispatch or verifier reward was recorded.
+
+Attempt 2 | Preflight and one retry in a fresh trial directory
+
+Guide 494154d06d135ae529f1e369d372859854f2a824
+Wheel source 0f6f58504670f4e316dad50db8699d6729768c3b
+Wheel SHA-256 0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Task https://github.com/laude-institute/terminal-bench-2.git
+Revision 2fd12b88aafdd04a52c298e3940bcb189f9766d6 / openssl-selfsigned-cert
+Image docker.io/alexgshaw/openssl-selfsigned-cert:20251031
+Manifest sha256:4c948a4e630af2435ae0a19108fc0814a946ac2fa29a512469e0fc77b38c8c12
+Platform linux/amd64. Harbor 0.22.0. OpenHands SDK 1.73.1 (run.started).
+Model selected: openai/anthropic.claude-haiku-4-5 via approved Chat Completions route.
+
+Sanitized command record. Paths use aliases. No credentials, endpoint details or payloads.
+Only busctl was linked into the wheel utility directory. PATH remained restricted.
+$ ln -s /usr/bin/busctl local-bin/busctl
+[exit 0]
+$ command -v busctl
+local-bin/busctl
+[exit 0]
+$ if command -v go; then exit 1; fi
+[exit 0, Go unavailable]
+$ sha256sum -c SHA256SUMS
+[exit 0, 8 task files OK]
+$ python3 -IB task-prep/parse.py wheel
+[exit 0, agent network public, 1 CPU and 2048 MiB]
+$ sprout doctor
+[exit 0, Podman 6.1.3 and btrfs OK, keyring warning maxkeys=200]
+$ "$SPROUT_PODMAN_BIN" run --pull=never --rm --authfile "$PWD/empty-auth.json" --network=none --cpus=1 --memory=2048m --entrypoint /bin/true docker.io/alexgshaw/openssl-selfsigned-cert:20251031
+[exit 0, zero containers remaining]
+
+The retry used the same guarded launcher as the first attempt.
+$ harbor trial start --path "$TASK" --env sprout.harbor:PodmanEnvironment --agent sprout.harbor:SproutOpenHandsSDK --model openai/anthropic.claude-haiku-4-5 --trial-name parent --trials-dir "$TRIALS"
+[Harbor CLI exit 0, guarded launcher exit 1]
+result.json: NonZeroAgentExitCodeError
+run.finished: failed
+Verifier reward: 0.0. C4 acceptance: incomplete.
+The parent trajectory contains five local gateway.raw HTTP 502 upstream_error
+records at step 1, each reporting "outbound policy stopped". The launcher
+recorded one dispatch immediately before calling the HTTP client, followed by
+blocked_or_transport (RuntimeError). There was no further dispatch. The launcher
+received no AWS HTTP response and recorded no usage. The number of requests
+received by AWS, token counts and cost remain unknown.
+
+Local event summary (ordinal, SPROUT step, HTTP status, status)
+1 1 502 upstream_error
+2 1 502 upstream_error
+3 1 502 upstream_error
+4 1 502 upstream_error
+5 1 502 upstream_error
+
+No captured step was available for resume. No child, fork, export or lineage
+comparison was produced. The adjacent lineage.jsonl remains empty. C4 did not pass.
+
+Diagnostic lead only. Cindy reported a separate localhost comparison where
+AnyIO passed a bytes hostname to a check expecting str. Static review of the
+installed AnyIO code confirms that _core/_sockets.py:677-680 encodes string
+hosts before lookup. The launcher's socket.getaddrinfo check (launch.py:63)
+compares against string hostnames. The trial logs do not identify the failing
+check or its input. The cause and any product involvement remain unresolved.
+
+2026-12-18 UTC | UC-3 / C4 wheel | GLM-5 trial and resume completed
+The earlier entries describe previous attempts. The source walkthrough remains open.
+
+Prior compatibility evidence
+In an isolated copy, a mock resolver reproduced the old hostname type mismatch.
+AnyIO passed bytes for both input types. The previous audit accepted the approved
+str but rejected its exact bytes equivalent. After accepting only that equivalent,
+all four permitted cases passed and 16 negative cases stayed blocked. This does
+not establish where the earlier five local 502 responses originated.
+A subsequent Haiku trial received one HTTP 400 invalid_request_error. Offline
+review of that response confirmed explicit lack of support for the selected
+model on /v1/chat/completions. Its usage and charges remain unknown.
+
+Current scope and checks
+The new test copy changed only the model selection shared by the CLI and the
+exact outbound check. Model zai.glm-5, direct Mantle Chat Completions. The
+target, TLS, hostname checks and credential isolation stayed unchanged.
+Offline hostname checks exited 0 (20/20). Offline request checks exited 0
+(13/13). The exact model and route passed. The previous model, CLI prefix in
+the body, whitespace, null, array, NUL, wrong domain, lookalike suffix, wrong
+path, plaintext scheme, extra query and empty target were denied.
+
+Guide 494154d06d135ae529f1e369d372859854f2a824
+Wheel source 0f6f58504670f4e316dad50db8699d6729768c3b
+Wheel SHA-256 0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Public task laude-institute/terminal-bench-2, openssl-selfsigned-cert
+Revision 2fd12b88aafdd04a52c298e3940bcb189f9766d6
+Image docker.io/alexgshaw/openssl-selfsigned-cert:20251031 (linux/amd64)
+Manifest sha256:4c948a4e630af2435ae0a19108fc0814a946ac2fa29a512469e0fc77b38c8c12
+Harbor 0.22.0, OpenHands SDK 1.73.1. Commands use local aliases.
+$ sha256sum -c SHA256SUMS
+[exit 0, 8 task files OK]
+$ python3 -IB task-prep/parse.py wheel
+[exit 0, public agent network, 1 CPU, 2048 MiB, both plugins resolved]
+Preflight exited 0. The installed archive digest and all 45 Python files matched.
+No Go or PYTHONPATH. busctl available. Dedicated user-owned btrfs store with
+user_subvol_rm_allowed, no sandboxes or snapshots. Rootless Podman, 0 containers.
+$ sprout doctor
+[exit 0, Podman and store OK, keyring warning maxkeys=200]
+$ "$SPROUT_PODMAN_BIN" run --pull=never --rm --authfile "$EMPTY_AUTH" --network=none --cpus=1 --memory=2048m --entrypoint /bin/true docker.io/alexgshaw/openssl-selfsigned-cert:20251031
+[exit 0, 0 containers remaining]
+
+P and C denote distinct resolved trial directories under a fresh trials root.
+$ harbor trial start --path "$TASK" --env sprout.harbor:PodmanEnvironment --agent sprout.harbor:SproutOpenHandsSDK --model openai/zai.glm-5 --trial-name parent --trials-dir "$TRIALS"
+[CLI and launcher exit 0, result.json no exception, verifier reward 0.0]
+P run_id fd11c6b8dc1e4167bc1f8a640693f1c4
+P journal seq 2 run.started, 63 gateway.raw step 21, 65 checkpoint.captured
+step 21, 66 gateway.raw step 22, 68 checkpoint.captured final, 69 run.finished
+completed. The verifier awarded no credit for the task.
+
+$ sprout snapshots "$P" --json
+[exit 0, 22 listed, all captured and resumable, steps 1..21 non-final, 22 final]
+All listed IDs matched P's checkpoints. Snapshot aliases use id- followed by
+the first 20 hex digits of SHA-256 of the ID. Comparisons used unmodified IDs.
+See lineage.jsonl rows 1..21 for P's non-final snapshots in order.
+P step 22 id-d2bbc2edaf8b1ccc0279 was final and excluded from the child chain.
+Selected the latest eligible step k=21, S=id-0a34608df940ab297769.
+
+$ sprout resume "$P" --step 21 --trial-name child --trials-dir "$TRIALS"
+[CLI and launcher exit 0, reported trial_dir matched C, result.json no exception,
+verifier reward 0.0]
+C run_id 37badcc96c5747d284b52af62b2843a4
+C journal seq 1 fork.origin source_trial=P source_run_id=fd11c6b8dc1e4167bc1f8a640693f1c4
+source_step=21 branch_step=21 snapshot_id=id-0a34608df940ab297769.
+The agent Podman receipt independently matched P, P's run ID, step and snapshot.
+C seq 3 run.started, 4 and 7 gateway.raw steps 22 and 23, 6 and 9
+checkpoint.captured for those steps, 10 run.finished completed.
+
+$ sprout export "$C" -o "$PRIVATE_EXPORT"
+[exit 0, 23 rows]
+Local journal comparison exited 0. For each gateway.raw event from P through
+step 21, then C from step 22, compare all 12 fields in order. Match trial,
+run_id, parent, parent_run_id, source_step, from_parent, step, snapshot_id,
+status, http_status, request and response. Compare payloads as parsed JSON.
+Each snapshot matched that trial's checkpoint. No retries or missing steps.
+lineage.jsonl contains the redacted comparison, one line per export row.
+Rows 1..21 inherited P, including S at 21. Rows 22..23 came from C with P as
+parent and source_step 21. All 23 rows matched. No raw payloads are included.
+
+Usage from gateway dispatches and responses, cross-checked against both journals
+P 22 requests, 22 HTTP 200, 191509 input + 2692 output = 194201 tokens
+C  2 requests,  2 HTTP 200,  24718 input +  289 output =  25007 tokens
+Total 24 requests, 24 HTTP 200, 216227 input + 2981 output = 219208 tokens
+All request and response model fields matched zai.glm-5. The child's result
+includes inherited usage (204276 input, 2710 output). Those counts match the
+23 exported rows and are excluded from the new-call total above. Harbor
+reported cost_usd=0.0 for both runs. Actual provider charges are unknown.
+
+Wheel execution and lineage checks passed. Both task verifier scores were 0.0.
+The source trial and its child comparison remain outstanding. C4 stays open.
