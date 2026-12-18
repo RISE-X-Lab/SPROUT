@@ -1,6 +1,6 @@
 # ADR-0019: Run experiments across machines on a separate Extension line
 
-Status: Proposed · Stage: ready · Date: 2026-12-17
+Status: Accepted · Date: 2026-12-17
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -15,13 +15,13 @@ Status: Proposed · Stage: ready · Date: 2026-12-17
 
 **Decisions**
 - D1 [DECIDE] Build Extension in stages on a separate line from `refactor`? (EM, Engineer)
-  Options: stage / defer / restore legacy services · Recommended: stage. Deferral delays cross-host pickup and restoring services exceeds scope. · Revert cost: migrate queued inputs and histories · Gives up: legacy scheduling reuse.
+  Options: stage / defer / restore legacy services · Decided: build separately from `refactor` in order M1 → M2 → M3. · Revert cost: migrate queued inputs and histories · Gives up: legacy scheduling reuse.
 - D2 [CONFIRM] Mengyang Liu said 「我觉得我们需要在一个新的branch上面把extension先实现一下，主要是run store，RL integration, search 策略 @Engineering Manager  先把用户的behavior 体验理清楚」「我觉得都可以按这个推荐的来，然后这里要考虑多个机器的setup问题，每台机器的image cache 的setup 以及 从central run store 拿task」.
-  EM and Engineer understand this as adding machines without resubmission. Callers retain search decisions and training. Earlier feedback covered the sketch only.
+  Confirmed: adding machines requires no resubmission. Callers own search strategy and training.
 - D3 [DECIDE] Assumption: can branches wait for their original machine? (EM, Engineer)
-  Options: prototype first / accept local retention untested / add migration · Recommended: demonstrate recovery on two machines first. Untested resumes may fail. · Revert cost: migration needs new scope and validated copies of directories and snapshots · Gives up: immediate failover.
+  Options: prototype first / accept local retention untested / add migration · Decided: retain parent directories and snapshots locally in v1 without migration. Prove waiting and recovery on two real hosts in C4 before relying on it. · Revert cost: migration needs new scope and validated copies of directories and snapshots · Gives up: immediate failover.
 - D4 [DECIDE] Which failures may spend more automatically? (EM, Engineer)
-  Options: none / up to two funded infrastructure retries per task · Recommended: allow those retries only. Never automatically retry an unsuccessful solution. · Revert cost: rules change prospectively and charges remain · Gives up: some exploration budget.
+  Options: none / up to two funded infrastructure retries per task · Decided: automatically retry only infrastructure failures, at most twice per task within budget. Never retry an unsuccessful solution automatically. · Revert cost: rules change prospectively and charges remain · Gives up: some exploration budget.
 - D5 [FYI] Submitted tasks survive Python exit. Continue a search or compare two strategies from one baseline. (Engineer)
 - D6 [FYI] Three stages take an estimated 12–20 engineering days including review. Installation guidance is separate. (EM, Engineer)
 - D7 [FYI] PM confirmed all eight use cases and clarified pull recovery, branching during continuation and reward fidelity. The two-host prototype remains unrun. (PM)
@@ -48,8 +48,9 @@ Unqualified paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/
 - E13 → D3: `src/sprout/api/snapshots.py:36-65` reads checkpoint and sweep records. The planned C4 check also requires the original machine, store and subvolume identities.
 - E14 → D6: `.github/workflows/ci.yml:3-7` covers feature branch pushes and names main, dev and refactor as pull request targets. Lines 22–30 run gates, pytest and Harbor contracts. These checks alone cannot demonstrate recovery on two live hosts.
 - E15 → D7: PM, group message `511fc83c-87f7-4398-98db-4e9eb801402a`, reviewed [the spec at 0883fd5](https://github.com/RISE-X-Lab/SPROUT/blob/0883fd5f87295904f429f8542a33dcb20a527c1d/docs/decisions/0019-extension-multi-host-experiments.md). Across the two ADRs, 「11 个产品用例全部合理，产品侧确认通过。」 For UC-1 through UC-8, 「PM 需求记录准确。建议补充三项验收细节：」「UC-2：验证镜像拉取失败时的可见原因和恢复操作。」「UC-7：明确验证策略 B 能从策略 A 已探索的节点继续分叉。」「UC-8：明确核对返回给训练框架的奖励值与实际评测结果一致。」
-- E16 → D7: PM qualified the review in the same message. 「以上确认针对产品需求与验收设计，双机原型和真实环境验收仍待执行。」 Product confirmation leaves user approval and execution authorization open.
+- E16 → D7: PM qualified the review in the same message. 「以上确认针对产品需求与验收设计，双机原型和真实环境验收仍待执行。」 This PM review preceded user approval (E18).
 - E17 → D7: At the pinned refactor revision, [trials.py:141–148](https://github.com/RISE-X-Lab/SPROUT/blob/0f6f58504670f4e316dad50db8699d6729768c3b/src/sprout/api/trials.py#L141-L148) copies the verifier's rewards into the trial result or records `None`. [types.py:16–32](https://github.com/RISE-X-Lab/SPROUT/blob/0f6f58504670f4e316dad50db8699d6729768c3b/src/sprout/api/types.py#L16-L32) keeps the optional mapping. The scalar accessor returns the named reward or a sole value, otherwise `None`. A numeric zero remains zero.
+- E18 → D1: Mengyang Liu approved all recommendations in [the reviewed version](https://github.com/RISE-X-Lab/SPROUT/blob/09987d31ca6fae6100d258f334b74470549f9fc5/docs/decisions/0019-extension-multi-host-experiments.md) after the decision list, including D2's interpretation and the choices in D3 and D4. SPROUT group message `6bef4c6c-00df-4254-a5fb-becbd5ecc086`, 2026-12-17 (US Pacific), verbatim: 「同意 ADR-0019 和 ADR-0020，全部按推荐方案实施。」
 
 ### EM scope verdict
 
@@ -57,11 +58,11 @@ Unqualified paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/
 2. **In** M1 durable work and caches (UC-1–2), M2 recovery and accounting (UC-3–6), M3 search and sampling (UC-7–8). **Out** core API changes, snapshot migration in v1, automatic search replay, training loops, legacy service migration and installation docs.
 3. **Conflict.** Keep ADR-0006's liveness, fencing and failure distinction, preserve attempt history and bound spending. Narrow ADR-0007 affinity to actual local inputs. Silence suspends dependent work. Neither accepted record nor main behavior changes.
 4. **Simplicity.** Yes, with a separate store and pull worker. Durable coordination needs a shared service and connection settings. Reuse the existing trial, cache and registry paths (E5–E9). A single-host queue is smaller but fails UC-3. No additional recovery service. Each exception below is tied to a UC.
-5. **Estimate including review.** M1 5–8 days for submission, claims, heartbeats, cache and cold starts. M2 4–7 for affinity, journals, fault injection and billing. M3 3–5 for two search modes and a sampling round trip. Split each into at most one-day requests by observable check below, separating fixtures, behavior and live evidence as needed. The range assumes two prepared hosts and one external sampler. No trainer-specific integration has been examined. UC-3 is the proposed prototype gate before relying on local recovery.
+5. **Estimate including review.** M1 5–8 days for submission, claims, heartbeats, cache and cold starts. M2 4–7 for affinity, journals, fault injection and billing. M3 3–5 for two search modes and a sampling round trip. Split each into at most one-day requests by observable check below, separating fixtures, behavior and live evidence as needed. The range assumes two prepared hosts and one external sampler. No trainer-specific integration has been examined. UC-3 is the required prototype gate before relying on local recovery.
 
 ### Engineer proposal for review
 
-Source: Engineer, ADR-0019 design dated 2026-12-17, sections 3–8, based on [draft 45c505c](https://github.com/RISE-X-Lab/SPROUT/blob/45c505c8b5370ec6d658d972aefa60e0f368a8a5/docs/decisions/0019-extension-multi-host-experiments.md). D1–D4 remain with the reviewer. PM confirmed the use cases. E15 records the subsequent PM additions to C2, C9 and C10. No implementation, prototype, runtime test or provider call is claimed.
+Source: Engineer, ADR-0019 design dated 2026-12-17, sections 3–8, based on [draft 45c505c](https://github.com/RISE-X-Lab/SPROUT/blob/45c505c8b5370ec6d658d972aefa60e0f368a8a5/docs/decisions/0019-extension-multi-host-experiments.md). E18 records the user’s decision on D1–D4. PM confirmed the use cases. E15 records the subsequent PM additions to C2, C9 and C10. No implementation, prototype, runtime test or provider call is claimed.
 
 | Behavior | Researcher experience proposed by the Engineer |
 | --- | --- |
@@ -74,7 +75,7 @@ Source: Engineer, ADR-0019 design dated 2026-12-17, sections 3–8, based on [dr
 | B7 · UC-7 | Continue with the remaining budget or compare isolated strategies with equal extra budgets. See B's incremental spend and count shared work once. |
 | B8 · UC-8 | Disconnect and request the same complete result again. Repeated transfers have one logical effect. Only the external caller selects new work and updates the policy. |
 
-**Execution boundary.** After separate approval, the Engineer proposes `feat/extension-multi-host` from the pinned refactor revision, a separate `sprout_ext/` package with type checks, and unchanged core API and wheel. One authenticated Run Store independent of A would own a durable local SQLite database. Clients and pull workers use HTTPS with distinct access rights. This simplifies claim ordering at the cost of throughput and availability. Store outages pause claims and paid dispatch. A repeated submission key returns the same handles for identical input and rejects a changed body. Workers fetch verified task bytes, preserve original sources and execute through the existing trial API.
+**Execution boundary.** The Engineer proposes `feat/extension-multi-host` from the pinned refactor revision, a separate `sprout_ext/` package with type checks, and unchanged core API and wheel. One authenticated Run Store independent of A would own a durable local SQLite database. Clients and pull workers use HTTPS with distinct access rights. This simplifies claim ordering at the cost of throughput and availability. Store outages pause claims and paid dispatch. A repeated submission key returns the same handles for identical input and rejects a changed body. Workers fetch verified task bytes, preserve original sources and execute through the existing trial API.
 
 **Spending boundary.** Before each actual upstream call, the proposed metered route checks the current lease and reserves bounded exposure at frozen rates. Confirmed charges plus outstanding holds and new exposure must fit the account limit. Count only the increase when converting a hold. Missing reliable bounds block paid calls. New forwards receive new call IDs even at the same step. Duplicate receipts have one effect. Keep uncertain exposure reserved, quarantine conflicting receipts and book late charges to the original account even after replacement. Record a confirmed overage in full and freeze further spending. Local insertions cost zero. Never add inherited trial totals to incremental usage.
 
@@ -87,7 +88,7 @@ Each proposed request takes at most one engineering day. Split fixtures, behavio
 | Stage | Proposed sequence and acceptance evidence |
 | --- | --- |
 | M1 · 5–8 days | M1a store and sessions, M1b input manifests, M1c submit and reopen, M1d leases and watchdog, M1e cache placement, M1f space controls, M1g scripted root, M1h C1–C3 on both hosts. Hold expired work for M2. Keep paid execution disabled until accounting is ready. |
-| M2 · 4–7 days | After M1h, M2a offline history, M2b parent proof and M2c reservations can proceed independently. M2d metering depends on M2c. M2e loss choices depend on M2a–b. M2f combines fencing, classification and retries, then M2g collects C4–C8. **Require the live C4 prototype before accepting local retention under D3.** Verify sample eligibility here. |
+| M2 · 4–7 days | After M1h, M2a offline history, M2b parent proof and M2c reservations can proceed independently. M2d metering depends on M2c. M2e loss choices depend on M2a–b. M2f combines fencing, classification and retries, then M2g collects C4–C8. **Require the live C4 prototype before relying on local retention under D3.** Verify sample eligibility here. |
 | M3 · 3–5 days | After M2g, M3a search views and M3b delivery with an external consumer can proceed independently. M3c combines both, checks reconnect and repeats C6 and C8 against actual sample delivery. |
 
 <!-- audience: agent | role: constraints -->
