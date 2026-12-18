@@ -31,57 +31,187 @@ search, review, and RL driver packages remain on `main`.
 
 ## Quick start
 
-You need a Linux host with Python 3.12+, rootless Podman, and a btrfs store mounted with
-`user_subvol_rm_allowed`. No Go toolchain or source checkout is needed to install or run Sprout.
+Use Linux, Git (for source builds), Python 3.12+ with pip and venv, and Bash. Running trials
+requires rootless Podman and a user-owned btrfs store mounted with `user_subvol_rm_allowed`.
+Neither installation needs Go.
 
 ### 1. Install Sprout and set up the host
 
-Install the pure-Python wheel (includes `harbor==0.22.0` and the `sprout` command) into a virtual
-environment:
+Choose the full **reviewed refactor commit** from your experiment's trusted instructions.
+The [reviewed baseline](https://github.com/RISE-X-Lab/SPROUT/commit/0f6f58504670f4e316dad50db8699d6729768c3b)
+is shown below. Use the same revision throughout. A version or filename cannot distinguish
+the legacy and refactor builds of 0.2.0.
 
 ```bash
-pip install /path/to/sprout-0.2.0-py3-none-any.whl
-sprout doctor
+repo=https://github.com/RISE-X-Lab/SPROUT.git
+revision=0f6f58504670f4e316dad50db8699d6729768c3b
 ```
 
-From a source checkout, `ops/setup_podman.sh` installs rootless Podman 6 under
-`~/.local/opt/podman`, creates a btrfs store at `~/sprout-btrfs`, and builds `.venv` (skipping any
-step that is already done; `sudo` is used only for host packages, the btrfs store, and cgroup/user
-id settings):
+#### Check out the source
+
+For an editable install or a local wheel build, start in an empty directory. With a supplied
+wheel and a prepared host, skip to [Verify and install a wheel](#verify-and-install-a-wheel).
 
 ```bash
-git clone https://github.com/RISE-X-Lab/SPROUT.git sprout && cd sprout
-ops/setup_podman.sh
-source .venv/bin/activate
-sprout doctor
+git clone --branch refactor "$repo" sprout && cd sprout || exit 1
+check_source() {
+    git remote get-url origin && git branch --show-current && git rev-parse HEAD &&
+    git status --porcelain && test "$(git remote get-url origin)" = "$repo" &&
+    test "$(git branch --show-current)" = refactor &&
+    test "$(git rev-parse HEAD)" = "$revision" &&
+    test -z "$(git status --porcelain)"
+}
+check_source || exit 1
+python3 --version
+```
+
+Save the output. Stop before setup or build on a dirty tree or a mismatch. If the branch
+has advanced, confirm the new full SHA with the reviewer before changing `revision`.
+
+#### Install from source
+
+Run the helper as your regular user. Review `--check` first. A fresh checkout will report a
+missing Python environment. The helper may use sudo to install host packages (apt), allocate
+subordinate UIDs/GIDs, delegate cgroup controllers via systemd and create and mount a sparse
+btrfs image (200G by default). Get approval for any such changes before proceeding.
+Reserve a dedicated idle store and Podman session. The live checks clean up test resources.
+On an already prepared host you can set `SPROUT_PODMAN_STORE` to an empty directory on
+the existing btrfs mount before running these commands.
+
+```bash
+export SPROUT_PODMAN_STORE="${SPROUT_PODMAN_STORE:-$HOME/sprout-btrfs}"
+ops/setup_podman.sh --check --store "$SPROUT_PODMAN_STORE"
+```
+
+After review, install the checkout in editable mode and check the activated environment.
+
+```bash
+ops/setup_podman.sh --store "$SPROUT_PODMAN_STORE" || exit 1
+source .venv/bin/activate || exit 1
+echo "$VIRTUAL_ENV"
+command -v python3 sprout harbor
+python3 -c 'import sys, sprout; print(sys.executable, sprout.__file__)'
+```
+
+Expect executables under this checkout's `.venv/bin` and the module under `src/sprout`.
+Continue with [Check the host](#check-the-host).
+
+#### Build a wheel if needed
+
+Without a trusted wheel, build from the clean checkout above. Keep pip's default build isolation.
+Build just Sprout into a new empty directory outside the repository. Save the actual path and
+retain the three-line build record (origin, full commit, SHA-256) separately from the wheel.
+
+```bash
+check_source || exit 1
+dist=$(mktemp -d "$(dirname "$PWD")/sprout-wheel.XXXXXXXX") || exit 1
+python3 -m pip wheel --no-deps --wheel-dir "$dist" "$PWD" || exit 1
+wheels=("$dist"/*.whl)
+[[ ${#wheels[@]} == 1 && -f ${wheels[0]} ]] || exit 1
+wheel=${wheels[0]}
+digest=$(sha256sum "$wheel") || exit 1
+record="$dist/build.txt"
+printf '%s\n' "$repo" "$revision" "${digest%% *}" > "$record" || exit 1
+printf 'wheel=%s\nrecord=%s\n' "$wheel" "$record"
+cat "$record"
+```
+
+#### Verify and install a wheel
+
+In a fresh shell outside the source tree, set `repo` and `revision` as above. Set `wheel` to the
+absolute path of the transferred file and `record` to the independently trusted build record.
+Record who supplied the file and where it came from. A checksum supplied only alongside an
+untrusted download cannot authenticate it. Recompute the digest on receipt and compare all
+three lines. If the record is unavailable or any value differs, **stop before installation**
+and [build locally](#build-a-wheel-if-needed).
+
+```bash
+verify_wheel() {
+    [[ -n "$repo" && "$revision" =~ ^[0-9a-f]{40}$ && -f "$wheel" && -f "$record" ]] || return 1
+    local actual
+    actual=$(sha256sum "$wheel") || return 1
+    printf '%s\n' "$repo" "$revision" "${actual%% *}" | diff -u "$record" -
+}
+verify_wheel || exit 1
+```
+
+Use a prepared host. Start with no Go or checkout directories on PATH and no active source
+environment. Install with dependencies into a new directory. Check that all four commands
+and the Sprout module resolve inside the new environment, Harbor is 0.22.0 and help lists
+`snapshots`, `resume`, `sweep`, `doctor`, `reap` and `export`.
+
+```bash
+unset PYTHONPATH
+if command -v go; then exit 1; fi
+[[ ! -e wheel-env ]] || exit 1
+python3 -m venv wheel-env && source wheel-env/bin/activate || exit 1
+python3 -m pip install "$wheel" || exit 1
+command -v python3 pip sprout harbor
+python3 -c 'import harbor, sprout; from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK; print(harbor.__version__, sprout.__file__)'
+sprout --help
+```
+
+#### Check the host
+
+Record both overrides (unset by default), the effective Podman binary and the store.
+The helper installs Podman under `~/.local/opt/podman`. Check for rootless mode (`true`),
+a user-owned btrfs directory with `user_subvol_rm_allowed` and a successful doctor report.
+
+```bash
+echo "SPROUT_PODMAN_BIN=${SPROUT_PODMAN_BIN-unset} SPROUT_PODMAN_STORE=${SPROUT_PODMAN_STORE-unset}"
+bin="$HOME/.local/opt/podman/bin/podman"
+[[ -x "$bin" ]] || bin=podman
+bin=${SPROUT_PODMAN_BIN:-$bin}
+store=${SPROUT_PODMAN_STORE:-$HOME/sprout-btrfs}
+command -v "$bin"
+"$bin" info --format '{{.Host.Security.Rootless}}'
+findmnt -no TARGET,FSTYPE,OPTIONS --target "$store"
+[[ -O "$store" ]] || exit 1
+sprout doctor || exit 1
 ```
 
 ### 2. Run, inspect, resume, and clean up trials
 
-```bash
-export LLM_BASE_URL=https://provider.example/v1 LLM_API_KEY=<key>
+Use a separate working directory for each installation. Follow the
+[task and endpoint requirements](docs/HARBOR_PLUGIN.md#run-a-trial). Set `LLM_BASE_URL`
+and `LLM_API_KEY` privately for an approved Chat Completions endpoint. Set `TASK` to the
+task directory and `MODEL` to the model name without the `openai/` prefix.
 
-# Run a trial with per-step snapshots (pass --agent-kwarg snapshots=false to turn snapshots off)
-harbor trial start --path <task directory> \
+```bash
+harbor trial start --path "$TASK" \
     --env sprout.harbor:PodmanEnvironment \
     --agent sprout.harbor:SproutOpenHandsSDK \
-    --model openai/<model>
+    --model "openai/$MODEL"
+```
 
-# List SPROUT steps and resumable snapshots
-sprout snapshots <trial directory>
+Set `P` to the completed trial directory and inspect its snapshots.
 
-# Resume from step 2 (plain, with --no-snapshots, or with a JSON --message-file)
-sprout resume <trial directory> --step 2
-sprout resume <trial directory> --step 2 --message-file <message.json> --no-snapshots
+```bash
+sprout snapshots "$P" --json
+```
 
-# Export raw model requests and responses (always joining the parent chain) as JSONL
-sprout export <trial directory> -o out.jsonl
+Choose a non-final SPROUT step with `captured` and `resumable` both true. Set `K` to its
+`step` value. An empty list cannot be resumed.
 
-# Clean up snapshots (dry run by default; --yes deletes) and dead-process sandboxes
-sprout sweep <trial directory> --yes
+```bash
+sprout resume "$P" --step "$K"
+```
+
+Set `C` to the **new** `trial_dir` printed by resume. Keep both trial directories intact.
+[Check the exported history](docs/HARBOR_PLUGIN.md#verify-a-resumed-export) before cleanup.
+
+```bash
+sprout export "$C" -o out.jsonl
+```
+
+Optional cleanup after verification (preview only, add `--yes` to sweep to delete snapshots):
+
+```bash
+sprout sweep "$P"
 sprout reap --dry-run
 ```
 
+For a variation, use `sprout resume "$P" --step "$K" --message-file <message.json> --no-snapshots`.
 `--message-file` takes one UTF-8 JSON Chat Completions message object: `"role": "user"` delivers
 `"content"` verbatim after step `k` (or wakes an ended final step), and `"role": "assistant"`
 inserts one reply locally through the gateway with zero upstream calls.

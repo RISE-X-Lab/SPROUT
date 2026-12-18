@@ -1,0 +1,159 @@
+Guide commit: ef1e4f1e39483fcaf274401758123449bd9e3dd3
+Date: 2026-12-17
+Bash commands, exit status per block. Home and user are redacted.
+
+$ pwd && mkdir recipient && cd recipient
+$HOME/.codync/engineer/SPROUT-0020-i1/walk
+[exit 0]
+
+$ repo=https://github.com/RISE-X-Lab/SPROUT.git
+revision=0f6f58504670f4e316dad50db8699d6729768c3b
+[exit 0]
+
+$ file=(../sprout-wheel.*/*.whl) && test "${#file[@]}" -eq 1 && cp -v "${file[0]}" . && wheel="$PWD/${file[0]##*/}" && record="$(dirname "$PWD")/trusted/build.txt"
+'../sprout-wheel.LVZv4EoC/sprout-0.2.0-py3-none-any.whl' -> './sprout-0.2.0-py3-none-any.whl'
+[exit 0]
+
+$ echo "Expected (independent local build record): $record" && cat "$record" && echo "Observed (reviewed origin and SHA, received bytes):" && printf "%s\n" "$repo" "$revision" && sha256sum "$wheel"
+Expected (independent local build record): $HOME/.codync/engineer/SPROUT-0020-i1/walk/trusted/build.txt
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Observed (reviewed origin and SHA, received bytes):
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf  $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl
+[exit 0]
+
+$ verify_wheel() {
+    [[ -n "$repo" && "$revision" =~ ^[0-9a-f]{40}$ && -f "$wheel" && -f "$record" ]] || return 1
+    local actual
+    actual=$(sha256sum "$wheel") || return 1
+    printf '%s\n' "$repo" "$revision" "${actual%% *}" | diff -u "$record" -
+}
+[exit 0]
+
+$ verify_wheel && echo "ACCEPT: verified transfer. No installation in I1."
+ACCEPT: verified transfer. No installation in I1.
+[exit 0]
+
+$ trusted=$record && original=$wheel && sed "2s/.*/0000000000000000000000000000000000000000/" "$trusted" > wrong-revision && sed "1s|.*|https://example.invalid/other/SPROUT.git|" "$trusted" > wrong-source && tail -n +2 "$trusted" > missing-source
+[exit 0]
+
+$ reject() {
+    echo "Case: $1"
+    echo "Trusted expectation:" && cat "$trusted"
+    echo "Candidate record: $record"
+    if [[ -f "$record" ]]; then cat "$record"; else echo "absent"; fi
+    sha256sum "$wheel" || return 1
+    verify_wheel
+    result=$?
+    echo "verify_wheel exit $result"
+    [[ $result == 1 ]] || return 1
+    echo "REJECT before pip install. Build locally from the checked refactor revision."
+}
+[exit 0]
+
+$ record=wrong-revision && reject wrong-revision
+Case: wrong-revision
+Trusted expectation:
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Candidate record: wrong-revision
+https://github.com/RISE-X-Lab/SPROUT.git
+0000000000000000000000000000000000000000
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf  $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl
+--- wrong-revision	2026-12-17 16:58:04.197715401 -0800
++++ -	2026-12-17 16:58:04.207175034 -0800
+@@ -1,3 +1,3 @@
+ https://github.com/RISE-X-Lab/SPROUT.git
+-0000000000000000000000000000000000000000
++0f6f58504670f4e316dad50db8699d6729768c3b
+ 0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+verify_wheel exit 1
+REJECT before pip install. Build locally from the checked refactor revision.
+[exit 0]
+
+$ record=wrong-source && reject wrong-source
+Case: wrong-source
+Trusted expectation:
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Candidate record: wrong-source
+https://example.invalid/other/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf  $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl
+--- wrong-source	2026-12-17 16:58:04.198616736 -0800
++++ -	2026-12-17 16:58:04.211633908 -0800
+@@ -1,3 +1,3 @@
+-https://example.invalid/other/SPROUT.git
++https://github.com/RISE-X-Lab/SPROUT.git
+ 0f6f58504670f4e316dad50db8699d6729768c3b
+ 0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+verify_wheel exit 1
+REJECT before pip install. Build locally from the checked refactor revision.
+[exit 0]
+
+$ record=missing-source && reject missing-source
+Case: missing-source
+Trusted expectation:
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Candidate record: missing-source
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf  $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl
+--- missing-source	2026-12-17 16:58:04.202060217 -0800
++++ -	2026-12-17 16:58:04.216088613 -0800
+@@ -1,2 +1,3 @@
++https://github.com/RISE-X-Lab/SPROUT.git
+ 0f6f58504670f4e316dad50db8699d6729768c3b
+ 0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+verify_wheel exit 1
+REJECT before pip install. Build locally from the checked refactor revision.
+[exit 0]
+
+$ record=absent && test ! -e "$record" && reject missing-record
+Case: missing-record
+Trusted expectation:
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Candidate record: absent
+absent
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf  $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl
+verify_wheel exit 1
+REJECT before pip install. Build locally from the checked refactor revision.
+[exit 0]
+
+$ mkdir altered && cp "$original" altered/ && wheel="$PWD/altered/${original##*/}" && printf X >> "$wheel" && record=$trusted && reject wrong-digest
+Case: wrong-digest
+Trusted expectation:
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Candidate record: $HOME/.codync/engineer/SPROUT-0020-i1/walk/trusted/build.txt
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+0257dc1917d8121615af06c2abeb6af95af2d1f4a0796e20653d424fadea0092  $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/altered/sprout-0.2.0-py3-none-any.whl
+--- $HOME/.codync/engineer/SPROUT-0020-i1/walk/trusted/build.txt	2026-12-17 16:57:58.173138656 -0800
++++ -	2026-12-17 16:58:04.224860135 -0800
+@@ -1,3 +1,3 @@
+ https://github.com/RISE-X-Lab/SPROUT.git
+ 0f6f58504670f4e316dad50db8699d6729768c3b
+-0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
++0257dc1917d8121615af06c2abeb6af95af2d1f4a0796e20653d424fadea0092
+verify_wheel exit 1
+REJECT before pip install. Build locally from the checked refactor revision.
+[exit 0]
+
+$ wheel=$original && verify_wheel && sha256sum "$wheel" && echo "Original copy still verified. Installation withheld."
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf  $HOME/.codync/engineer/SPROUT-0020-i1/walk/recipient/sprout-0.2.0-py3-none-any.whl
+Original copy still verified. Installation withheld.
+[exit 0]

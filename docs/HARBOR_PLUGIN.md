@@ -19,11 +19,14 @@ a trial from such a step, or if you change the podman sandbox or the Harbor pin.
 
 You need these things:
 
-- Sprout installed from its pure-Python wheel (`pip install /path/to/sprout-0.2.0-py3-none-any.whl`)
-  or from a checkout (`pip install -e .` or `pip install -e '.[harbor]'`). The wheel depends on
-  `harbor==0.22.0`, installs the `sprout` console script, and requires no Go toolchain.
-- podman and a btrfs store ([set up the host](../README.md#1-install-sprout-and-set-up-the-host));
-  verify host readiness with `sprout doctor`.
+- Follow the [Quick Start](../README.md#1-install-sprout-and-set-up-the-host) for either
+  an editable refactor checkout or a verified wheel in a separate environment. Without a
+  trusted build record, build from the reviewed SHA. Verify the source, revision and SHA-256
+  on receipt before installing with dependencies. Both paths provide Harbor 0.22.0 and
+  the `sprout` command.
+- Check rootless Podman and the btrfs mount separately on each path. Require
+  `sprout doctor` to exit 0, check that Podman and the store report `ok`, and record
+  any keyring warning.
 - a Harbor task with a prebuilt `docker_image` and a network in its agent phase
 - a model called through the OpenAI Chat Completions API (`/v1/chat/completions`), and a hosted
   endpoint serving that API
@@ -302,6 +305,33 @@ of the same step in execution order, sets `snapshot_id` to `null` when snapshots
 and requires no Podman or btrfs access. If any journal in the chain is missing, lacks `gateway.raw`
 records, omits `source_trial`, has a `run_id` mismatch or cycle, or has a gap in steps `1..N`,
 `sprout export` exits 2 with the reason on stderr without creating the output file.
+
+### Verify a resumed export
+
+For a clean-start check, run the [Quick Start trial](../README.md#2-run-inspect-resume-and-clean-up-trials)
+once per installation in separate workspaces. Record the task source and revision, prebuilt image
+identity, SDK version and model. Keep snapshots enabled. Stop and retain the failure if a prerequisite,
+command, trial, capture or comparison fails.
+
+1. In `sprout snapshots "$P" --json`, find a non-final step k with both `captured` and
+   `resumable` true. Save the listing and snapshot ID. An empty list can still exit 0.
+   Resume from k and take the new child directory C from the successful command's `trial_dir`.
+2. Export C while both journals are in place. In the child's `agent/trajectory.jsonl`, check
+   `fork.origin` against the parent P. Match `source_trial`, `source_run_id`, `source_step`
+   and `snapshot_id` to P's resolved path, run ID, k and chosen snapshot. Cross-check the
+   agent's Podman receipt when available.
+3. Compare every 12-field export row locally against the two journals. Expect all parent
+   `gateway.raw` calls through k in order, then the child's calls starting at k+1. Preserve
+   retries within a step. Require all steps 1 through k, no later parent rows and at least
+   one new child call. Match each resolved trial path, run ID, step, status, HTTP status,
+   request and response. Match each snapshot ID to that trial's checkpoint for the step.
+4. Parent rows have `from_parent=true` and the chosen snapshot at k. Child rows have
+   `from_parent=false`, the child run ID, `parent` pointing to P, its run ID in
+   `parent_run_id` and `source_step=k`.
+
+Keep raw payloads private. For each run, link the redacted command transcript and exit codes to
+the listing, journal excerpts, fork metadata and row comparison. Include counts, ordered steps,
+IDs and payload equality results. Use consistent aliases and omit secrets and sensitive URLs.
 
 ### What a resume does not restore
 

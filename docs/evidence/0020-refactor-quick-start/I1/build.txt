@@ -1,0 +1,71 @@
+Guide commit: ef1e4f1e39483fcaf274401758123449bd9e3dd3
+Date: 2026-12-17
+Bash commands, exit status per block. Home and user are redacted.
+
+$ pwd && source .venv/bin/activate && python3 --version && python3 -m pip --version
+$HOME/.codync/engineer/SPROUT-0020-i1/walk/sprout
+Python 3.12.3
+pip 24.0 from $HOME/.codync/engineer/SPROUT-0020-i1/walk/sprout/.venv/lib/python3.12/site-packages/pip (python 3.12)
+[exit 0]
+
+$ repo=https://github.com/RISE-X-Lab/SPROUT.git
+revision=0f6f58504670f4e316dad50db8699d6729768c3b
+[exit 0]
+
+$ check_source() {
+    git remote get-url origin && git branch --show-current && git rev-parse HEAD &&
+    git status --porcelain && test "$(git remote get-url origin)" = "$repo" &&
+    test "$(git branch --show-current)" = refactor &&
+    test "$(git rev-parse HEAD)" = "$revision" &&
+    test -z "$(git status --porcelain)"
+}
+check_source || exit 1
+python3 --version
+https://github.com/RISE-X-Lab/SPROUT.git
+refactor
+0f6f58504670f4e316dad50db8699d6729768c3b
+Python 3.12.3
+[exit 0]
+
+$ check_source || exit 1
+dist=$(mktemp -d "$(dirname "$PWD")/sprout-wheel.XXXXXXXX") || exit 1
+test -z "$(ls -A "$dist")" && test "$(dirname "$dist")" = "$(dirname "$PWD")" || exit 1
+python3 -m pip wheel --no-deps --wheel-dir "$dist" "$PWD" || exit 1
+wheels=("$dist"/*.whl)
+[[ ${#wheels[@]} == 1 && -f ${wheels[0]} ]] || exit 1
+wheel=${wheels[0]}
+digest=$(sha256sum "$wheel") || exit 1
+record="$dist/build.txt"
+printf '%s\n' "$repo" "$revision" "${digest%% *}" > "$record" || exit 1
+printf 'wheel=%s\nrecord=%s\n' "$wheel" "$record"
+cat "$record"
+https://github.com/RISE-X-Lab/SPROUT.git
+refactor
+0f6f58504670f4e316dad50db8699d6729768c3b
+Processing $HOME/.codync/engineer/SPROUT-0020-i1/walk/sprout
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: sprout
+  Building wheel for sprout (pyproject.toml): started
+  Building wheel for sprout (pyproject.toml): finished with status 'done'
+  Created wheel for sprout: filename=sprout-0.2.0-py3-none-any.whl size=98952 sha256=0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+  Stored in directory: /tmp/pip-ephem-wheel-cache-iq12igc1/wheels/b7/fb/d9/b195862bae18e679a5e850a5e2811fbc7f187e2936487d425d
+Successfully built sprout
+wheel=$HOME/.codync/engineer/SPROUT-0020-i1/walk/sprout-wheel.LVZv4EoC/sprout-0.2.0-py3-none-any.whl
+record=$HOME/.codync/engineer/SPROUT-0020-i1/walk/sprout-wheel.LVZv4EoC/build.txt
+https://github.com/RISE-X-Lab/SPROUT.git
+0f6f58504670f4e316dad50db8699d6729768c3b
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+[exit 0]
+
+$ printf "wheel count: %d\n" "${#wheels[@]}" && sha256sum "$wheel" && git status --porcelain
+wheel count: 1
+0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf  $HOME/.codync/engineer/SPROUT-0020-i1/walk/sprout-wheel.LVZv4EoC/sprout-0.2.0-py3-none-any.whl
+[exit 0]
+
+$ mkdir ../trusted && cp "$record" ../trusted/build.txt && chmod 400 ../trusted/build.txt && cmp "$record" ../trusted/build.txt
+[exit 0]
