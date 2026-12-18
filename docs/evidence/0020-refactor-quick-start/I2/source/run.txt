@@ -249,3 +249,113 @@ The SDK index response describes host package availability only. No sandbox SDK 
 The designated task, its revision and prebuilt image identity, and approved model access were unavailable.
 Stopped before Harbor trial start. No model call, parent or child trial, snapshot listing, fork, export
 or row comparison was produced. The adjacent lineage.jsonl is intentionally empty. C4 is open.
+
+2026-12-18 UTC | UC-3 / C4 source | completed
+The initial preflight above predates the live task. This follow-up uses the
+same dedicated source installation and new trial and output directories.
+
+Source isolation
+Guide 494154d06d135ae529f1e369d372859854f2a824
+$ git remote get-url origin && git branch --show-current && git rev-parse HEAD
+https://github.com/RISE-X-Lab/SPROUT.git
+refactor
+0f6f58504670f4e316dad50db8699d6729768c3b
+[exit 0]
+$ git status --porcelain
+[exit 0, clean before the run and after export]
+Python 3.12.3, sprout 0.2.0, Harbor 0.22.0. The direct URL metadata marked
+the refactor checkout editable. No wheel environment on the import path.
+Interpreter, CLI and plugin checks exited 0. Paths relative to the checkout
+  .venv/bin/python3, .venv/bin/pip, .venv/bin/sprout, .venv/bin/harbor
+  sprout                 src/sprout/__init__.py
+  harbor                 .venv/lib/python3.12/site-packages/harbor/__init__.py
+  SproutOpenHandsSDK     src/sprout/harbor/openhands.py
+  PodmanEnvironment      src/sprout/harbor/environment.py
+
+Image preparation and preflight
+Public task laude-institute/terminal-bench-2, openssl-selfsigned-cert
+Revision 2fd12b88aafdd04a52c298e3940bcb189f9766d6
+REPO=docker.io/alexgshaw/openssl-selfsigned-cert
+TAG=$REPO:20251031
+DIGEST=sha256:4c948a4e630af2435ae0a19108fc0814a946ac2fa29a512469e0fc77b38c8c12
+CONFIG=sha256:7082de4dab44888b5b5e9c0f9de09b30bc8cd28b329edc6d153fb5ce3dca5f24
+Commands below use aliases. PODMAN denotes the dedicated source Podman binary.
+$ "$PODMAN" image inspect "$TAG"
+[initial preflight exit 125, image not known, stopped before trial start]
+The next preflight used a new directory. Rootless Podman 6.1.3 reported the
+source prefix's own graph root, no shared image store and no local task tag.
+An anonymous registry check matched the tag manifest's SHA-256, the registry
+digest header and DIGEST. The manifest specified CONFIG and six layers.
+$ "$PODMAN" pull --authfile "$EMPTY_AUTH" --tls-verify=true --quiet "$REPO@$DIGEST"
+[exit 0, anonymous]
+$ "$PODMAN" image inspect "$REPO@$DIGEST"
+[exit 0, linux/amd64, CONFIG and DIGEST matched]
+After checking again that the tag was absent
+$ "$PODMAN" tag "$REPO@$DIGEST" "$TAG"
+[exit 0]
+$ "$PODMAN" image inspect "$TAG"
+[exit 0, same linux/amd64, CONFIG and DIGEST]
+$ sha256sum -c SHA256SUMS
+[exit 0, 8 task files OK]
+$ python3 -IB task-prep/parse.py source
+[exit 0, prebuilt task, public agent network, 1 CPU and 2048 MiB]
+The unchanged source launcher passed 20/20 offline hostname cases and 13/13
+offline request cases. Only the approved model and Chat Completions route
+passed the request check. Both offline checks exited 0.
+Dedicated user-owned btrfs mount with user_subvol_rm_allowed. No sandboxes,
+snapshots or containers in use. The source and wheel stores were separate.
+$ sprout doctor
+[exit 0, Podman and store OK, keyring warning maxkeys=200]
+$ "$PODMAN" run --pull=never --rm --authfile "$EMPTY_AUTH" --network=none --cpus=1 --memory=2048m --entrypoint /bin/true "$TAG"
+[exit 0, zero containers remaining]
+
+OpenHands SDK 1.73.1, direct Mantle Chat Completions, model zai.glm-5.
+P and C are distinct resolved trial directories in the source workspace.
+$ harbor trial start --path "$TASK" --env sprout.harbor:PodmanEnvironment --agent sprout.harbor:SproutOpenHandsSDK --model openai/zai.glm-5 --trial-name parent --trials-dir "$TRIALS"
+[CLI and guarded launcher exit 0, result.json no exception, verifier reward 1.0]
+P run_id 131874ac429b4081ae5795dbbd799348
+P journal seq 2 run.started, 81 gateway.raw step 27, 83 checkpoint.captured
+step 27, 84 gateway.raw step 28, 86 checkpoint.captured final, 87 run.finished
+completed.
+$ sprout snapshots "$P" --json
+[exit 0, 28 listed, all captured and resumable, steps 1..27 non-final, 28 final]
+All listed snapshot IDs matched the parent checkpoints. Comparisons used
+complete IDs. Snapshot aliases use id- and the first 20 hex digits of the
+ID's SHA-256. See lineage.jsonl rows 1..27 for the ordered non-final IDs.
+Selected k=27, S=id-5bbee329f46793441881, the latest eligible checkpoint.
+P step 28 id-0627455fd4a4e64e7350 was final and excluded.
+
+$ sprout resume "$P" --step 27 --trial-name child --trials-dir "$TRIALS"
+[CLI and guarded launcher exit 0, reported trial_dir matched C, result.json
+no exception, verifier reward 1.0]
+C run_id 79db2d4a6e37468f8bd8aa071c64cc0b
+C seq 1 fork.origin source_trial=P source_run_id=131874ac429b4081ae5795dbbd799348
+source_step=27 branch_step=27 snapshot_id=id-5bbee329f46793441881.
+The agent Podman receipt matched P's resolved path, run ID, step and snapshot.
+C seq 3 run.started, 4 and 7 gateway.raw for steps 28 and 29, 6 and 9
+checkpoint.captured for those steps, 10 run.finished completed.
+
+$ sprout export "$C" -o "$PRIVATE_EXPORT"
+[exit 0, 29 rows]
+The local comparison exited 0. It selected every P gateway.raw event through
+step 27 and then every C gateway.raw event starting at 28, in journal order
+without deduplication. No retries occurred. Each exported JSON object matched
+all 12 fields against its event, checkpoint and origin metadata. Checked step,
+trial, run_id, parent, parent_run_id, source_step, from_parent, snapshot_id,
+status, http_status, request and response. Compared full parsed JSON privately.
+See lineage.jsonl for the redacted comparison of each row and journal sequence.
+Rows 1..27 inherit P through S. Rows 28..29 belong to C with parent P and
+source_step 27. The two different step 28 checkpoints were kept distinct.
+
+Usage for this source run only, verified against the gateway responses
+P 28 requests, 28 HTTP 200, 259861 input + 3269 output = 263130 tokens
+C  2 requests,  2 HTTP 200,  27291 input +  401 output =  27692 tokens
+Total 30 requests, 30 HTTP 200, 287152 input + 3670 output = 290822 tokens
+All request and response model fields matched zai.glm-5. The child result
+reported 273951 input and 3424 output including inherited usage, matching the
+29 exported rows. Only the two new responses count toward incremental usage.
+Harbor reported cost_usd=0.0 for both runs. Actual provider charges are unknown.
+
+Source execution and lineage checks passed. The separate wheel comparison is
+in ../wheel/run.txt and ../wheel/lineage.jsonl. Verifier rewards are separate
+from C4 execution and export checks.
