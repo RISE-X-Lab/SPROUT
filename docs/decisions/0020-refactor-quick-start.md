@@ -1,6 +1,6 @@
 # ADR-0020: Make the refactor Quick Start reproducible from a clean host
 
-Status: Proposed · Stage: ready · Date: 2026-12-17
+Status: Accepted · Date: 2026-12-17
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
@@ -15,11 +15,11 @@ Status: Proposed · Stage: ready · Date: 2026-12-17
 
 **Decisions**
 - D1 [DECIDE] Fix the installation instructions on `refactor` independently of Extension? (Source: EM, Engineer)
-  Options: fix both paths / correct the clone only / defer · Recommended: fix both. A clone fix leaves wheel users without a verified artifact. Deferral leaves both gaps open. · Revert cost: revise the guide and repeat the walkthroughs · Gives up: a shorter Quick Start.
+  Options: fix both paths / correct the clone only / defer · Decided: correct both the source and wheel instructions on `refactor` independently of Extension. A clone fix leaves wheel users without a verified artifact. Deferral leaves both gaps open. · Revert cost: revise the guide and repeat the walkthroughs · Gives up: a shorter Quick Start.
 - D2 [DECIDE] What should readers do when they have no verified wheel? (Source: EM, Engineer)
-  Options: build from the reviewed revision / wait for publication · Recommended: build locally so readers can install immediately. Accept a supplied wheel only if its source, revision and digest match a trusted record. · Revert cost: revise the instructions and repeat provenance checks when distribution changes · Gives up: a checkout-free install for readers without a verified artifact.
+  Options: build from the reviewed revision / wait for publication · Decided: use a supplied wheel only after matching its source, revision and SHA-256 digest to a trusted build record. Otherwise build locally from the reviewed `refactor` revision. · Revert cost: revise the instructions and repeat provenance checks when distribution changes · Gives up: a checkout-free install for readers without a verified artifact.
 - D3 [FYI] Both branches identify the package as 0.2.0. A filename alone cannot establish which code will run. (Source: EM)
-- D4 [FYI] Allow 1–2 engineering days including review. Each installation path needs a real trial and a comparison of the resumed export with both journals. This proposal authorizes no execution or publication. (Source: EM, Engineer)
+- D4 [FYI] Allow 1–2 engineering days including review. Each installation path needs a real trial and a comparison of the resumed export with both journals. Execution requires a separate request. Publishing a wheel remains out of scope. (Source: EM, Engineer)
 - D5 [FYI] PM confirmed all three installation use cases with no omissions. Both clean-environment walkthroughs remain unrun. (Source: PM)
 
 ---
@@ -28,7 +28,7 @@ Status: Proposed · Stage: ready · Date: 2026-12-17
 
 Paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/0f6f58504670f4e316dad50db8699d6729768c3b) unless marked [main](https://github.com/RISE-X-Lab/SPROUT/tree/6b73b753d27d1829630f0f840e11d749f4f49dac). Only this ADR branch starts on main. All proposed guidance targets refactor.
 
-- E1 → D1: EM handoff, verbatim, 「并列独立需求修正 refactor Quick Start 克隆分支、wheel 获取/构建安装说明和干净环境端到端验收，不假定已有下载包。」 PM source for the related machine experience, 「研究员管理实验，只在接入机器和处理异常时关心机器。」 EM proposed the installation use cases for the subsequent PM review recorded in E9. Mengyang Liu's feedback on Extension does not approve this change.
+- E1 → D1: EM handoff, verbatim, 「并列独立需求修正 refactor Quick Start 克隆分支、wheel 获取/构建安装说明和干净环境端到端验收，不假定已有下载包。」 PM source for the related machine experience, 「研究员管理实验，只在接入机器和处理异常时关心机器。」 EM proposed the installation use cases for the subsequent PM review recorded in E9. Mengyang Liu's earlier feedback on Extension preceded the explicit approval in E11.
 - E2 → D1: `README.md:26-35` identifies the Harbor core and host prerequisites. Lines 47–57 clone without a branch. On 2026-12-17, `git ls-remote --symref https://github.com/RISE-X-Lab/SPROUT.git HEAD` returned refs/heads/main at the comparison commit. An ordinary clone selects the legacy tree.
 - E3 → D3: `pyproject.toml:1-18` declares Hatchling, Python 3.12+, sprout 0.2.0, a required Harbor 0.22.0 and the console script. [main's manifest](https://github.com/RISE-X-Lab/SPROUT/blob/6b73b753d27d1829630f0f840e11d749f4f49dac/pyproject.toml#L5-L24) has the same version with optional Harbor and no corresponding script in the project metadata.
 - E4 → D2: `README.md:39-45` and `docs/HARBOR_PLUGIN.md:22-26` assume an existing wheel path. On 2026-12-17, `gh api repos/RISE-X-Lab/SPROUT/releases --jq 'length'` returned 0. This observation only covers visible GitHub releases. No download location is assumed.
@@ -38,11 +38,12 @@ Paths refer to [refactor](https://github.com/RISE-X-Lab/SPROUT/tree/0f6f58504670
 - E7 → D4: `src/sprout/cli/snapshots.py:52-78` can exit successfully with an empty list. `docs/HARBOR_PLUGIN.md:107-118` distinguishes SPROUT steps from Harbor IDs. `src/sprout/cli/resume.py:64-76` reports the child directory and trial failure.
 - E8 → D4: `docs/HARBOR_PLUGIN.md:331-332` identifies the journals and receipt. `src/sprout/_run/export.py:17-31` defines twelve fields. Lines 116–173 join parent and child records. `tests/cli/test_export.py:360-381` checks fixture lineage and `docs/HARBOR_PLUGIN.md:496-500` describes a scripted model. Live verification remains separate.
 - E9 → D5: PM, group message `511fc83c-87f7-4398-98db-4e9eb801402a`, reviewed [the spec at 06ff8f3](https://github.com/RISE-X-Lab/SPROUT/blob/06ff8f3adaad616b73df0d1d4ff60455c853cf43/docs/decisions/0020-refactor-quick-start.md). Across the two ADRs, 「11 个产品用例全部合理，产品侧确认通过。」 PM confirmed UC-1 through UC-3 as written. 「记录准确，无缺失用例。」
-- E10 → D5: PM specified the limits of that review. 「以上确认针对产品需求与验收设计，双机原型和真实环境验收仍待执行。」 The review covers requirements and acceptance design. User approval and execution authorization remain open.
+- E10 → D5: PM specified the limits of that review. 「以上确认针对产品需求与验收设计，双机原型和真实环境验收仍待执行。」 The review covers requirements and acceptance design. The user approved D1 and D2 separately from the PM review.
+- E11 → D1: Mengyang Liu approved both D1 and D2 in [the reviewed version](https://github.com/RISE-X-Lab/SPROUT/blob/81966842a7cb5e046444cfa952848d94f5be11d6/docs/decisions/0020-refactor-quick-start.md) after receiving the decision list. SPROUT group message `6bef4c6c-00df-4254-a5fb-becbd5ecc086`, 2026-12-17 (US Pacific), verbatim: 「同意 ADR-0019 和 ADR-0020，全部按推荐方案实施。」
 
 ### Engineer proposal — behavior and review scope
 
-Source: Engineer, ADR-0020 design of 2026-12-17, sections 3–8, reviewing [draft 81ec35d](https://github.com/RISE-X-Lab/SPROUT/blob/81ec35dc3472ebda0057cd5dcfed606126fa5ab3/docs/decisions/0020-refactor-quick-start.md). D1 and D2 remain open. The plan assumes the recommendations for estimation only.
+Source: Engineer, ADR-0020 design of 2026-12-17, sections 3–8, reviewing [draft 81ec35d](https://github.com/RISE-X-Lab/SPROUT/blob/81ec35dc3472ebda0057cd5dcfed606126fa5ab3/docs/decisions/0020-refactor-quick-start.md). E11 records approval of the recommended options for D1 and D2.
 
 Keep one installation recipe in the README Quick Start. Link to it from the Harbor guide, which carries trial prerequisites, step selection and evidence checks. The reviewed revision connects the editable checkout to the wheel build record. Each installation has a separate trial workspace. Commands, dependencies, runtime, configuration and releases stay unchanged.
 
