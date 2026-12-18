@@ -1,0 +1,251 @@
+UC-3 / C4 | source | INCOMPLETE: preflight only
+
+ADR-0020 I2 | 2026-12-17 | Bash | Home path and user redacted
+Guide commit 494154d06d135ae529f1e369d372859854f2a824
+Reviewed source 0f6f58504670f4e316dad50db8699d6729768c3b
+Launcher: isolated environment (HOME USER LOGNAME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS LANG if present, explicit PATH, PYTHONNOUSERSITE=1, PIP_CONFIG_FILE=/dev/null, PIP_DISABLE_PIP_VERSION_CHECK=1).
+
+$ pwd && test -z "$(ls -A)" && uname -sm && test "$(id -u)" != 0 && git --version
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source
+Linux x86_64
+git version 2.43.0
+[exit 0]
+
+$ repo=https://github.com/RISE-X-Lab/SPROUT.git
+revision=0f6f58504670f4e316dad50db8699d6729768c3b
+[exit 0]
+
+$ git clone --branch refactor "$repo" sprout && cd sprout || exit 1
+check_source() {
+    git remote get-url origin && git branch --show-current && git rev-parse HEAD &&
+    git status --porcelain && test "$(git remote get-url origin)" = "$repo" &&
+    test "$(git branch --show-current)" = refactor &&
+    test "$(git rev-parse HEAD)" = "$revision" &&
+    test -z "$(git status --porcelain)"
+}
+check_source || exit 1
+python3 --version
+Cloning into 'sprout'...
+https://github.com/RISE-X-Lab/SPROUT.git
+refactor
+0f6f58504670f4e316dad50db8699d6729768c3b
+Python 3.12.3
+[exit 0]
+
+$ sed -n '9,20p' ops/setup_podman.sh
+# Defaults: --store ~/sprout-btrfs --image /var/lib/sprout-btrfs-rootless.img --size 200G
+# --podman-prefix ~/.local/opt/podman --podman-version v6.1.3. The image file is sparse. Size
+# it for every base rootfs that you will extract, about the sum of the uncompressed images.
+# --share-images DIR adds the image storage of another podman as a read-only store, so its
+# images need no second pull. --share-images none drops it. A re-run keeps the last choice.
+# --check changes nothing and exits non-zero on a gap.
+#
+# The script skips each step that is already done. It uses sudo only to install packages, add
+# the subordinate id range, write the cgroup delegation drop-in and make the store
+# (ops/btrfs_store.sh). Everything after that is rootless. The podman goes under the prefix,
+# not on PATH, and a distribution podman stays as it is. Sprout runs $SPROUT_PODMAN_BIN, else
+# the podman under the default prefix, else `podman` on PATH.
+[exit 0]
+
+$ prefix="$(dirname "$PWD")/podman" && test ! -e "$prefix" && export SPROUT_PODMAN_BIN="$prefix/bin/podman"
+[exit 0]
+
+$ test -O "$HOME/sprout-btrfs" && findmnt -no TARGET,FSTYPE,OPTIONS --target "$HOME/sprout-btrfs"
+$HOME/sprout-btrfs btrfs  rw,noatime,ssd,discard=async,space_cache=v2,user_subvol_rm_allowed,subvolid=5,subvol=/
+[exit 0]
+
+$ store=$(mktemp -d "$HOME/sprout-btrfs/i2-source.XXXXXXXX") && echo "$store" && test -O "$store" && test -z "$(ls -A "$store")" && export SPROUT_PODMAN_STORE="$store"
+$HOME/sprout-btrfs/i2-source.dN9sWJWP
+[exit 0]
+
+$ ops/setup_podman.sh --check --store "$store" --podman-prefix "$prefix"
+[1/6] packages
+  ok    all installed: btrfs-progs uidmap nftables curl ca-certificates gnupg
+[2/6] podman v6.1.3 under $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman
+  TODO  podman v6.1.3 is not installed at $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/bin/podman (run without --check)
+[3/6] rootless podman prerequisites
+  ok    subordinate uid/gid ranges for <user>: 4293834465 ids
+  ok    cgroup v2 controllers delegated to the user session: cpu memory pids
+  ok    the user's systemd answers (container cgroups are created through it)
+[4/6] btrfs store at $HOME/sprout-btrfs/i2-source.dN9sWJWP
+  ok    mounted, btrfs, user_subvol_rm_allowed, owned by <user>
+[5/6] python package
+  TODO  python: python3 -m venv .venv && .venv/bin/pip install -e '.[harbor,dev]'
+[6/6] verification
+  skipped: 2 gap(s) above
+[stopped, exit 1]
+
+ADR-0020 I2 | 2026-12-17 | Bash | Home path and user redacted
+Guide commit 494154d06d135ae529f1e369d372859854f2a824
+Reviewed source 0f6f58504670f4e316dad50db8699d6729768c3b
+Launcher: isolated environment (HOME USER LOGNAME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS LANG if present, explicit PATH, PYTHONNOUSERSITE=1, PIP_CONFIG_FILE=/dev/null, PIP_DISABLE_PIP_VERSION_CHECK=1).
+
+$ repo=https://github.com/RISE-X-Lab/SPROUT.git
+revision=0f6f58504670f4e316dad50db8699d6729768c3b
+[exit 0]
+
+$ check_source() {
+    git remote get-url origin && git branch --show-current && git rev-parse HEAD &&
+    git status --porcelain && test "$(git remote get-url origin)" = "$repo" &&
+    test "$(git branch --show-current)" = refactor &&
+    test "$(git rev-parse HEAD)" = "$revision" &&
+    test -z "$(git status --porcelain)"
+}
+check_source || exit 1
+python3 --version
+https://github.com/RISE-X-Lab/SPROUT.git
+refactor
+0f6f58504670f4e316dad50db8699d6729768c3b
+Python 3.12.3
+[exit 0]
+
+$ prefix="$(dirname "$PWD")/podman" && export SPROUT_PODMAN_BIN="$prefix/bin/podman" SPROUT_PODMAN_STORE="$HOME/sprout-btrfs/i2-source.dN9sWJWP"
+[exit 0]
+
+$ test ! -e "$prefix" && test -O "$SPROUT_PODMAN_STORE" && test -z "$(ls -A "$SPROUT_PODMAN_STORE")"
+[exit 0]
+
+$ ops/setup_podman.sh --store "$SPROUT_PODMAN_STORE" --podman-prefix "$prefix"
+[1/6] packages
+  ok    all installed: btrfs-progs uidmap nftables curl ca-certificates gnupg
+[2/6] podman v6.1.3 under $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman
+  downloading https://github.com/mgoltzsche/podman-static/releases/download/v6.1.3/podman-linux-amd64.tar.gz
+  ok    sha256 matches the pinned digest for v6.1.3 amd64
+  note  wrote $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/etc/containers.conf
+  note  wrote $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/etc/storage.conf
+  note  wrote $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/bin/podman
+  ok    installed podman version 6.1.3 at $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/bin/podman
+[3/6] rootless podman prerequisites
+  ok    subordinate uid/gid ranges for <user>: 4293834465 ids
+  ok    cgroup v2 controllers delegated to the user session: cpu memory pids
+  ok    the user's systemd answers (container cgroups are created through it)
+  ok    podman 6.1.3: rootless, cgroups v2 through systemd, netavark
+[4/6] btrfs store at $HOME/sprout-btrfs/i2-source.dN9sWJWP
+  ok    mounted, btrfs, user_subvol_rm_allowed, owned by <user>
+[5/6] python package
+  ok    installed into .venv
+[6/6] verification
+  ok    --memory reaches the container's cgroup (memory.max 67108864 for --memory 64m)
+  22 passed in 57.07s
+  ok    the podman backend works on this host
+
+  podman:  $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/bin/podman  (podman version 6.1.3)
+  store:   $HOME/sprout-btrfs/i2-source.dN9sWJWP
+  Every Sprout entry point runs that podman: it is the default when it is installed here,
+  and SPROUT_PODMAN_BIN / SPROUT_PODMAN_STORE override the defaults:
+    export SPROUT_PODMAN_BIN=$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/bin/podman
+    export SPROUT_PODMAN_STORE=$HOME/sprout-btrfs/i2-source.dN9sWJWP
+[exit 0]
+
+$ source .venv/bin/activate || exit 1
+echo "$VIRTUAL_ENV"
+command -v python3 sprout harbor
+python3 -c 'import sys, sprout; print(sys.executable, sprout.__file__)'
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin/python3
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin/sprout
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin/harbor
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin/python3 $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/src/sprout/__init__.py
+[exit 0]
+
+$ python3 -m pip list --editable && git status --porcelain
+Package Version Editable project location
+------- ------- ---------------------------------------------------------------
+sprout  0.2.0   $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout
+[exit 0]
+
+ADR-0020 I2 | 2026-12-17 | Bash | Home path and user redacted
+Guide commit 494154d06d135ae529f1e369d372859854f2a824
+Reviewed source 0f6f58504670f4e316dad50db8699d6729768c3b
+Launcher: isolated environment (HOME USER LOGNAME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS LANG if present, explicit PATH, PYTHONNOUSERSITE=1, PIP_CONFIG_FILE=/dev/null, PIP_DISABLE_PIP_VERSION_CHECK=1).
+
+$ pwd && git -C sprout branch --show-current && git -C sprout rev-parse HEAD && git -C sprout status --porcelain
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source
+refactor
+0f6f58504670f4e316dad50db8699d6729768c3b
+[exit 0]
+
+$ source sprout/.venv/bin/activate && echo "$PATH" && python3 --version
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin:/usr/bin:/bin
+Python 3.12.3
+[exit 0]
+
+$ export SPROUT_PODMAN_BIN="$PWD/podman/bin/podman" SPROUT_PODMAN_STORE="$HOME/sprout-btrfs/i2-source.dN9sWJWP"
+[exit 0]
+
+$ command -v python3 pip sprout harbor
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin/python3
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin/pip
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin/sprout
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/.venv/bin/harbor
+[exit 0]
+
+$ python3 -c 'import harbor, sprout; from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK; print(harbor.__version__, sprout.__file__, PodmanEnvironment.__name__, SproutOpenHandsSDK.__name__); assert harbor.__version__=="0.22.0"'
+0.22.0 $HOME/.codync/engineer/SPROUT-0020-i1/i2/source/sprout/src/sprout/__init__.py PodmanEnvironment SproutOpenHandsSDK
+[exit 0]
+
+$ export LITELLM_LOCAL_MODEL_COST_MAP=True
+[exit 0]
+
+$ harbor trial start --help >/dev/null && echo "Harbor trial start CLI available"
+Harbor trial start CLI available
+[exit 0]
+
+$ python3 -m pip index versions openhands-sdk | sed -n "1p"
+WARNING: pip index is currently an experimental command. It may be removed/changed in a future release without prior warning.
+openhands-sdk (1.73.1)
+[exit 0]
+
+$ active=$("$SPROUT_PODMAN_BIN" ps -aq) && test -z "$active" && echo "0 containers in dedicated Podman prefix"
+0 containers in dedicated Podman prefix
+[exit 0]
+
+$ store=$SPROUT_PODMAN_STORE && test -O "$store" && test -O "$HOME/sprout-btrfs" && test "$(findmnt -no FSTYPE --target "$store")" = btrfs && findmnt -no OPTIONS --target "$store" | grep -w user_subvol_rm_allowed
+rw,noatime,ssd,discard=async,space_cache=v2,user_subvol_rm_allowed,subvolid=5,subvol=/
+[exit 0]
+
+$ for dir in sandboxes snapshots; do if [[ -d "$store/$dir" ]]; then test -z "$(ls -A "$store/$dir")" || exit 1; fi; echo "0 entries in $dir"; done
+0 entries in sandboxes
+0 entries in snapshots
+[exit 0]
+
+$ test "$("$SPROUT_PODMAN_BIN" info --format '{{.Host.Security.Rootless}}')" = true && echo "rootless confirmed"
+rootless confirmed
+[exit 0]
+
+$ echo "SPROUT_PODMAN_BIN=${SPROUT_PODMAN_BIN-unset} SPROUT_PODMAN_STORE=${SPROUT_PODMAN_STORE-unset}"
+bin="$HOME/.local/opt/podman/bin/podman"
+[[ -x "$bin" ]] || bin=podman
+bin=${SPROUT_PODMAN_BIN:-$bin}
+store=${SPROUT_PODMAN_STORE:-$HOME/sprout-btrfs}
+command -v "$bin"
+"$bin" info --format '{{.Host.Security.Rootless}}'
+findmnt -no TARGET,FSTYPE,OPTIONS --target "$store"
+[[ -O "$store" ]] || exit 1
+sprout doctor || exit 1
+SPROUT_PODMAN_BIN=$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/bin/podman SPROUT_PODMAN_STORE=$HOME/sprout-btrfs/i2-source.dN9sWJWP
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/bin/podman
+true
+$HOME/sprout-btrfs btrfs  rw,noatime,ssd,discard=async,space_cache=v2,user_subvol_rm_allowed,subvolid=5,subvol=/
+ok    podman    podman 6.1.3 ($HOME/.codync/engineer/SPROUT-0020-i1/i2/source/podman/bin/podman)
+ok    store     $HOME/sprout-btrfs/i2-source.dN9sWJWP: btrfs, user_subvol_rm_allowed
+warn  keyring   kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000
+[exit 0]
+
+$ mkdir trials && cd trials && pwd && test -z "$(ls -A)"
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/source/trials
+[exit 0]
+
+$ python3 -c 'import os; names=("TASK","MODEL","LLM_BASE_URL","LLM_API_KEY"); print({k:bool(os.environ.get(k)) for k in names}); raise SystemExit(0 if all(os.environ.get(k) for k in names) else 1)'
+{'TASK': False, 'MODEL': False, 'LLM_BASE_URL': False, 'LLM_API_KEY': False}
+[stopped, exit 1]
+
+Task process outside the isolated trial environments, presence only
+$ python3 -c 'import os; names=("TASK","MODEL","LLM_BASE_URL","LLM_API_KEY"); print({k:bool(os.environ.get(k)) for k in names})'
+{'TASK': False, 'MODEL': False, 'LLM_BASE_URL': False, 'LLM_API_KEY': False}
+[exit 0]
+
+The SDK index response describes host package availability only. No sandbox SDK version was observed.
+The designated task, its revision and prebuilt image identity, and approved model access were unavailable.
+Stopped before Harbor trial start. No model call, parent or child trial, snapshot listing, fork, export
+or row comparison was produced. The adjacent lineage.jsonl is intentionally empty. C4 is open.

@@ -1,0 +1,102 @@
+UC-3 / C4 | wheel | INCOMPLETE: preflight only
+
+Installation evidence: see wheel/install.txt. The private Podman prefix from I1 is idle. This run has its own empty btrfs store.
+
+ADR-0020 I2 | 2026-12-17 | Bash | Home path and user redacted
+Guide commit 494154d06d135ae529f1e369d372859854f2a824
+Reviewed source 0f6f58504670f4e316dad50db8699d6729768c3b
+Launcher: isolated environment (HOME USER LOGNAME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS LANG if present, explicit PATH, PYTHONNOUSERSITE=1, PIP_CONFIG_FILE=/dev/null, PIP_DISABLE_PIP_VERSION_CHECK=1).
+
+$ pwd && source wheel-env/bin/activate && echo "$PATH" && python3 --version
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin:$HOME/.codync/engineer/SPROUT-0020-i1/i2/local-bin
+Python 3.12.3
+[exit 0]
+
+$ python3 -c 'import sys,os,shutil;print(sys.path);assert "PYTHONPATH" not in os.environ and shutil.which("go") is None'
+['', '/usr/lib/python312.zip', '/usr/lib/python3.12', '/usr/lib/python3.12/lib-dynload', '$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages']
+[exit 0]
+
+$ python3 -m pip list --editable --format=json
+[]
+[exit 0]
+
+$ export SPROUT_PODMAN_BIN="$(realpath ../../walk/podman/bin/podman)" SPROUT_PODMAN_STORE="$HOME/sprout-btrfs/i2-wheel.7f4f1OED"
+[exit 0]
+
+$ command -v python3 pip sprout harbor
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/python3
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/pip
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/sprout
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/bin/harbor
+[exit 0]
+
+$ python3 -c 'import harbor, sprout; from sprout.harbor import PodmanEnvironment, SproutOpenHandsSDK; print(harbor.__version__, sprout.__file__, PodmanEnvironment.__name__, SproutOpenHandsSDK.__name__); assert harbor.__version__=="0.22.0"'
+0.22.0 $HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/wheel-env/lib/python3.12/site-packages/sprout/__init__.py PodmanEnvironment SproutOpenHandsSDK
+[exit 0]
+
+$ export LITELLM_LOCAL_MODEL_COST_MAP=True
+[exit 0]
+
+$ harbor trial start --help >/dev/null && echo "Harbor trial start CLI available"
+Harbor trial start CLI available
+[exit 0]
+
+$ python3 -m pip index versions openhands-sdk | sed -n "1p"
+WARNING: pip index is currently an experimental command. It may be removed/changed in a future release without prior warning.
+openhands-sdk (1.73.1)
+[exit 0]
+
+$ active=$("$SPROUT_PODMAN_BIN" ps -aq) && test -z "$active" && echo "0 containers in dedicated Podman prefix"
+0 containers in dedicated Podman prefix
+[exit 0]
+
+$ store=$SPROUT_PODMAN_STORE && test -O "$store" && test -O "$HOME/sprout-btrfs" && test "$(findmnt -no FSTYPE --target "$store")" = btrfs && findmnt -no OPTIONS --target "$store" | grep -w user_subvol_rm_allowed
+rw,noatime,ssd,discard=async,space_cache=v2,user_subvol_rm_allowed,subvolid=5,subvol=/
+[exit 0]
+
+$ for dir in sandboxes snapshots; do if [[ -d "$store/$dir" ]]; then test -z "$(ls -A "$store/$dir")" || exit 1; fi; echo "0 entries in $dir"; done
+0 entries in sandboxes
+0 entries in snapshots
+[exit 0]
+
+$ test "$("$SPROUT_PODMAN_BIN" info --format '{{.Host.Security.Rootless}}')" = true && echo "rootless confirmed"
+rootless confirmed
+[exit 0]
+
+$ echo "SPROUT_PODMAN_BIN=${SPROUT_PODMAN_BIN-unset} SPROUT_PODMAN_STORE=${SPROUT_PODMAN_STORE-unset}"
+bin="$HOME/.local/opt/podman/bin/podman"
+[[ -x "$bin" ]] || bin=podman
+bin=${SPROUT_PODMAN_BIN:-$bin}
+store=${SPROUT_PODMAN_STORE:-$HOME/sprout-btrfs}
+command -v "$bin"
+"$bin" info --format '{{.Host.Security.Rootless}}'
+findmnt -no TARGET,FSTYPE,OPTIONS --target "$store"
+[[ -O "$store" ]] || exit 1
+sprout doctor || exit 1
+SPROUT_PODMAN_BIN=$HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman SPROUT_PODMAN_STORE=$HOME/sprout-btrfs/i2-wheel.7f4f1OED
+$HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman
+true
+$HOME/sprout-btrfs btrfs  rw,noatime,ssd,discard=async,space_cache=v2,user_subvol_rm_allowed,subvolid=5,subvol=/
+ok    podman    podman 6.1.3 ($HOME/.codync/engineer/SPROUT-0020-i1/walk/podman/bin/podman)
+ok    store     $HOME/sprout-btrfs/i2-wheel.7f4f1OED: btrfs, user_subvol_rm_allowed
+warn  keyring   kernel.keys.maxkeys=200 < 20000: rootless podman starts fail at ~180 concurrent containers; fix: sudo sysctl kernel.keys.maxkeys=20000 kernel.keys.maxbytes=2000000
+[exit 0]
+
+$ mkdir trials && cd trials && pwd && test -z "$(ls -A)"
+$HOME/.codync/engineer/SPROUT-0020-i1/i2/wheel/trials
+[exit 0]
+
+$ python3 -c 'import os; names=("TASK","MODEL","LLM_BASE_URL","LLM_API_KEY"); print({k:bool(os.environ.get(k)) for k in names}); raise SystemExit(0 if all(os.environ.get(k) for k in names) else 1)'
+{'TASK': False, 'MODEL': False, 'LLM_BASE_URL': False, 'LLM_API_KEY': False}
+[stopped, exit 1]
+
+Task process outside the isolated trial environments, presence only
+$ python3 -c 'import os; names=("TASK","MODEL","LLM_BASE_URL","LLM_API_KEY"); print({k:bool(os.environ.get(k)) for k in names})'
+{'TASK': False, 'MODEL': False, 'LLM_BASE_URL': False, 'LLM_API_KEY': False}
+[exit 0]
+
+The SDK index response describes host package availability only. No sandbox SDK version was observed.
+The designated task, its revision and prebuilt image identity, and approved model access were unavailable.
+Stopped before Harbor trial start. No model call, parent or child trial, snapshot listing, fork, export
+or row comparison was produced. The adjacent lineage.jsonl is intentionally empty. C4 is open.
