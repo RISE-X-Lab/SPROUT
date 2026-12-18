@@ -94,3 +94,30 @@ def test_reject_unrelated_database(db_path: Path) -> None:
     db = sqlite3.connect(db_path)
     assert db.execute("PRAGMA application_id").fetchone() == (0,)
     db.close()
+
+
+def test_process_exit_preserves_only_committed_data(db_path: Path) -> None:
+    writer = """
+import os, sys
+from pathlib import Path
+from sprout_ext.store import Store
+
+owner = Store(Path(sys.argv[1]))
+with owner.transaction() as db:
+    db.execute("CREATE TABLE example (value INTEGER)")
+    db.execute("INSERT INTO example VALUES (1)")
+with owner.transaction() as db:
+    db.execute("INSERT INTO example VALUES (2)")
+    os._exit(23)
+"""
+    child = subprocess.run([sys.executable, "-c", writer, str(db_path)], timeout=10)
+    assert child.returncode == 23
+    recovered = Store(db_path)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            Store(db_path)
+        with recovered.transaction() as db:
+            assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert db.execute("SELECT value FROM example").fetchall() == [(1,)]
+    finally:
+        recovered.close()
