@@ -100,7 +100,9 @@ def test_portable_after_source_removal(task, tmp_path):
     (tmp_path / ".env").write_text("private-neighbor")
     before = {p.relative_to(task): p.read_bytes() for p in task.rglob("*") if p.is_file()}
     digest = Packager.compute_content_hash(task)[0]
-    kwargs = dict(agent="mini", snapshots=False, message=b"\xff\x00", options={"timeout_multiplier": 2})
+    kwargs = dict(
+        agent="mini-swe-agent", snapshots=False, message=b"\xff\x00", options={"timeout_multiplier": 2}
+    )
     bundle = pack(task, **kwargs)
     assert pack(task, **kwargs) == bundle
     assert b"private-neighbor" not in bundle.payload and str(task).encode() not in bundle.payload
@@ -198,4 +200,61 @@ def test_credentials_and_external_options(task):
             pack(task, options=options)
     (task / "environment/data").write_text('{"password": "example"}')
     with pytest.raises(ValueError, match="credential"):
+        pack(task)
+
+
+def test_rebuild_read_only_dockerfile_without_source_or_registry(task, tmp_path):
+    config = task / "task.toml"
+    config.write_text(config.read_text().replace(f'docker_image = "{IMAGE}"', ""))
+    dockerfile = task / "environment/Dockerfile"
+    dockerfile.write_bytes(f"FROM {IMAGE}\r\nCOPY data /in\r\nRUN cat /in\r\n".encode())
+    (dockerfile.parent / "data").write_bytes(b"sample")
+    dockerfile.chmod(0o444)
+    bundle = pack(task)
+    shutil.rmtree(task)
+    path = tmp_path / "worker"
+    manifest = stage_task(bundle.payload, bundle.digest, path)
+    assert manifest["pins"] == {IMAGE: PIN}
+    uploaded = path / "environment/Dockerfile"
+    assert uploaded.stat().st_mode & 0o777 == 0o444
+    assert uploaded.read_bytes() == f"FROM {PIN}\r\nCOPY data /in\r\nRUN cat /in\r\n".encode()
+    overlay = overlay_for(uploaded.parent, None)
+    assert overlay.copies[0][0].read_bytes() == b"sample"
+    assert overlay.runs == ("cat /in",)
+
+
+def test_separate_step_verifier(task, tmp_path):
+    with (task / "task.toml").open("a") as config:
+        config.write('\n[[steps]]\nname = "second"\n[steps.verifier.environment]\n')
+    folder = task / "steps/second"
+    (folder / "tests").mkdir(parents=True)
+    (folder / "instruction.md").write_text("continue")
+    (folder / "tests/Dockerfile").write_text("FROM alpine:3\nRUN true\n")
+    other = "alpine@sha256:" + "b" * 64
+    pins = {IMAGE: PIN, "alpine:3": other}
+    bundle = pack_task(task, model="scripted", platform=PLATFORM, resolve=lambda image, _: pins[image])
+    manifest = stage_task(bundle.payload, bundle.digest, tmp_path / "worker")
+    assert manifest["pins"] == pins
+    assert manifest["bases"][1] == dict(
+        context="steps/second/tests", image=other, declared=False, replay=True
+    )
+
+
+def test_pre_pinned_task_needs_no_resolver(task):
+    for path in [task / "task.toml", task / "environment/Dockerfile"]:
+        path.write_text(path.read_text().replace(IMAGE, PIN))
+    manifest = pack_task(task, model="scripted", platform=PLATFORM).manifest
+    assert manifest["source"] == manifest["execution"]
+    assert manifest["pins"] == {PIN: PIN}
+
+
+@pytest.mark.parametrize("kind", ["unsupported", "missing", "absolute"])
+def test_dockerfile_only_rejections(task, kind, tmp_path):
+    config = task / "task.toml"
+    config.write_text(config.read_text().replace(f'docker_image = "{IMAGE}"', ""))
+    outside = tmp_path / "other"
+    outside.write_text("other")
+    step = {"unsupported": "USER app", "missing": "COPY absent /data", "absolute": f"COPY {outside} /data"}
+    (task / "environment/Dockerfile").write_text(f"FROM {IMAGE}\n{step[kind]}\n")
+    with pytest.raises(ValueError):
         pack(task)

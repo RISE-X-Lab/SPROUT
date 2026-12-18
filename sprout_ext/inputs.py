@@ -82,8 +82,17 @@ def _pin(image: str, platform: str, resolve: Resolver | None) -> str:
     return pinned
 
 
+def _rewrite(path: Path, content: bytes) -> None:
+    mode = stat.S_IMODE(path.stat().st_mode)
+    path.chmod(mode | stat.S_IWUSR)
+    try:
+        path.write_bytes(content)
+    finally:
+        path.chmod(mode)
+
+
 def _pin_config(path: Path, pins: dict[str, str]) -> None:
-    text = path.read_text()
+    text = path.read_bytes().decode()
     expected = tomllib.loads(text)
     environments = [expected.get("environment", {})]
     for section in [expected, *expected.get("steps", [])]:
@@ -95,7 +104,7 @@ def _pin_config(path: Path, pins: dict[str, str]) -> None:
     if tomllib.loads(updated) != expected:
         raise ValueError("cannot safely rewrite image declaration")
     if updated != text:
-        path.write_text(updated)
+        _rewrite(path, updated.encode())
 
 
 def _pin_tree(root: Path, platform: str, resolve: Resolver | None) -> tuple[dict[str, str], list[Base]]:
@@ -110,7 +119,7 @@ def _pin_tree(root: Path, platform: str, resolve: Resolver | None) -> tuple[dict
             match = _FROM.search(data)
             if not match or match[2] != base.image.encode():
                 raise ValueError("cannot safely pin FROM")
-            path.write_bytes(data[: match.start(2)] + pins[base.image].encode() + data[match.end(2) :])
+            _rewrite(path, data[: match.start(2)] + pins[base.image].encode() + data[match.end(2) :])
     after = _bases(root)
     if after != [Base(b.context, pins[b.image], b.declared, b.replay) for b in before]:
         raise ValueError("pinning changed overlay selection")
@@ -174,6 +183,7 @@ def _relative(name: str) -> Path:
         or not name.isprintable()
     ):
         raise ValueError("unsafe task path")
+    _public(name.encode())
     for part in path.parts:
         lower = part.lower()
         if lower in _PRIVATE or lower.startswith(".env.") or lower.endswith((".key", ".pem", ".p12")):
@@ -281,6 +291,8 @@ class Bundle:
 
 
 def _build(root: Path, run: dict[str, Any], resolve: Resolver | None) -> Bundle:
+    if set(run) != {"agent", "model", "platform", "snapshots", "options", "message"}:
+        raise ValueError("unexpected run fields")
     if not re.fullmatch(r"linux/[a-z0-9_]+(?:/[a-z0-9]+)?", run["platform"]):
         raise ValueError("expected a Linux platform")
     if any(not isinstance(run[k], str) or not run[k].strip() for k in ("agent", "model")):
