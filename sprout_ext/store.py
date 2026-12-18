@@ -33,7 +33,8 @@ class Store:
             self._db.execute("PRAGMA locking_mode = EXCLUSIVE")
             self._db.execute("PRAGMA foreign_keys = ON")
             self._db.execute("PRAGMA synchronous = FULL")
-            with self.transaction() as db:
+            with self._db as db:
+                db.execute("BEGIN EXCLUSIVE")
                 app_id = db.execute("PRAGMA application_id").fetchone()[0]
                 if app_id == 0 and db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None:
                     db.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
