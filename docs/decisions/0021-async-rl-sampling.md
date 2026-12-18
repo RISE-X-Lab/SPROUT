@@ -1,37 +1,39 @@
 # ADR-0021: Continuous sampling for fully asynchronous RL
 
-Status: Proposed · Stage: spec · Date: 2026-12-17
+Status: Proposed · Stage: ready · Date: 2026-12-17
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
 
-**Change.** If approved, this supersedes ADR-0019 so researchers can consume finished rollouts while others run.
+**Change.** Researchers could consume eligible rollouts while others run and audit each turn.
 
 **What changes vs. today**
 
 | Stays | Moves out | Dropped | New |
 | --- | --- | --- | --- |
-| ADR-0019 governs pending approval | None | None | Continuous UC-8 sampling |
+| ADR-0019 until superseded upon approval | None | None | Continuous UC-8 sampling |
 
 **Decisions**
 
-- D1 [DECIDE] Expand UC-8 with continuous delivery, per-call `policy_version`, cancellation, requested `logprobs` and joint validation? (EM, PM, Engineer)
-  Options: expand / narrow / defer · Recommended: review together · Revert cost: preserve replay compatibility · Gives up: smaller scope.
+PM confirmed the use cases. Engineer recommendations below authorize no execution or spending. Selections await evidence.
+
+- D1 [DECIDE] Expand UC-8 with continuous delivery, per-call `policy_version`, cancellation, requested `logprobs` and joint validation?
+  Options: expand / narrow / defer · Recommended: expand together · Revert cost: preserve replay compatibility · Gives up: smaller scope.
 - D2 [CONFIRM] Mengyang Liu asked 「现在run store 里面会存什么东西，能支持我们fully async的training吗」 and 「能做成postgres 的那种吗，然后我觉得policy version需要做一下，甚至来说可能要到turn的granularity。然后允许cancel。然后logprobs 有存吗」. These questions grant no approval.
-- D3 [DECIDE] Which single backend? (Engineer)
-  Options: SQLite / PostgreSQL · Recommended: retain SQLite if load and recovery suffice, otherwise compare PostgreSQL performance and operating cost · Revert cost: migrate and reconcile · Gives up: immediate selection.
-- D4 [DECIDE] Assumption: prove actual weights, token alignment and consumer deduplication first? (Engineer)
-  Options: prototype / accept unverified · Recommended: prototype · Revert cost: revise eligibility · Gives up: earlier commitment.
-- D5 [DECIDE] Separate trajectory chunks? (Cindy, Engineer)
-  Options: together / separate · Recommended: separate only for meaningful delay reductions with equivalent recovery · Revert cost: verify copied history · Gives up: simpler restores if separated.
-- D6 [DECIDE] Trust a version header? (Cindy, Engineer)
-  Options: body only / one authenticated header · Recommended: prefer authoritative bodies pending header validation · Revert cost: quarantine conflicts · Gives up: some version coverage.
-- D7 [FYI] Exclude training loops, policy lag decisions and engine changes. No exactly-once training guarantee. (EM)
-- D8 [FYI] Remaining effort including ADR-0019 spans 19–47 engineering days without prefill or 22.5–54 with it. (Engineer)
-- D9 [CONFIRM] Mengyang Liu requires `inserted` to survive scoring, forks, export and replay.
-- D10 [DECIDE] Offer prefill scoring? (Mengyang Liu, Cindy, Engineer)
-  Options: unscored only / opt-in · Recommended: opt-in after alignment and billing checks · Revert cost: retain scores and charges · Gives up: zero-call simplicity.
-- D11 [FYI] Generated tokens contribute to loss by default. Insertions remain masked context unless validly scored and explicitly enabled. Requiring scores never triggers payment. Missing required scores disqualify only that request. (PM, Engineer)
+- D3 [DECIDE] Compare backends before choosing one?
+  Options: compare / keep SQLite / switch to PostgreSQL · Recommended: compare identical loads and recovery, retain SQLite if sufficient, consider PostgreSQL only if it resolves shortfalls affordably · Revert cost: migrate and reconcile · Gives up: immediate selection.
+- D4 [DECIDE] Assumption: verify actual weights, token alignment and consumer deduplication before committing?
+  Options: prototype / accept unverified · Recommended: prototype with real engine and consumer · Revert cost: revise eligibility · Gives up: earlier commitment.
+- D5 [DECIDE] Separate trajectory chunks?
+  Options: together / separate · Recommended: benchmark together first, separate only for meaningful delay reductions with equivalent recovery · Revert cost: verify copied history · Gives up: simpler restores if separated.
+- D6 [DECIDE] Trust a version header?
+  Options: body only / one authenticated header · Recommended: prefer authoritative bodies until header binding and filtering pass · Revert cost: quarantine conflicts · Gives up: some version coverage.
+- D7 [FYI] Exclude training loops, policy lag decisions and engine changes. No exactly-once training guarantee.
+- D8 [FYI] Remaining effort including ADR-0019 spans 19–47 engineering days without prefill or 22.5–54 with it.
+- D9 [CONFIRM] Mengyang Liu requires persistent `inserted` provenance.
+- D10 [DECIDE] Offer insertion scoring?
+  Options: unscored only / opt-in prefill · Recommended: defer opt-in until alignment, replay and billing pass · Revert cost: retain revisions and charges · Gives up: immediate scores.
+- D11 [FYI] Generated tokens default to inclusion in loss. Insertions stay masked unless validly scored and explicitly enabled. Requiring scores never triggers payment. Missing required scores disqualify the sample only for that request.
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 81bcc6480f3334a5937fc3e1c2a22c806893273a -->
