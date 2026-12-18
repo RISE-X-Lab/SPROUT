@@ -43,7 +43,7 @@ ignore = ["UP031"]
 # Every function in src/ fully typed (gate/checks/type_hints.py runs this); unreachable
 # reports a None check on a value whose type cannot be None.
 [tool.mypy]
-files = ["src/sprout", "src/sprout_sandbox"]
+files = ["src/sprout", "src/sprout_sandbox", "sprout_ext"]
 strict = true
 warn_unreachable = true
 
