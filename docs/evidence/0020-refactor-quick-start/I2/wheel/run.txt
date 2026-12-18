@@ -100,3 +100,73 @@ The SDK index response describes host package availability only. No sandbox SDK 
 The designated task, its revision and prebuilt image identity, and approved model access were unavailable.
 Stopped before Harbor trial start. No model call, parent or child trial, snapshot listing, fork, export
 or row comparison was produced. The adjacent lineage.jsonl is intentionally empty. C4 is open.
+
+2026-12-17 (Pacific) | UC-3 / C4 wheel follow-up | STOPPED
+The initial preflight above predates the designated task and the two wheel attempts.
+Wheel totals: 2 parent trials, 0 successful, 0 resumes. Source trials: 0.
+Both Harbor CLI calls exited 0. The result files show both trials failed.
+
+Attempt 1 | Container startup
+Harbor CLI exit 0. Guarded launcher exit 0. Podman exit 126.
+result.json recorded PodmanError during cgroup setup (interactive authentication
+required). No agent trajectory, model dispatch or verifier reward was recorded.
+
+Attempt 2 | Preflight and one retry in a fresh trial directory
+
+Guide 494154d06d135ae529f1e369d372859854f2a824
+Wheel source 0f6f58504670f4e316dad50db8699d6729768c3b
+Wheel SHA-256 0c6274a77dc63a2db198ef81ebfa4c0877da0ffa466a2076b5f96a56afe395cf
+Task https://github.com/laude-institute/terminal-bench-2.git
+Revision 2fd12b88aafdd04a52c298e3940bcb189f9766d6 / openssl-selfsigned-cert
+Image docker.io/alexgshaw/openssl-selfsigned-cert:20251031
+Manifest sha256:4c948a4e630af2435ae0a19108fc0814a946ac2fa29a512469e0fc77b38c8c12
+Platform linux/amd64. Harbor 0.22.0. OpenHands SDK 1.73.1 (run.started).
+Model selected: openai/anthropic.claude-haiku-4-5 via approved Chat Completions route.
+
+Sanitized command record. Paths use aliases. No credentials, endpoint details or payloads.
+Only busctl was linked into the wheel utility directory. PATH remained restricted.
+$ ln -s /usr/bin/busctl local-bin/busctl
+[exit 0]
+$ command -v busctl
+local-bin/busctl
+[exit 0]
+$ if command -v go; then exit 1; fi
+[exit 0, Go unavailable]
+$ sha256sum -c SHA256SUMS
+[exit 0, 8 task files OK]
+$ python3 -IB task-prep/parse.py wheel
+[exit 0, agent network public, 1 CPU and 2048 MiB]
+$ sprout doctor
+[exit 0, Podman 6.1.3 and btrfs OK, keyring warning maxkeys=200]
+$ "$SPROUT_PODMAN_BIN" run --pull=never --rm --authfile "$PWD/empty-auth.json" --network=none --cpus=1 --memory=2048m --entrypoint /bin/true docker.io/alexgshaw/openssl-selfsigned-cert:20251031
+[exit 0, zero containers remaining]
+
+The retry used the same guarded launcher as the first attempt.
+$ harbor trial start --path "$TASK" --env sprout.harbor:PodmanEnvironment --agent sprout.harbor:SproutOpenHandsSDK --model openai/anthropic.claude-haiku-4-5 --trial-name parent --trials-dir "$TRIALS"
+[Harbor CLI exit 0, guarded launcher exit 1]
+result.json: NonZeroAgentExitCodeError
+run.finished: failed
+Verifier reward: 0.0. C4 acceptance: incomplete.
+The parent trajectory contains five local gateway.raw HTTP 502 upstream_error
+records at step 1, each reporting "outbound policy stopped". The launcher
+recorded one dispatch immediately before calling the HTTP client, followed by
+blocked_or_transport (RuntimeError). There was no further dispatch. The launcher
+received no AWS HTTP response and recorded no usage. The number of requests
+received by AWS, token counts and cost remain unknown.
+
+Local event summary (ordinal, SPROUT step, HTTP status, status)
+1 1 502 upstream_error
+2 1 502 upstream_error
+3 1 502 upstream_error
+4 1 502 upstream_error
+5 1 502 upstream_error
+
+No captured step was available for resume. No child, fork, export or lineage
+comparison was produced. The adjacent lineage.jsonl remains empty. C4 did not pass.
+
+Diagnostic lead only. Cindy reported a separate localhost comparison where
+AnyIO passed a bytes hostname to a check expecting str. Static review of the
+installed AnyIO code confirms that _core/_sockets.py:677-680 encodes string
+hosts before lookup. The launcher's socket.getaddrinfo check (launch.py:63)
+compares against string hostnames. The trial logs do not identify the failing
+check or its input. The cause and any product involvement remain unresolved.
