@@ -3,11 +3,11 @@
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 
-from sprout_ext.leases import LeaseLost, Leases, install
+from sprout_ext.leases import LeaseLost, Leases, Watchdog, install, status
 from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
 from sprout_ext.store import Store
 
@@ -145,6 +145,7 @@ def test_expiry_holds_attempt_without_retry(store, leases, service, keys, clock)
         leases.claim(bearer, "exp", "root", "pull")
     assert leases.claim(login(service, keys, "B"), "exp", "root", "new") is None
     with store.transaction() as db:
+        assert status(db, "exp", "root", now=clock()) == "held"
         assert db.execute("SELECT * FROM output").fetchall() == [("kept",)]
         assert db.execute("SELECT generation, expires_at, result_digest FROM task_leases").fetchall() == [
             (1, 1600, None)
@@ -159,3 +160,111 @@ def test_session_deadline_caps_renewal(leases, service, keys, clock):
     assert leases.renew(bearer, lease).expires_at == 4600
     clock.now = 4600
     assert_fenced(leases, bearer, lease, Unauthorized)
+
+
+def test_lost_renewal_reply(leases, service, keys, clock):
+    bearer = login(service, keys, "A")
+    grant = leases.claim(bearer, "exp", "root", "first")
+    local = Clock()
+    local.now = 10
+    stops = []
+    watch = Watchdog(grant, local(), lambda: stops.append(local()), clock=local)
+    try:
+        clock.now += 30
+        acknowledged = leases.renew(bearer, grant.lease)
+        local.now = 47  # sent at 40, seven seconds in transit
+        assert watch.acknowledge(acknowledged, 40)
+        assert not watch.acknowledge(grant, 10)
+        assert not watch.acknowledge(acknowledged, 46)
+        clock.now += 30
+        lost = leases.renew(bearer, grant.lease)
+        assert lost.expires_at == 1660
+        local.now = 579.99
+        assert watch.running()
+        local.now = 580
+        assert not watch.acknowledge(lost, 70)
+        assert not watch.running()
+        watch.lost()
+        assert stops == [580]
+        clock.now = 1631
+        assert leases.claim(login(service, keys, "B"), "exp", "root", "second") is None
+        with leases.writing(bearer, grant.lease):
+            pass  # The server still honors the committed renewal.
+        print("exp/root ack_sent=40 stopped=580 server_expiry=1660 (separate clocks)")
+    finally:
+        watch.close()
+
+
+def test_watchdog_rejects_wrong_attempt_and_stops_on_rejection(leases, service, keys, clock):
+    bearer = login(service, keys, "A")
+    grant = leases.claim(bearer, "exp", "root", "first")
+    stops = []
+    watch = Watchdog(grant, clock(), lambda: stops.append(clock()), clock=clock)
+    try:
+        clock.now += 30
+        other = leases.claim(bearer, "exp", "other", "second")
+        assert not watch.acknowledge(other, clock())
+        watch.lost()
+        assert stops == [1030]
+        assert not watch.running()
+        assert not watch.acknowledge(leases.renew(bearer, grant.lease), clock())
+    finally:
+        watch.close()
+
+
+def test_watchdog_short_or_delayed_claim(leases, service, keys, clock):
+    bearer = login(service, keys, "A")
+    grant = leases.claim(bearer, "exp", "root", "first")
+    stopped = Event()
+    with pytest.raises(LeaseLost):
+        Watchdog(grant, clock() - 540, stopped.set, clock=clock)
+    assert stopped.is_set()
+    clock.now = 4550
+    short = leases.claim(bearer, "exp", "other", "second")
+    with pytest.raises(LeaseLost):
+        Watchdog(short, clock(), stopped.set, clock=clock)
+
+
+def test_timer_stops_without_polling(leases, service, keys):
+    import time
+
+    grant = leases.claim(login(service, keys, "A"), "exp", "root", "first")
+    stopped = Event()
+    sent = time.monotonic() - 539.9
+    watch = Watchdog(grant, sent, stopped.set)
+    try:
+        assert stopped.wait(timeout=3)
+        assert not watch.running()
+    finally:
+        watch.close()
+
+
+def test_concurrent_finishes_leave_one_durable_receipt(store, db_path, leases, service, keys, clock):
+    bearer = login(service, keys, "A")
+    lease = leases.claim(bearer, "exp", "root", "first").lease
+    barrier = Barrier(2)
+
+    def finish(digest):
+        barrier.wait(timeout=5)
+        try:
+            return leases.finish(bearer, lease, digest)
+        except LeaseLost:
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        receipts = list(pool.map(finish, ["result-0", "result-1"]))
+    assert receipts.count(None) == receipts.count(lease.attempt) == 1
+    winner = f"result-{receipts.index(lease.attempt)}"
+    assert_fenced(leases, bearer, lease)
+    store.close()
+    clock.now = 1700
+    reopened = Store(db_path)
+    try:
+        resumed = Leases(Service(reopened, keys, clock=clock), admit, clock=clock)
+        assert resumed.finish(bearer, lease, winner) == lease.attempt
+        with reopened.transaction() as db:
+            assert status(db, "exp", "root", now=clock()) == "finished"
+            assert db.execute("SELECT result_digest FROM task_leases").fetchall() == [(winner,)]
+        print("exp/root reopened", winner, "receipts=1")
+    finally:
+        reopened.close()

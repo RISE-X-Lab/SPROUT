@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import secrets
 import sqlite3
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from threading import Lock, Timer
 
 from sprout_ext.service import Service, Session
 
@@ -52,6 +54,18 @@ def install(db: sqlite3.Connection) -> None:
             UNIQUE (experiment, subject, epoch, request_id)
         )
     """)
+
+
+def status(db: sqlite3.Connection, experiment: str, task: str, *, now: float) -> str | None:
+    """Read inside an authorized server transaction, with store time. Never use status for authorization."""
+    row = db.execute(
+        "SELECT expires_at, result_digest FROM task_leases WHERE experiment=? AND task=?", (experiment, task)
+    ).fetchone()
+    if row is None:
+        return None
+    if row[1] is not None:
+        return "finished"
+    return "held" if now >= row[0] else "leased"
 
 
 def _token(session_token: str, attempt: str) -> str:
@@ -172,3 +186,91 @@ class Leases:
                 raise LeaseLost
             db.execute("UPDATE task_leases SET result_digest=? WHERE attempt=?", (digest, lease.attempt))
             return lease.attempt
+
+
+class Watchdog:
+    """One worker attempt. Pass local monotonic send times, never receipt times.
+
+    The thread-safe stop callback must close admission and initiate cleanup, even during blocked I/O.
+    Call close after clean completion. A stopped watchdog can never be rearmed.
+    """
+
+    def __init__(
+        self,
+        grant: Grant,
+        sent: float,
+        stop: Callable[[], None],
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._clock = clock
+        self._stop = stop
+        self._lock = Lock()
+        self._lease = grant.lease
+        self._sent = -math.inf
+        self._server_time = -math.inf
+        self._deadline = math.inf
+        self._closed = False
+        self._timer: Timer | None = None
+        if not self.acknowledge(grant, sent):
+            self.lost()
+            raise LeaseLost
+
+    def _close(self) -> None:
+        self._closed = True
+        if self._timer is not None:
+            self._timer.cancel()
+
+    def close(self) -> None:
+        """Disarm after work has stopped."""
+        with self._lock:
+            self._close()
+
+    def lost(self) -> None:
+        """Invoke immediately on explicit rejection, without waiting for timeout."""
+        with self._lock:
+            if self._closed:
+                return
+            self._close()
+        self._stop()
+
+    def running(self) -> bool:
+        """Check just before starting work. A late timer cannot extend authority."""
+        with self._lock:
+            if self._closed:
+                return False
+            if self._clock() < self._deadline:
+                return True
+            self._close()
+        self._stop()
+        return False
+
+    def acknowledge(self, grant: Grant, sent: float) -> bool:
+        """Only a fresh reply for this attempt can advance the isolation deadline."""
+        with self._lock:
+            now = self._clock()
+            if self._closed:
+                return False
+            if now < self._deadline:
+                remaining = grant.expires_at - grant.server_time
+                deadline = sent + remaining - (LEASE_SECONDS - ISOLATION_SECONDS)
+                if (
+                    grant.lease != self._lease
+                    or not self._sent < sent <= now
+                    or not self._server_time < grant.server_time
+                    or not 0 < remaining <= LEASE_SECONDS
+                    or deadline <= now
+                ):
+                    return False
+                self._sent = sent
+                self._server_time = grant.server_time
+                self._deadline = deadline
+                if self._timer is not None:
+                    self._timer.cancel()
+                self._timer = Timer(deadline - now, self.running)
+                self._timer.daemon = True
+                self._timer.start()
+                return True
+            self._close()
+        self._stop()
+        return False
