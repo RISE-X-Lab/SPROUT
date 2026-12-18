@@ -87,7 +87,7 @@ After review, install the checkout in editable mode and check the activated envi
 
 ```bash
 ops/setup_podman.sh --store "$SPROUT_PODMAN_STORE" || exit 1
-source .venv/bin/activate
+source .venv/bin/activate || exit 1
 echo "$VIRTUAL_ENV"
 command -v python3 sprout harbor
 python3 -c 'import sys, sprout; print(sys.executable, sprout.__file__)'
@@ -98,7 +98,7 @@ Continue with [Check the host](#check-the-host).
 
 #### Build a wheel if needed
 
-Without a trusted wheel, use the checked checkout above. Keep pip's default build isolation.
+Without a trusted wheel, build from the clean checkout above. Keep pip's default build isolation.
 Build just Sprout into a new empty directory outside the repository. Save the actual path and
 retain the three-line build record (origin, full commit, SHA-256) separately from the wheel.
 
@@ -127,7 +127,7 @@ and [build locally](#build-a-wheel-if-needed).
 
 ```bash
 verify_wheel() {
-    [[ -f "$wheel" && -f "$record" ]] || return 1
+    [[ -n "$repo" && "$revision" =~ ^[0-9a-f]{40}$ && -f "$wheel" && -f "$record" ]] || return 1
     local actual
     actual=$(sha256sum "$wheel") || return 1
     printf '%s\n' "$repo" "$revision" "${actual%% *}" | diff -u "$record" -
@@ -143,6 +143,7 @@ and the Sprout module resolve inside the new environment, Harbor is 0.22.0 and h
 ```bash
 unset PYTHONPATH
 if command -v go; then exit 1; fi
+[[ ! -e wheel-env ]] || exit 1
 python3 -m venv wheel-env && source wheel-env/bin/activate || exit 1
 python3 -m pip install "$wheel" || exit 1
 command -v python3 pip sprout harbor
@@ -171,30 +172,46 @@ sprout doctor || exit 1
 
 ### 2. Run, inspect, resume, and clean up trials
 
-```bash
-export LLM_BASE_URL=https://provider.example/v1 LLM_API_KEY=<key>
+Use a separate working directory for each installation. Follow the
+[task and endpoint requirements](docs/HARBOR_PLUGIN.md#run-a-trial). Set `LLM_BASE_URL`
+and `LLM_API_KEY` privately for an approved Chat Completions endpoint. Set `TASK` to the
+task directory and `MODEL` to the model name without the `openai/` prefix.
 
-# Run a trial with per-step snapshots (pass --agent-kwarg snapshots=false to turn snapshots off)
-harbor trial start --path <task directory> \
+```bash
+harbor trial start --path "$TASK" \
     --env sprout.harbor:PodmanEnvironment \
     --agent sprout.harbor:SproutOpenHandsSDK \
-    --model openai/<model>
+    --model "openai/$MODEL"
+```
 
-# List SPROUT steps and resumable snapshots
-sprout snapshots <trial directory>
+Set `P` to the completed trial directory and inspect its snapshots.
 
-# Resume from step 2 (plain, with --no-snapshots, or with a JSON --message-file)
-sprout resume <trial directory> --step 2
-sprout resume <trial directory> --step 2 --message-file <message.json> --no-snapshots
+```bash
+sprout snapshots "$P" --json
+```
 
-# Export raw model requests and responses (always joining the parent chain) as JSONL
-sprout export <trial directory> -o out.jsonl
+Choose a non-final SPROUT step with `captured` and `resumable` both true. Set `K` to its
+`step` value. An empty list cannot be resumed.
 
-# Clean up snapshots (dry run by default; --yes deletes) and dead-process sandboxes
-sprout sweep <trial directory> --yes
+```bash
+sprout resume "$P" --step "$K"
+```
+
+Set `C` to the **new** `trial_dir` printed by resume. Keep both trial directories intact.
+[Check the exported history](docs/HARBOR_PLUGIN.md#verify-a-resumed-export) before cleanup.
+
+```bash
+sprout export "$C" -o out.jsonl
+```
+
+Optional cleanup after verification (preview only, add `--yes` to sweep to delete snapshots):
+
+```bash
+sprout sweep "$P"
 sprout reap --dry-run
 ```
 
+For a variation, use `sprout resume "$P" --step "$K" --message-file <message.json> --no-snapshots`.
 `--message-file` takes one UTF-8 JSON Chat Completions message object: `"role": "user"` delivers
 `"content"` verbatim after step `k` (or wakes an ended final step), and `"role": "assistant"`
 inserts one reply locally through the gateway with zero upstream calls.
