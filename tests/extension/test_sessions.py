@@ -2,10 +2,10 @@
 
 import secrets
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import httpx
 import pytest
+from psycopg.pq import TransactionStatus
 
 from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
 from sprout_ext.store import Store
@@ -25,7 +25,7 @@ def enrollments() -> dict[Principal, str]:
     return {identity: secrets.token_urlsafe(32) for identity in (WORKER, READER, SUBMITTER)}
 
 
-def test_session_lifecycle(store, enrollments, db_path: Path):
+def test_session_lifecycle(store, enrollments):
     now = 100
     service = Service(store, enrollments, ttl_seconds=10, clock=lambda: now)
     with httpx.Client(transport=httpx.WSGITransport(app=service), base_url="https://store.test") as client:
@@ -44,8 +44,9 @@ def test_session_lifecycle(store, enrollments, db_path: Path):
         assert client.get(ENDPOINT, headers=bearer(token)).json() == info
         assert client.get(ENDPOINT, headers=bearer(credential)).status_code == 401
         assert client.post(ENDPOINT, headers=bearer(token)).status_code == 401
-        assert token.encode() not in db_path.read_bytes()
-        assert credential.encode() not in db_path.read_bytes()
+        with store.transaction() as db:
+            persisted = db.execute("SELECT row_to_json(s)::text FROM sessions s").fetchone()[0]
+            assert token not in persisted and credential not in persisted
         second = client.post(ENDPOINT, headers=bearer(credential)).json()
         assert second["epoch"] == 2
         assert client.delete(ENDPOINT, headers=bearer(token)).status_code == 401
@@ -80,7 +81,7 @@ def test_permissions_and_mutation_share_transaction(store, enrollments):
     tokens = {p: service.login(key)[1] for p, key in enrollments.items()}
     for identity, token in tokens.items():
         with service.authorized(token, role=identity.role, experiment="study") as (db, session):
-            assert session.principal == identity and db.in_transaction
+            assert session.principal == identity and db.info.transaction_status == TransactionStatus.INTRANS
         with pytest.raises(Forbidden), service.authorized(token, role=identity.role, experiment="other"):
             pytest.fail("cross-experiment access")
         for other in tokens:
@@ -94,14 +95,14 @@ def test_permissions_and_mutation_share_transaction(store, enrollments):
         db.execute("CREATE TABLE protected_change (n INTEGER)")
         raise ValueError("abort")
     with store.transaction() as db:
-        assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='protected_change'").fetchone() is None
+        assert db.execute("SELECT to_regclass('protected_change')").fetchone() == (None,)
 
 
-def test_restart_and_enrollment_rotation(store, enrollments, db_path):
+def test_restart_and_enrollment_rotation(store, enrollments, socket_dir):
     original = Service(store, enrollments)
     session, token = original.login(enrollments[WORKER])
     store.close()
-    owner = Store(db_path)
+    owner = Store(socket_dir)
     try:
         restarted = Service(owner, enrollments)
         with restarted.authorized(token, role="worker", experiment="study") as (_, current):
@@ -133,3 +134,65 @@ def test_conflicting_enrollment_rejected(store, enrollments):
         Service(store, {**enrollments, READER: enrollments[WORKER]})
     with pytest.raises(ValueError, match="token"):
         Service(store, {WORKER: ""})
+
+
+def test_expiry_before_commit_rolls_back(store, enrollments):
+    now = 100
+    service = Service(store, enrollments, ttl_seconds=10, clock=lambda: now)
+    _, token = service.login(enrollments[WORKER])
+    with store.transaction() as db:
+        db.execute("CREATE TABLE effects (id INTEGER)")
+    with pytest.raises(Unauthorized), service.authorized(token, role="worker", experiment="study") as (db, _):
+        db.execute("INSERT INTO effects VALUES (1)")
+        now = 110
+    with store.transaction() as db:
+        assert db.execute("SELECT * FROM effects").fetchall() == []
+
+
+def test_unavailable_store_blocks_admission(cluster, enrollments):
+    import psycopg
+
+    owner = Store(cluster.directory, max_size=1, timeout=1)
+    service = Service(owner, enrollments)
+    session, token = service.login(enrollments[WORKER])
+    try:
+        cluster.stop()
+        with httpx.Client(
+            transport=httpx.WSGITransport(app=service), base_url="https://store.test"
+        ) as client:
+            denied = client.post(ENDPOINT, headers=bearer(enrollments[WORKER]))
+            assert denied.status_code == 503
+            assert denied.json() == {"error": "Service Unavailable"}
+        with (
+            pytest.raises(psycopg.OperationalError),
+            service.authorized(token, role="worker", experiment="study"),
+        ):
+            pytest.fail("offline admission")
+        print(f"UC-1 worker-b epoch={session.epoch} offline POST={denied.status_code} authorized=denied")
+    finally:
+        owner.close()
+    cluster.start()
+    recovered = Store(cluster.directory)
+    try:
+        with Service(recovered, enrollments).authorized(token, role="worker", experiment="study") as (
+            _,
+            current,
+        ):
+            assert current == session
+    finally:
+        recovered.close()
+
+
+def test_pool_limit_rejects_extra_login(socket_dir, enrollments):
+    from psycopg_pool import PoolTimeout
+
+    owner = Store(socket_dir, max_size=1, timeout=1)
+    try:
+        service = Service(owner, enrollments)
+        with ThreadPoolExecutor(max_workers=1) as pool, owner.transaction():
+            blocked = pool.submit(service.login, enrollments[WORKER])
+            with pytest.raises(PoolTimeout):
+                blocked.result(timeout=5)
+        assert service.login(enrollments[WORKER])[0].epoch == 1
+    finally:
+        owner.close()
