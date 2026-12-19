@@ -1,52 +1,167 @@
-# UC-8 engine evidence · P4
+# Check a generated answer before training · UC-8, P4
 
-2026-12-18 · [Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) · [Tested revision](https://github.com/RISE-X-Lab/SPROUT/tree/73346ac7e8f834e02de410bafae944fd38cbb505)
+## Why
 
-**All inference data here is synthetic.** We checked the local environment and ran the [offline comparator](../../../../tests/extension/engine_probe.py). We made no inference calls. No live engine capability has passed or failed.
+You want to use a generated answer for training. A request failed and the retry returned two tokens. How can you tell whether each token has the right log probability and which weights produced it?
 
-| UC-8 case | Reproduced locally with fixtures | Still needs independent evidence |
-| --- | --- | --- |
-| C12 | [Two occurrences at step 4](../../../../tests/extension/test_engine_probe.py#L15) survive a 503. The comparator matches the body version to an engine digest. Missing or conflicting versions yield `unknown`. | Real switch log and per-call weights for turns 1 through 10, retry, inherited prefix and child after fork at 7. |
-| C14 | [Faults](../../../../tests/extension/test_engine_probe.py#L68) include shifted scores, changed bytes, missing data and wrong IDs. An inserted row has no generated positions. | Compare the selected tokens in a real response, raw event and delivered sample. Check rejection for the requesting consumer. |
-| C17 prerequisites | [Optional scoring input](../../../../tests/extension/test_engine_probe.py#L116) keeps `inserted` and records the scorer separately. The span ` 好` has prompt positions 1 and 2 and UTF-8 byte range [1,5). Both crossing boundaries fail. | Authorized prefill, tokenizer and template provenance, score revision replay before ACK, loss masks and independent usage and charge receipts. C18 through C20 and joint C15 remain open. |
+Before P4, you could inspect the exported response but had to compare it with the engine record by hand. A successful response could contain two token IDs and just one score.
 
-## Replay without an engine
+## What changed
 
-Run in the repository root. The CLI needs only Python 3.12. It reads one JSON object from stdin. The [fixture](synthetic.json) contains selected steps, including an injected failure. Run both examples in a shell that allows the second command to exit 1.
+PR #27 adds an internal offline tool, `tests/extension/engine_probe.py`. It reads one JSON capture from standard input and reports a row for each attempt. You can see which positions matched, where a score diverged and when the policy version must stay `unknown`.
+
+## Scope
+
+The examples use synthetic records. The commands run the real comparator locally. They do not run inference, switch weights, request scoring or incur charges. No public SPROUT command, API or training behavior changed. The tool reports evidence. It cannot accept a sample for a trainer or prove that the supplied records are authentic.
+
+[Accepted ADR-0021, D4 and D6](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) describes the checks.
+
+## Reproduce UC-8
+
+- **Revision** · Use a clean copy of #27 at `a79ea09ed0aab0d28dbf10ed96f019246193d0f7` or its README-only update. The tool and inputs are identical.
+- **Working directory** · Start each block at the SPROUT repository root.
+- **Environment** · Linux x86_64, Bash, UTF-8, CPython 3.12.3. Use a shell without `set -e` so the failure examples print their exit codes.
+- **Dependencies** · Python 3.12 and its standard library suffice. No package installation is needed.
+- **Inputs** · Use the checked-in `synthetic.json` and `synthetic-prefill.json` in `docs/evidence/0021-async-rl-sampling/P4`. Each block reads a fresh copy. Changes stay in memory.
+- **Safety** · No credentials, private traces, network, GPU or running service are needed. Do not paste real headers or private prompts.
+
+Read the printed **probe exit** or case exit, since the final `echo` has its own exit status. The eligibility guidance below applies to a request that requires the evidence in question.
+
+### Step 1. Inspect the two tokens in the retry
+
+Read the third event, request `q4-2`. Print each position, token ID, bytes and selected log probability next to the engine token record.
 
 ```bash
 P=docs/evidence/0021-async-rl-sampling/P4
-python3 tests/extension/engine_probe.py < "$P/synthetic.json"
-python3 - "$P/synthetic.json" <<'PY' | python3 tests/extension/engine_probe.py
+python3.12 -V
+python3.12 -I - "$P/synthetic.json" <<'PY'
 import json, sys
-capture = json.load(open(sys.argv[1]))
-events = capture["events"]
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+body = data["events"][2]["response"]
+choice = body["choices"][0]
+print(body["id"], repr(choice["message"]["content"]))
+for i, token in enumerate(data["engine"][body["id"]]["tokens"]):
+    score = choice["logprobs"]["content"][i]
+    print(i, choice["token_ids"][i], score["bytes"], score["logprob"], token)
+PY
+```
+
+**Expect** two rows and exit 0. The answer begins with a space.
+
+**Observed** on 2026-12-19
+
+```text
+Python 3.12.3
+q4-2 ' A'
+0 40 [32] -0.1 {'offset': 0, 'id': 40, 'bytes': [32], 'logprob': -0.1}
+1 41 [65] -0.2 {'offset': 1, 'id': 41, 'bytes': [65], 'logprob': -0.2}
+```
+
+Position 0 is token 40, byte 32 (space), with log probability -0.1. Position 1 is token 41, byte 65 (A), with -0.2. The dictionaries on the right agree. Together the bytes reconstruct ` A` exactly. The next step checks this automatically.
+
+### Step 2. Check the generation and separate the failed attempt (C12, C14)
+
+Run the comparator on the unchanged capture. Look at rollout step 4 and the local insertion at step 5.
+
+```bash
+P=docs/evidence/0021-async-rl-sampling/P4
+python3.12 -I tests/extension/engine_probe.py < "$P/synthetic.json"
+echo "probe exit $?"
+```
+
+**Expect** exit 0. Step 4 must have two occurrences with distinct request IDs. Only the successful retry should show `positions`.
+
+**Observed** on 2026-12-19 (excerpt)
+
+```text
+{"issues": [], "occurrence": 1, "policy_version": "v101", "request": "bac5cf4c2e8789f7", "run": "2a97516c354b6884", "status": "upstream_503", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": [], "occurrence": 2, "policy_version": "v101", "positions": [0, 1], "request": "72ebf5b386e16d16", "run": "2a97516c354b6884", "status": "ok", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": [], "occurrence": 1, "run": "2a97516c354b6884", "status": "inserted", "step": 5}
+probe exit 0
+```
+
+The 503 remains visible for audit. It produced no usable generation. Occurrence 2 has `status: ok`, empty `issues`, both zero-based positions and version `v101`. It passes these checks. The insertion stays in the context without generated positions or a generating policy. It stays masked by default.
+
+Compare the run, step and occurrence before comparing versions. The tool joins full request IDs. It prints the first 16 hexadecimal digits of SHA-256 for run and request IDs. Other captures will have different IDs. Match the loaded digest to the manifest entry for the response body's version. The repeated letters here are synthetic digests.
+
+### Step 3. Remove a version, truncate the retry and contradict the weights (C12, C14)
+
+Keep the submission label at step 3 but remove the response version. Leave the two retry IDs with only one score. Change step 8's body to `v101` while its trace still points to `v103`.
+
+```bash
+P=docs/evidence/0021-async-rl-sampling/P4
+python3.12 -I - "$P/synthetic.json" <<'PY' | python3.12 -I tests/extension/engine_probe.py
+import json, sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+events = data["events"]
 events[0]["response"].pop("policy_version")
 events[0]["request"] = {"policy_version": "v100"}
 events[2]["response"]["choices"][0]["logprobs"]["content"].pop()
 events[4]["response"]["policy_version"] = "v101"
-print(json.dumps(capture))
+print(json.dumps(data))
 PY
+echo "probe exit $?"
 ```
 
-Compare stdout to [exit 0](synthetic.out) and [exit 1](faults.out). Exit 0 means the supplied records agreed. Exit 1 identifies missing or inconsistent evidence by row. Exit 2 rejects invalid or ambiguous captures, including duplicate keys, reused IDs and orphan engine records. The CLI never infers completeness of the timeline.
+**Expect** exit 1 with three different issues. Compare each request to its original row.
 
-For run `2a97516c354b6884`, step 4 links failure `bac5cf4c2e8789f7` and retry `72ebf5b386e16d16`. The second example leaves IDs [40,41] with one score of -0.1. Only the retry reports `length`. Step 3 lacks a body version despite the submission label. Step 8 conflicts with the trace. Both report `unknown`. Run and request identifiers are the first 16 hex digits of SHA-256 over the UTF-8 ID. The join uses full IDs.
+**Observed** on 2026-12-19 (excerpt)
 
-## Replay optional scoring
+```text
+{"issues": ["missing_version"], "occurrence": 1, "policy_version": "unknown", "positions": [0, 1], "request": "135b2916aa036093", "run": "2a97516c354b6884", "status": "ok", "step": 3}
+{"issues": ["length"], "occurrence": 2, "policy_version": "v101", "request": "72ebf5b386e16d16", "run": "2a97516c354b6884", "status": "ok", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": ["weight_conflict"], "occurrence": 1, "policy_version": "unknown", "positions": [0, 1], "request": "48af9f7827854fc2", "run": "2a97516c354b6884", "status": "ok", "step": 8}
+probe exit 1
+```
 
-Add the [synthetic prompt trace](synthetic-prefill.json) to the same local insertion. The [three runs](prefill.out) share scoring ID `e70bc93a56dcbae4`. The first matches. A token that absorbs the leading space reports `span@0`. Removing the version leaves aligned scores and an unknown scorer. All three preserve `inserted`.
+- Step 3 reports `missing_version`. A submission label cannot establish which weights served a request.
+- Step 4 reports `length` for the same retry, `72ebf5b386e16d16`. The response succeeded, but the missing score disqualifies it when generated scores are required. Never pad it with zero.
+- Step 8 reports `weight_conflict`. Both steps 3 and 8 retain aligned tokens but fail a known-version requirement. Neither the trace alone nor a header supplies a fallback.
+
+### Step 4. Detect a shifted score even when both vectors have length two (C14)
+
+Swap the two retry log probabilities. Leave the token IDs, bytes and trace unchanged.
+
+```bash
+P=docs/evidence/0021-async-rl-sampling/P4
+python3.12 -I - "$P/synthetic.json" <<'PY' | python3.12 -I tests/extension/engine_probe.py
+import json, sys
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+scores = data["events"][2]["response"]["choices"][0]["logprobs"]["content"]
+scores[0]["logprob"], scores[1]["logprob"] = scores[1]["logprob"], scores[0]["logprob"]
+print(json.dumps(data))
+PY
+echo "probe exit $?"
+```
+
+**Expect** exit 1 with `logprob@0`. A count check alone would miss this error.
+
+**Observed** on 2026-12-19 (excerpt)
+
+```text
+{"issues": ["logprob@0"], "occurrence": 2, "policy_version": "v101", "request": "72ebf5b386e16d16", "run": "2a97516c354b6884", "status": "ok", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+probe exit 1
+```
+
+The first mismatch is at position 0. Its score is now -0.2 instead of -0.1. The version still matches. Withhold this sample from a request that requires aligned generated scores.
+
+### Step 5. Distinguish inserted text from optional prefill scores (C17 prerequisites)
+
+Attach the existing scoring response to the insertion. Repeat with a token crossing the left edge and then with the scorer version removed. Each case starts from the original text `Q 好!`.
 
 ```bash
 P=docs/evidence/0021-async-rl-sampling/P4
 for fault in none cross-boundary absent-version
 do
-    python3 - "$P" "$fault" <<'PY' | python3 tests/extension/engine_probe.py
+    python3.12 -I - "$P" "$fault" <<'PY' | python3.12 -I tests/extension/engine_probe.py
 import json, sys
 from pathlib import Path
 folder = Path(sys.argv[1])
-data = json.loads((folder / "synthetic.json").read_text())
-score = json.loads((folder / "synthetic-prefill.json").read_text())
+data = json.loads((folder / "synthetic.json").read_text(encoding="utf-8"))
+score = json.loads((folder / "synthetic-prefill.json").read_text(encoding="utf-8"))
 if sys.argv[2] == "cross-boundary":
     score["engine"]["score-1"]["tokens"][0]["bytes"].append(32)
 if sys.argv[2] == "absent-version":
@@ -59,7 +174,58 @@ PY
 done
 ```
 
-## Connect independent records
+**Expect** case exits 0, 1 and 1. Compare the same scoring request and `inserted` status across all three rows.
+
+**Observed** on 2026-12-19 (excerpt)
+
+```text
+{"issues": [], "occurrence": 1, "prompt_positions": [1, 2], "request": "e70bc93a56dcbae4", "run": "2a97516c354b6884", "scorer_version": "v103", "status": "inserted", "step": 5, "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+none exit 0
+{"issues": ["span@0"], "occurrence": 1, "request": "e70bc93a56dcbae4", "run": "2a97516c354b6884", "scorer_version": "v103", "status": "inserted", "step": 5, "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+cross-boundary exit 1
+{"issues": ["missing_version"], "occurrence": 1, "prompt_positions": [1, 2], "request": "e70bc93a56dcbae4", "run": "2a97516c354b6884", "scorer_version": "unknown", "status": "inserted", "step": 5}
+absent-version exit 1
+```
+
+- `none` matches prompt positions 1 and 2, the space and 好. Their UTF-8 bytes start at offset 1 and end before offset 5. Version `v103` identifies the scorer. The text remains inserted and masked unless the trainer explicitly enables valid scores.
+- `span@0` means the token at prompt position 0 also covers the leading space. The score cannot be assigned to the insertion alone. Keep it masked and reject the sample for requests requiring aligned insertion scores.
+- `missing_version` leaves the positions intact but the scorer unknown. Do not claim a verified scorer. A request requiring that proof cannot use this result.
+
+Without a scoring requirement, an unscored insertion can remain as masked context. None of these checks initiates a scoring call.
+
+### Step 6. Recognize an unusable capture
+
+Submit a duplicate JSON field to simulate ambiguous input.
+
+```bash
+printf '%s\n' '{"events":[],"events":[]}' | python3.12 -I tests/extension/engine_probe.py
+echo "probe exit $?"
+```
+
+**Expect** exit 2 and a diagnostic on standard error, with no attempt rows.
+
+**Observed** on 2026-12-19
+
+```text
+Invalid or ambiguous capture
+probe exit 2
+```
+
+Stop using this capture. Recover unambiguous records before evaluating any sample. Exit 1 gives individual rows for diagnosis. Neither code authorizes a new inference request.
+
+## Verification
+
+All six steps ran locally on 2026-12-19 with no skips. Steps 2, 3 and 5 reproduced the saved output byte for byte, excluding the added shell exit labels in steps 2 and 3. Steps 1, 4 and 6 show new local observations.
+
+[Normal output](synthetic.out) · [Missing and conflicting evidence](faults.out) · [Prefill cases](prefill.out) · [Tests](../../../../tests/extension/test_engine_probe.py)
+
+The [earlier suite log](checks.txt) covers code revision `73346ac` on 2026-12-18. It records 30 focused passes, 835 full-suite passes, 69 live-store skips, 76 Harbor deprecation warnings and 100 successful Harbor checks. Ubuntu ShellCheck 0.9.0 passed. ShellCheck 0.12.0 reported the same warnings on the base and the P4 branch. These figures describe the earlier run only.
+
+## What still needs a live test
+
+The [original inventory](inventory.txt) did not establish access to a dedicated, authorized engine and test weights. The examples cannot prove real weight switches, complete fork history, delivery to a consumer, replay before acknowledgment, loss masks or billing. Optional prefill needs separate authorization. No live acceptance is claimed.
+
+## Capture requirements for a future authorized run
 
 Use a dedicated, authorized, zero-charge instance with small existing test checkpoints. For the full schedule provide distinct v100, v101 and v103 weights, a child switch, and access to per-request load and selected-token traces. A synthetic prompt and a controlled same-step failure suffice for the first capture. Never switch shared weights. Obtain separate authorization for prefill.
 
@@ -69,73 +235,3 @@ Use a dedicated, authorized, zero-charge instance with small existing test check
 4. Normalize the response into `choices[0].message.content`, `token_ids` and `logprobs.content` as in the fixture. Use exact selected scores and byte arrays. The comparator requires exact numeric agreement and full UTF-8 reconstruction. Unsupported fields stay missing. Do not pad scores or substitute top candidates.
 5. For a local insertion, leave `prefill` absent. To check a separately captured score, attach the original rendered prefix, suffix and scoring response as in the [scored fixture](../../../../tests/extension/test_engine_probe.py#L116). Supply full prompt IDs and position-indexed scores. Outside the insertion, scores may be null. Record template and tokenizer identifiers and the full prompt trace under the scoring request ID. Mark its trace status `prefill`. Check both boundaries against the original insertion. A separate scorer version never identifies a generating policy.
 6. Pipe the sanitized object into the same command. Keep actual captures outside Git. Compare the returned IDs to the independent dispatch log. Authentication, journal completeness, fork history, training eligibility, cross-delivery replay and billing require separate checks.
-
-## Local resource check
-
-Before installing test dependencies, the active Python was 3.13.13. The [inventory](inventory.txt) shows no matching server executable or engine package there. Seven cache entries matched file patterns. No authorized test checkpoint and dedicated engine pair was identified. File counts cannot establish usability or permission. The scan reads filenames and process names only. It does not inspect endpoints, weights or process arguments.
-
-```bash
-python3 - <<'PY'
-import importlib.util, os, shutil, subprocess
-from pathlib import Path
-
-for name in [
-    "vllm",
-    "sglang",
-    "llama-server",
-    "ollama",
-    "llama-cli",
-    "text-generation-launcher",
-    "nvidia-smi",
-]:
-    print("PATH", name, bool(shutil.which(name)))
-for name in ["vllm", "sglang", "llama_cpp", "transformers", "torch", "mlx_lm", "onnxruntime"]:
-    print("python", name, bool(importlib.util.find_spec(name)))
-home = Path.home()
-for label, root in [
-    ("HF", Path(os.getenv("HF_HUB_CACHE", Path(os.getenv("HF_HOME", home / ".cache/huggingface")) / "hub"))),
-    ("ollama", Path(os.getenv("OLLAMA_MODELS", home / ".ollama/models"))),
-    ("llama.cpp", home / ".cache/llama.cpp"),
-    ("models", home / "models"),
-    ("shared", Path("/opt/models")),
-    ("project", Path.cwd()),
-]:
-    print(
-        label,
-        "present",
-        root.is_dir(),
-        "weights or manifests",
-        sum(
-            1
-            for p in root.rglob("*")
-            if p.is_file()
-            and (p.suffix in (".safetensors", ".gguf", ".bin", ".onnx", ".pt") or "manifests" in p.parts)
-        ),
-    )
-print(
-    "engine process names",
-    sum(
-        any(n in name.lower() for n in ("vllm", "sglang", "llama", "text-generation"))
-        for name in subprocess.check_output(["ps", "-eo", "comm="], text=True).splitlines()
-    ),
-)
-PY
-```
-
-## Reproduce the local checks
-
-Linux x86_64, CPython 3.12.3, pytest 9.2.0, Harbor 0.22.0, httpx 0.28.1, hatchling 1.33.0, Ruff 0.17.8, mypy 2.5.0. Use a fresh Python environment outside the checkout. Put Ubuntu Noble's ShellCheck 0.9.0 on PATH. Keep the live Podman store isolated.
-
-```bash
-python3 -m pip install -e '.[dev]'
-export SPROUT_PODMAN_STORE="$(mktemp -d)/unused-podman"
-export PYTHONDONTWRITEBYTECODE=1
-python3 -m pytest -q -rs tests/extension/test_engine_probe.py
-./gate/run.sh
-PYTEST_ADDOPTS=-rs python3 -m pytest -q
-python3 ops/contracts/ci_check.py --slot harbor
-```
-
-[Recorded output](checks.txt) includes the initial gate failure with ShellCheck 0.12.0. Running the same gate in a clean copy at 81bcc6480f3334a5937fc3e1c2a22c806893273a produced identical output. The findings concern unchanged shell scripts. Ubuntu's ShellCheck 0.9.0 passed all gates. No warnings were suppressed.
-
-The full run passed 835 tests. All 69 skips required a live btrfs store. We selected a nonexistent private store to avoid interfering with other workloads. Harbor emitted 76 deprecation warnings. The 30 P4 tests ran without skips.
