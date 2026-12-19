@@ -1,75 +1,228 @@
-# Replay the PG1 Run Store checks
+# Sign in to the Extension Run Store and check recovery
 
-Use the [PG1 test revision](https://github.com/RISE-X-Lab/SPROUT/tree/7ff7b2ab60d5ff33c88a35ca49000a169628a25e) or its evidence commit. [Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L299) defines the wider C11 case. [Run output](results.txt) records the local checks.
+When you sign in to the Extension, `POST /v1/session` returns **201 Created** and a session token. Use that token with `GET /v1/session` to check your identity and expiry. If an expired token returns **401 Unauthorized**, sign in again with the enrollment credential. A **503 Service Unavailable** during a database outage means the service cannot admit you. Wait for recovery and check your existing session before signing in again. A new login replaces that session.
 
-## Check the CI setup
+Previously, a protected operation could start with a valid session and commit after it expired. PG1 checks again before commit and rolls back the write if the session expired. The session API stays the same. The service now stores sessions in PostgreSQL through a bounded connection pool.
 
-The [setup replay](ci-setup.txt) records the missing imports and the fix. In the [PR checks](https://github.com/RISE-X-Lab/SPROUT/pull/29/checks), open the push run matching the head SHA. Check both server tool versions under “Set up Extension PostgreSQL tests”. In “Test every layer”, search for `PASSED tests/extension/` and compare the individual PG1 cases with the replay. A green job alone cannot establish which tests ran.
+**Available now.** The Extension service handles session creation, inspection and revocation. The server uses `Store` and `Service.authorized` for protected transactions. Only the server receives the private socket directory. The core package and wheel are unchanged.
 
-## Start with a disposable database
+**Test only.** The submission and lease examples use SQL in the tests. They demonstrate storage behavior. There is no public submission, lease or continuous sampling endpoint in PG1. The migration example copies two synthetic sessions before cutover. It cannot migrate a live deployment.
 
-Run as an ordinary user in a fresh clone. Use a new directory outside the clone for the tools. On Ubuntu 24.04 with the PostgreSQL 16 client libraries, Python 3.12 and venv available, run these commands from the repository root.
+## Reproduce the use cases
+
+Run the steps in order in **one fresh Bash shell**. Each block should exit 0 unless a command is explicitly marked as the old failure. Stop on missing tools, unexpected errors or skipped cases. The excerpts below come from a local run on 2026-12-19. Durations and race winners may change.
+
+- **Version.** Use a SPROUT clone containing PG1 `8faa643` and its Extension base `81bcc64`. The commands pin both commits.
+- **Starting directory.** Start at the repository root. Step 1 moves into a disposable copy. Stay there for the remaining steps.
+- **Environment.** The recorded run used Ubuntu 24.04.4 x86_64, Python 3.12 with venv, Git, tar, apt, dpkg-deb and PostgreSQL 16 runtime libraries. Allow package downloads from PyPI and Ubuntu.
+- **Safety.** Run as a non-root user. Supply no credentials or database address. Each database test creates a new private Unix socket cluster with TCP disabled. The fault tests stop only those clusters. No model, deployment or paid service is involved.
+- **Inputs.** The tests generate identities, tokens and records. `https://store.test` is an in-process HTTPX address. No listener, TLS setup or external request to that address is needed.
+
+### Step 1. Prepare the two versions
+
+Extract the PG1 tree and the old session implementation into temporary directories. This leaves your checkout intact.
 
 ```bash
+set -eo pipefail
+rev=8faa643bacc9edd1cc52f9e1483f4617ac2d0752
+base=81bcc6480f3334a5937fc3e1c2a22c806893273a
+git rev-parse --verify "$rev^{commit}"
+git rev-parse --verify "$base^{commit}"
 work=$(mktemp -d)
+mkdir "$work/pg1" "$work/base"
+git archive "$rev" | tar -x -C "$work/pg1"
+git archive "$base" sprout_ext/store.py sprout_ext/service.py tests/extension/conftest.py |
+  tar -x -C "$work/base"
+cd "$work/pg1"
+python3.12 --version
+```
+
+**Expected.** Both full commit IDs must match in order. Python should report 3.12.x.
+
+**Observed excerpt**
+
+```text
+8faa643bacc9edd1cc52f9e1483f4617ac2d0752
+81bcc6480f3334a5937fc3e1c2a22c806893273a
+Python 3.12.3
+```
+
+### Step 2. Install the test tools
+
+Install the development and Extension dependencies in a virtual environment. Download and unpack the server package locally without installing it on the host.
+
+```bash
 python3.12 -m venv "$work/env"
 source "$work/env/bin/activate"
-python3 -m pip install -e '.[dev]' -r sprout_ext/requirements.txt
-(
-    cd "$work" || exit 1
-    apt download postgresql-16 shellcheck
-    dpkg-deb -x postgresql-16_*.deb tools
-    dpkg-deb -x shellcheck_*.deb tools
-)
-export PATH="$work/tools/usr/lib/postgresql/16/bin:$work/tools/usr/bin:$PATH"
-postgres --version
+unset PYTHONPATH PYTEST_ADDOPTS
+python3 -m pip install -q -e '.[dev]' -r sprout_ext/requirements.txt
+(cd "$work" && apt download postgresql-16 && dpkg-deb -x postgresql-16_*.deb tools)
+export PATH="$work/tools/usr/lib/postgresql/16/bin:$PATH"
 initdb --version
 pg_ctl --version
-python3 -m pytest -q -s -rs tests/extension
+python3 -m pytest --version
 ```
 
-The [fixture](../../../../tests/extension/conftest.py) creates a cluster for each database test. It clears PostgreSQL environment overrides, disables TCP and puts the socket under a private directory. Only synthetic identities enter the cluster. The Store uses the unprivileged database owner. No existing database or service credentials are needed. A skipped database test leaves that case unverified.
+**Expected.** Both server programs must run and report PostgreSQL 16. A missing program can cause pytest to skip the database cases. The apt CLI warning about script stability is informational if the download succeeded.
 
-## Read the results
+**Observed excerpt**
 
-| Case | What to inspect | Limits |
-| --- | --- | --- |
-| UC-1, C1 | [Session tests](../../../../tests/extension/test_sessions.py#L28) call the WSGI endpoint in process. Check role, experiment, enrollment, rotation and expiry. At shutdown, login returns 503. The previous epoch still works after restart. A saturated one-connection pool refuses a second login. | Real PostgreSQL and service code. Synthetic clock in expiry cases. No network TLS or two-host pickup. |
-| UC-1, UC-8 | [Store tests](../../../../tests/extension/test_store.py#L15) terminate a backend and exit a writer process. A fresh connection sees only the committed row. A deferred constraint failure leaves no partial write. | Production transaction interface. No live worker. |
-| UC-8, C11 | [Replay](../../../../tests/extension/test_continuous.py#L57) interrupts a transaction, races four callers under one identity, changes a digest and drops a reply. Compare each key, task ID and digest before and after immediate database shutdown and restart. All four callers must return one ID. IDs can vary across runs. | Real database crash recovery. Test-only request table and SQL. The missing response is simulated after commit. No sampler transport or consumer. |
-| UC-5, UC-8, C6 and C11 | [Lease race](../../../../tests/extension/test_continuous.py#L101) compares two workers. Only the holder renews. After forced expiry the second worker owns generation 2. Both attempts to renew generation 1 fail. | Test-only conditional writes with real row locks and server time. No worker termination, real heartbeat timing or funding policy. |
-| D3 | [Offline rehearsal](../../../../tests/extension/test_pg1_migration.py#L14) copies two synthetic M1a rows. An abort clears the destination and leaves the frozen source intact. The next import invalidates prior tokens. A fresh enrollment advances epoch 7 to 8. | Tests only the session shape and rollback before destination use. No migration tool or production cutover. |
+```text
+initdb (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
+pg_ctl (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)
+pytest 9.2.0
+```
 
-## Check the repository
+### Step 3. Sign in, rotate the token and let the session expire (UC-1)
 
-Keep live Podman tests away from existing stores. Use a fresh home and a nonexistent store for this run. PyPI access is needed for some packaging tests.
+Run the session endpoint with a generated enrollment credential for `worker-b` in `study`. The test sends a bearer credential on POST and a bearer session token on GET and DELETE.
 
 ```bash
-mkdir "$work/home"
-export HOME="$work/home" SPROUT_PODMAN_STORE="$work/home/unused-podman-store"
-export PYTEST_ADDOPTS=-rs
-./gate/run.sh
-python3 -m pytest -q
-python3 ops/contracts/ci_check.py --slot harbor
+python3 -m pytest -q --log-cli-level=INFO --log-cli-format='%(message)s' \
+  tests/extension/test_sessions.py::test_session_lifecycle
 ```
 
-## Plan the next integration
+**Expected.** Look for **201**, then **200**. The next two **401** responses come from swapping the credential and token. Signing in again invalidates the first token, so its DELETE fails. The current token can inspect and revoke its own session. The final GET must return **401** when the test clock reaches the expiry time. Require `PASSED`.
 
-Keep deployments on hold. Rehearse transfer and rollback with outstanding work, receipts, holds, leases and verified bytes before relying on migrated data. Fence the source, reconcile changes after destination writes and rotate authority before reopening. Never enable two writers.
+**Observed excerpt**
 
-1. Rebase [#24](https://github.com/RISE-X-Lab/SPROUT/pull/24) after PG1. Keep bundle verification, handles and conflict tests. Use `Service.authorized` with psycopg parameters, BYTEA and a unique experiment, subject and request key. Replace rowid ordering. Bind the full request digest and input bytes in one transaction.
-2. Rebase [#25](https://github.com/RISE-X-Lab/SPROUT/pull/25) on that task interface. Keep replay and watchdog cases. Lock the task before reading server time. Bind grants to the session, attempt, token and generation. Check admission, cancellation and budget before replacement.
-3. Rebase [#26](https://github.com/RISE-X-Lab/SPROUT/pull/26) against those claims. Keep cache checks and diagnostics. Revalidate freshness at claim time.
+```text
+HTTP Request: POST https://store.test/v1/session "HTTP/1.1 201 Created"
+HTTP Request: GET https://store.test/v1/session "HTTP/1.1 200 OK"
+HTTP Request: GET https://store.test/v1/session "HTTP/1.1 401 Unauthorized"
+HTTP Request: POST https://store.test/v1/session "HTTP/1.1 401 Unauthorized"
+HTTP Request: POST https://store.test/v1/session "HTTP/1.1 201 Created"
+HTTP Request: DELETE https://store.test/v1/session "HTTP/1.1 401 Unauthorized"
+HTTP Request: GET https://store.test/v1/session "HTTP/1.1 200 OK"
+HTTP Request: DELETE https://store.test/v1/session "HTTP/1.1 200 OK"
+HTTP Request: GET https://store.test/v1/session "HTTP/1.1 401 Unauthorized"
+HTTP Request: POST https://store.test/v1/session "HTTP/1.1 201 Created"
+HTTP Request: GET https://store.test/v1/session "HTTP/1.1 401 Unauthorized"
+PASSED                                                                   [100%]
+```
 
-PG1 exposes only Store transactions and sessions. It has no continuous result feed, held rollout with two fast completions, consumer restart, acknowledgment ledger, chunk recovery, external inference or joint C15/C20 evidence.
+### Step 4. Check what happens when a write crosses expiry (UC-1)
 
-## Reproduce the original expiry failure
-
-Use a clone that contains the Extension base commit. This check runs only the old M1a store and service in a scratch directory. The new test should exit 1 with `DID NOT RAISE Unauthorized` on that revision. The same test passes on PG1.
+Run the same regression test against both versions. The test inserts a row while authorized, then moves the clock from 100 to the expiry time of 110 before commit. Only the temporary base copy receives the PG1 test file.
 
 ```bash
-scratch=$(mktemp -d)
-git archive 81bcc6480f3334a5937fc3e1c2a22c806893273a sprout_ext/store.py sprout_ext/service.py tests/extension/conftest.py | tar -x -C "$scratch"
-cp tests/extension/test_sessions.py "$scratch/tests/extension/"
-(cd "$scratch" && python3 -m pytest -q tests/extension/test_sessions.py::test_expiry_before_commit_rolls_back)
+cp tests/extension/test_sessions.py "$work/base/tests/extension/"
+case_id=tests/extension/test_sessions.py::test_expiry_before_commit_rolls_back
+old=0
+(cd "$work/base" && python3 -m pytest -q --tb=short "$case_id") || old=$?
+echo "Base exit $old"
+test "$old" -eq 1
+python3 -m pytest -q -rs "$case_id"
 ```
+
+**Expected.** On the **old implementation**, the test must fail with `DID NOT RAISE Unauthorized` and exit 1. A different failure does not reproduce this bug. The PG1 test must pass. It checks that `Service.authorized` raises `Unauthorized` and that a new transaction sees no inserted row.
+
+**Observed excerpt**
+
+```text
+E   Failed: DID NOT RAISE Unauthorized
+FAILED tests/extension/test_sessions.py::test_expiry_before_commit_rolls_back
+1 failed in 0.14s
+Base exit 1
+1 passed in 0.86s
+```
+
+### Step 5. Try to log in during an outage (UC-1)
+
+This test signs in, stops its own temporary database and tries another login and a protected operation. It then restarts PostgreSQL and reopens the Store. Do not stop any service yourself.
+
+```bash
+python3 -m pytest -q -s -rs \
+  tests/extension/test_sessions.py::test_unavailable_store_blocks_admission
+```
+
+**Expected.** Look for `POST=503` and `authorized=denied`. The response body reports `Service Unavailable`. The protected code must not run. The printed line precedes recovery, so also require `1 passed`. That final check confirms the original token still identifies the same session after restart. `epoch=1` is its session generation.
+
+**Observed excerpt**
+
+```text
+UC-1 worker-b epoch=1 offline POST=503 authorized=denied
+.
+1 passed in 2.33s
+```
+
+### Step 6. Repeat a submission and recover after a database crash (UC-8, test SQL)
+
+Run four callers as the same sampler. The test uses `d1`, `d2` and `d3` as synthetic digest labels. The test terminates a real database connection before commit, retries the request, races duplicate submissions and changes one digest. It simulates losing a response after commit, shuts down PostgreSQL immediately, restarts it and retries all keys.
+
+```bash
+python3 -m pytest -q -s -rs \
+  tests/extension/test_continuous.py::test_concurrent_replay_after_database_crash
+```
+
+**Expected.** `precommit=0` means the interrupted transaction left no row. All four `race` IDs must agree. `conflicts=1` means reuse of the key with a different digest was rejected. Compare each `(request key, task ID, digest)` in `before` and `after` within this run. All three tuples must survive unchanged, including `lost-reply`. The IDs can have gaps. For example, the `race` tuple below keeps task 3 and digest `d2` on both sides of the restart.
+
+**Observed excerpt**
+
+```text
+UC-8 pg1/sampler precommit=0 race=[3, 3, 3, 3] conflicts=1 before=[('interrupted', 2, 'd1'), ('race', 3, 'd2'), ('lost-reply', 8, 'd3')] after=[('interrupted', 2, 'd1'), ('race', 3, 'd2'), ('lost-reply', 8, 'd3')]
+.
+1 passed in 1.31s
+```
+
+### Step 7. Check which worker can renew (UC-5 and UC-8, test SQL)
+
+Race workers `a` and `b` for one task. Both try to renew. The test forces expiry in SQL, then races a stale renewal against a replacement claim.
+
+```bash
+python3 -m pytest -q -s -rs \
+  tests/extension/test_continuous.py::test_claim_and_renewal_race
+```
+
+**Expected.** The worker in `renewed` held generation 1. `active` must contain exactly one entry for the other worker at generation 2. `stale_renewals=0` means neither worker could renew generation 1 afterward. The letters can swap between runs. In this run `b` renewed first and `a` took over.
+
+**Observed excerpt**
+
+```text
+UC-5/8 pg1 task=1 renewed=('b', 1) active=[('a', 2)] stale_renewals=0
+.
+1 passed in 0.74s
+```
+
+### Step 8. Abort a frozen session import and retry (D3, synthetic data)
+
+Copy two synthetic legacy SQLite session rows into the disposable PostgreSQL store. The test aborts before cutover, checks the source, then repeats the import and rotates credentials.
+
+```bash
+python3 -m pytest -q -s -rs tests/extension/test_pg1_migration.py
+```
+
+**Expected.** `rollback=empty` describes the destination immediately after the abort. `source=unchanged` means both rows and the source file hash matched. On retry, `stale=denied` covers the old token and enrollment key. `epoch=7->8` shows a fresh login continued the worker’s session numbering.
+
+**Observed excerpt**
+
+```text
+D3 study rows=2 rollback=empty source=unchanged worker-b epoch=7->8 stale=denied
+.
+1 passed in 0.81s
+```
+
+### Step 9. Check the complete Extension suite
+
+Run all Extension tests, including the input packaging tests and the individual scenarios above.
+
+```bash
+python3 -m pytest -q -rs tests/extension
+```
+
+**Expected.** Require 59 passes, exit 0 and no skips on this revision. A lower count or a skip leaves coverage unconfirmed. This suite does not exercise a live worker fleet or an external consumer.
+
+**Observed excerpt**
+
+```text
+...........................................................              [100%]
+59 passed in 18.10s
+```
+
+## Evidence and limits
+
+The [session tests](../../../../tests/extension/test_sessions.py) and [Store tests](../../../../tests/extension/test_store.py) exercise the service and database directly. The [concurrency tests](../../../../tests/extension/test_continuous.py) supply their own request table and lease rules. The [migration test](../../../../tests/extension/test_pg1_migration.py) stops at a synthetic session import.
+
+The [original logs](results.txt) include an earlier run on `7ff7b2a`. The [CI setup log](ci-setup.txt) records the dependency fix. The commands above use `8faa643`, which has the same implementation and tests. Compare the IDs within each run, never across logs. In the [CI job for that code revision](https://github.com/RISE-X-Lab/SPROUT/actions/runs/50457298475/job/155688653732), PostgreSQL 18.7 ran all 59 Extension cases. The full repository suite passed 812 tests and skipped 69 requiring a btrfs store. Harbor passed 100 checks.
+
+[Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L215-L221) requires more before cutover. Outstanding work, holds, receipts and rollback after new writes still need verification against production schemas. The planned integration order is [#24](https://github.com/RISE-X-Lab/SPROUT/pull/24) for durable submissions, [#25](https://github.com/RISE-X-Lab/SPROUT/pull/25) for worker leases and [#26](https://github.com/RISE-X-Lab/SPROUT/pull/26) for cache checks at claim time. No two-host recovery, consumer acknowledgments, inference or joint C15/C20 validation is demonstrated here.
