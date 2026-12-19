@@ -110,3 +110,96 @@ def test_ambiguous_or_incomplete_capture(capture, fault):
         capture["events"].clear()
     with pytest.raises(ValueError):
         compare(capture)
+
+
+@pytest.fixture
+def scored(capture):
+    event = capture["events"][3]
+    event["prefill"] = {
+        "prefix": "Q",
+        "suffix": "!",
+        "response": {
+            "id": "score-1",
+            "policy_version": "v103",
+            "prompt_token_ids": [1, 40, 99, 2],
+            "prompt_logprobs": [
+                None,
+                {"bytes": [32], "logprob": -0.4},
+                {"bytes": [229, 165, 189], "logprob": -0.9},
+                None,
+            ],
+        },
+    }
+    capture["engine"]["score-1"] = {
+        "run_id": "demo",
+        "step": 5,
+        "occurrence": 1,
+        "status": "prefill",
+        "weights_sha256": "c" * 64,
+        "tokenizer": "t1",
+        "template": "chat1",
+        "tokens": [
+            {"offset": 0, "id": 1, "bytes": [81]},
+            {"offset": 1, "id": 40, "bytes": [32], "logprob": -0.4},
+            {"offset": 2, "id": 99, "bytes": [229, 165, 189], "logprob": -0.9},
+            {"offset": 5, "id": 2, "bytes": [33]},
+        ],
+    }
+    return capture
+
+
+def test_prefill_preserves_insertion(scored):
+    row = compare(scored)[3]
+    assert row["status"] == "inserted"
+    assert row["scorer_version"] == "v103"
+    assert "policy_version" not in row
+    assert row["prompt_positions"] == [1, 2]
+    assert not row["issues"]
+
+
+@pytest.mark.parametrize(
+    "fault", ["prefix", "suffix", "cross_start", "cross_end", "shift", "version", "template"]
+)
+def test_incomplete_prefill(scored, fault):
+    prefill = scored["events"][3]["prefill"]
+    trace = scored["engine"]["score-1"]
+    if fault in ("prefix", "suffix"):
+        prefill[fault] = "?"
+    elif fault == "shift":
+        prefill["response"]["prompt_logprobs"].pop(0)
+    elif fault == "version":
+        del prefill["response"]["policy_version"]
+    elif fault == "template":
+        del trace["template"]
+    else:
+        i = 0 if fault == "cross_start" else 2
+        trace["tokens"][i]["bytes"] += trace["tokens"].pop(i + 1)["bytes"]
+        for field in ("prompt_token_ids", "prompt_logprobs"):
+            prefill["response"][field].pop(i + 1)
+    row = compare(scored)[3]
+    assert row["issues"]
+    if fault == "version":
+        assert row["scorer_version"] == "unknown"
+    else:
+        assert "prompt_positions" not in row
+
+
+def test_cli_rejects_short_scores_and_duplicate_keys(capture):
+    import subprocess
+    import sys
+
+    script = Path(__file__).with_name("engine_probe.py")
+    event = capture["events"][2]
+    event["headers"] = {"private": "sentinel"}
+    event["response"]["choices"][0]["logprobs"]["content"].pop()
+    result = subprocess.run(
+        [sys.executable, script], input=json.dumps(capture), text=True, capture_output=True
+    )
+    assert result.returncode == 1
+    assert json.loads(result.stdout.splitlines()[2])["issues"] == ["length"]
+    assert "sentinel" not in result.stdout + result.stderr
+    ambiguous = json.dumps(capture).replace('"id": "q4-2"', '"id": "sentinel", "id": "q4-2"')
+    result = subprocess.run([sys.executable, script], input=ambiguous, text=True, capture_output=True)
+    assert result.returncode == 2
+    assert not result.stdout
+    assert "sentinel" not in result.stderr

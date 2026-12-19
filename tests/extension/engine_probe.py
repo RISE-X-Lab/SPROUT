@@ -31,44 +31,75 @@ def version(body, trace, weights, issues):
     return "unknown"
 
 
-def compare_tokens(text, ids, scores, tokens):
-    if not all(isinstance(v, list) and v for v in (ids, scores, tokens)):
-        return "missing_vector"
-    if len(ids) != len(tokens) or len(scores) != len(tokens):
-        return "length"
+def aligned_positions(text, ids, scores, tokens, span=None):
+    check(all(isinstance(v, list) and v for v in (ids, scores, tokens)), "missing_vector")
+    check(len(ids) == len(tokens) == len(scores), "length")
     output = text.encode()
+    start, end = span if span else (0, len(output))
+    positions = []
     offset = 0
     for i, (token_id, score, token) in enumerate(zip(ids, scores, tokens, strict=True)):
-        if not isinstance(score, dict) or not isinstance(token, dict):
-            return f"missing_token@{i}"
-        if (
-            type(token_id) is not int
-            or token_id < 0
-            or type(token.get("id")) is not int
-            or token["id"] != token_id
-        ):
-            return f"id@{i}"
-        if type(token.get("offset")) is not int or token["offset"] != offset:
-            return f"offset@{i}"
+        check(isinstance(token, dict), f"missing_token@{i}")
+        check(
+            type(token_id) is int
+            and token_id >= 0
+            and type(token.get("id")) is int
+            and token["id"] == token_id,
+            f"id@{i}",
+        )
+        check(type(token.get("offset")) is int and token["offset"] == offset, f"offset@{i}")
+        piece = token.get("bytes")
+        check(
+            isinstance(piece, list) and piece and all(type(b) is int and 0 <= b <= 255 for b in piece),
+            f"bytes@{i}",
+        )
+        check(output.startswith(bytes(piece), offset), f"bytes@{i}")
+        left = offset
+        offset += len(piece)
+        if offset <= start or left >= end:
+            continue
+        check(start <= left and offset <= end, f"span@{i}")
+        check(isinstance(score, dict), f"missing_token@{i}")
+        actual = score.get("bytes")
+        check(actual == piece and all(type(b) is int for b in actual), f"bytes@{i}")
         for item in (score, token):
-            piece = item.get("bytes")
-            if (
-                not isinstance(piece, list)
-                or not piece
-                or not all(type(b) is int and 0 <= b <= 255 for b in piece)
-            ):
-                return f"bytes@{i}"
             p = item.get("logprob")
-            if type(p) not in (float, int) or not math.isfinite(p) or p > 0:
-                return f"logprob@{i}"
-        if token["logprob"] != score["logprob"]:
-            return f"logprob@{i}"
-        if token["bytes"] != score["bytes"] or not output.startswith(bytes(token["bytes"]), offset):
-            return f"bytes@{i}"
-        offset += len(token["bytes"])
-    if offset != len(output):
-        return "output_length"
-    return None
+            check(type(p) in (float, int) and math.isfinite(p) and p <= 0, f"logprob@{i}")
+        check(token["logprob"] == score["logprob"], f"logprob@{i}")
+        positions.append(i)
+    check(offset == len(output), "output_length")
+    check(positions, "empty_span")
+    return positions
+
+
+def prefill_positions(event, body, trace):
+    for field in ("tokenizer", "template"):
+        check(isinstance(trace.get(field), str) and trace[field].strip(), f"missing_{field}")
+    prefix = event["prefill"]["prefix"]
+    suffix = event["prefill"]["suffix"]
+    choices = event["response"]["choices"]
+    check(isinstance(choices, list) and len(choices) == 1, "expected_one_choice")
+    insertion = choices[0]["message"]["content"]
+    start = len(prefix.encode())
+    return aligned_positions(
+        prefix + insertion + suffix,
+        body.get("prompt_token_ids"),
+        body.get("prompt_logprobs"),
+        trace.get("tokens"),
+        (start, start + len(insertion.encode())),
+    )
+
+
+def generation_positions(body, trace):
+    choices = body.get("choices")
+    check(isinstance(choices, list) and len(choices) == 1, "expected_one_choice")
+    choice = choices[0]
+    return aligned_positions(
+        choice["message"]["content"],
+        choice.get("token_ids"),
+        (choice.get("logprobs") or {}).get("content"),
+        trace.get("tokens"),
+    )
 
 
 def compare(capture):
@@ -90,9 +121,13 @@ def compare(capture):
         row = dict(run=fingerprint(run), step=step, occurrence=n, status=status, issues=issues)
         rows.append(row)
         if status == "inserted":
-            continue
-        key = body.get("id")
-        row["policy_version"] = "unknown"
+            if "prefill" not in event:
+                continue
+            body = event["prefill"]["response"]
+            status = "prefill"
+        field = "scorer_version" if status == "prefill" else "policy_version"
+        row[field] = "unknown"
+        key = body.get("id") if isinstance(body, dict) else None
         if not isinstance(key, str) or not key.strip():
             issues.append("missing_id")
             continue
@@ -108,23 +143,20 @@ def compare(capture):
         ):
             issues.append("unbound_attempt")
             continue
-        row["policy_version"] = version(body, trace, weights, issues)
-        if status == "ok":
-            choices = body.get("choices")
-            if not isinstance(choices, list) or len(choices) != 1:
-                issues.append("expected_one_choice")
-                continue
-            choice = choices[0]
-            error = compare_tokens(
-                choice["message"]["content"],
-                choice.get("token_ids"),
-                (choice.get("logprobs") or {}).get("content"),
-                trace.get("tokens"),
-            )
-            if error:
-                issues.append(error)
-            else:
-                row["positions"] = list(range(len(trace["tokens"])))
+        row[field] = version(body, trace, weights, issues)
+        if row[field] != "unknown":
+            row["weights_sha256"] = trace["weights_sha256"]
+        try:
+            if status == "prefill":
+                row["prompt_positions"] = prefill_positions(event, body, trace)
+            elif status == "ok":
+                row["positions"] = generation_positions(body, trace)
+        except UnicodeError:
+            issues.append("invalid_utf8")
+        except ValueError as error:
+            issues.append(str(error))
+        except (AttributeError, KeyError, IndexError, TypeError, OverflowError):
+            issues.append("invalid_token_data")
     check(seen and not engine.keys() - seen, "unmatched_engine_records")
     check(any(row["status"] == "ok" for row in rows), "no_generation")
     return rows
