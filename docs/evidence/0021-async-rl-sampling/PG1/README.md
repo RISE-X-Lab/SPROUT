@@ -2,6 +2,10 @@
 
 Use the [PG1 test revision](https://github.com/RISE-X-Lab/SPROUT/tree/7ff7b2ab60d5ff33c88a35ca49000a169628a25e) or its evidence commit. [Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L299) defines the wider C11 case. [Run output](results.txt) records the local checks.
 
+## Check the CI setup
+
+The [setup replay](ci-setup.txt) records the missing imports and the fix. In the [PR checks](https://github.com/RISE-X-Lab/SPROUT/pull/29/checks), open the push run matching the head SHA. Check both server tool versions under “Set up Extension PostgreSQL tests”. In “Test every layer”, search for `PASSED tests/extension/` and compare the individual PG1 cases with the replay. A green job alone cannot establish which tests ran.
+
 ## Start with a disposable database
 
 Run as an ordinary user in a fresh clone. Use a new directory outside the clone for the tools. On Ubuntu 24.04 with the PostgreSQL 16 client libraries, Python 3.12 and venv available, run these commands from the repository root.
