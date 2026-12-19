@@ -1,0 +1,21 @@
+PATH vllm False
+PATH sglang False
+PATH llama-server False
+PATH ollama False
+PATH llama-cli False
+PATH text-generation-launcher False
+PATH nvidia-smi True
+python vllm False
+python sglang False
+python llama_cpp False
+python transformers False
+python torch False
+python mlx_lm False
+python onnxruntime False
+HF present True weights or manifests 7
+ollama present False weights or manifests 0
+llama.cpp present False weights or manifests 0
+models present False weights or manifests 0
+shared present False weights or manifests 0
+project present True weights or manifests 0
+engine process names 0
