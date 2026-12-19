@@ -1,3 +1,4 @@
+import hashlib
 import json
 import select
 import signal
@@ -32,7 +33,7 @@ def records(directory):
 
 
 @contextmanager
-def connect(directory):
+def connect(directory, expected_exit=0):
     with subprocess.Popen(
         [sys.executable, "-I", str(CONSUMER), str(directory)],
         stdin=subprocess.PIPE,
@@ -51,14 +52,20 @@ def connect(directory):
                 child.kill()
                 raise
             print(json.dumps({"disconnect": child.pid, "exit": code}))
-            assert code in (0, -signal.SIGKILL)
+            assert code == expected_exit
             assert child.stdout.read() == ""
+
+
+def content_hash(row):
+    return hashlib.sha256("".join(row["tokens"]).encode()).hexdigest()
 
 
 def exchange(child, message, event):
     print(json.dumps(message), file=child.stdin, flush=True)
     assert select.select([child.stdout], [], [], 5)[0]
     reply = json.loads(child.stdout.readline())
+    if "tokens" in reply.get("record", {}):
+        print(json.dumps({"pid": child.pid, "content_sha256": content_hash(reply["record"])}))
     print(json.dumps({"pid": child.pid, **reply}))
     assert reply["event"] == event
     return reply
@@ -69,12 +76,11 @@ def test_recover_unacknowledged_and_unread(tmp_path, after_commit):
     first = delivery(1, 0)
     unread = delivery(2, 0.75)
     pending = {row["delivery"]: row for row in (first, unread)}
-    with connect(tmp_path) as child:
+    with connect(tmp_path, -signal.SIGKILL) as child:
         assert exchange(child, first, "staged")["record"] == first
         if after_commit:
             exchange(child, "commit", "committed")
         child.kill()
-        assert child.wait(timeout=5) == -signal.SIGKILL
 
     assert records(tmp_path) == ([first] if after_commit else [])
     print(json.dumps({"outstanding": list(pending)}))
@@ -117,3 +123,113 @@ def test_lost_ack_preserves_verifier_outcome(tmp_path, reward):
         assert received["outcome"].get("reward") == verifier["value"]
         assert exchange(child, "ack", "ack") == lost == {"event": "ack", "delivery": "d3"}
     assert records(tmp_path) == [row]
+
+
+def scored_delivery(revision, score):
+    tokens = ["A", " ", "雪", "B"]
+    return {
+        **delivery(1, 0),
+        "revision": revision,
+        "tokens": tokens,
+        "token_ids": [10, 20, 21, 11],
+        "origin": ["generated", "inserted", "inserted", "generated"],
+        "source": ["sampling", "prefill", "prefill", "sampling"],
+        "policy_version": ["v100", None, None, "v101"],
+        "loss_mask": [1, 0, 0, 1],
+        "score": score,
+    }
+
+
+def test_rescore_while_unacknowledged(tmp_path):
+    revisions = {"r1": {"call": "prefill-1", "scorer": "v103", "logprobs": [-0.2, -0.6]}}
+    request = ("study", "s1", "consumer-7", "fast")
+    pinned = {}
+
+    def poll():
+        revision = pinned.setdefault(request, next(reversed(revisions)))
+        row = scored_delivery(revision, revisions[revision])
+        print(json.dumps({"fixture_poll": request, "revision": revision, "delivery": row["delivery"]}))
+        return row
+
+    with connect(tmp_path) as child:
+        first = exchange(child, poll(), "staged")["record"]
+        assert first["revision"] == "r1"
+        assert first["delivery"] == "d1"
+        assert first["score"] == revisions["r1"]
+        assert first["origin"] == ["generated", "inserted", "inserted", "generated"]
+        assert first["policy_version"][1:3] == [None, None]
+        assert first["source"][1:3] == ["prefill", "prefill"]
+        assert first["token_ids"] == [10, 20, 21, 11]
+        assert first["loss_mask"] == [1, 0, 0, 1]
+        assert "".join(first["tokens"]).encode() == "A 雪B".encode()
+        exchange(child, "commit", "committed")
+        assert records(tmp_path) == [first]
+        revisions["r2"] = {"call": "prefill-2", "scorer": "v104", "logprobs": [-0.7, -0.3]}
+        rescored = scored_delivery("r2", revisions["r2"])
+        assert rescored["tokens"] == first["tokens"]
+        assert rescored["token_ids"] == first["token_ids"]
+        print(
+            json.dumps(
+                {
+                    "fixture_rescore": revisions,
+                    "content_sha256": content_hash(rescored),
+                    "outstanding": ["d1"],
+                }
+            )
+        )
+        assert revisions["r2"]["scorer"] != first["score"]["scorer"]
+        assert revisions["r2"]["logprobs"] != first["score"]["logprobs"]
+
+    with connect(tmp_path) as child:
+        redelivery = poll()
+        assert redelivery == first
+        replay = exchange(child, redelivery, "replay")["record"]
+        assert replay == first
+        assert records(tmp_path) == [first]
+        assert exchange(child, "ack", "ack")["delivery"] == "d1"
+    assert records(tmp_path) == [first]
+
+
+def test_reject_changed_replays_without_ack(tmp_path):
+    row = scored_delivery("r1", {"call": "prefill-1", "scorer": "v103", "logprobs": [-0.2, -0.6]})
+    with connect(tmp_path) as child:
+        exchange(child, row, "staged")
+        exchange(child, "commit", "committed")
+    with connect(tmp_path) as child:
+        exchange(child, row, "replay")
+        for field, value in {
+            "delivery": "replacement",
+            "result": "other-result",
+            "revision": "r2",
+            "tokens": ["A", " ", "雨", "B"],
+            "token_ids": [10, 21, 20, 11],
+            "loss_mask": [1, 0, 1, 1],
+            "origin": ["generated"] * 4,
+            "source": ["sampling"] * 4,
+            "policy_version": ["v100"] * 4,
+            "score": {**row["score"], "scorer": "v104"},
+        }.items():
+            print(json.dumps({"fixture_changed": field}))
+            exchange(child, {**row, field: value}, "conflict")
+            exchange(child, "ack", "refused")
+        print(json.dumps({"fixture_changed": "logprobs"}))
+        exchange(child, {**row, "score": {**row["score"], "logprobs": [-0.2, -0.1]}}, "conflict")
+        exchange(child, "ack", "refused")
+        assert records(tmp_path) == [row]
+        exchange(child, row, "replay")
+        assert exchange(child, "ack", "ack")["delivery"] == "d1"
+
+
+def test_distinct_requests_and_consumers_can_each_consume_the_same_result(tmp_path):
+    first = delivery(1, 0)
+    rows = [
+        first,
+        {**first, "delivery": "d2", "request": "another"},
+        {**first, "delivery": "d3", "consumer": "consumer-8"},
+    ]
+    with connect(tmp_path) as child:
+        for row in rows:
+            exchange(child, row, "staged")
+            exchange(child, "commit", "committed")
+            assert exchange(child, "ack", "ack")["delivery"] == row["delivery"]
+    assert records(tmp_path) == rows
