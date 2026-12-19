@@ -196,3 +196,23 @@ def test_pool_limit_rejects_extra_login(socket_dir, enrollments):
         assert service.login(enrollments[WORKER])[0].epoch == 1
     finally:
         owner.close()
+
+
+def test_rotation_waits_for_authorized_work(store, enrollments):
+    from psycopg.errors import LockNotAvailable
+
+    service = Service(store, enrollments)
+    _, token = service.login(enrollments[WORKER])
+
+    def rotate():
+        with store.transaction() as db:
+            db.execute("SET LOCAL lock_timeout = '100ms'")
+            db.execute("UPDATE sessions SET token_hash=NULL WHERE subject='worker-b'")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with service.authorized(token, role="worker", experiment="study"):
+            with pytest.raises(LockNotAvailable):
+                pool.submit(rotate).result(timeout=5)
+    rotate()
+    with pytest.raises(Unauthorized), service.authorized(token, role="worker", experiment="study"):
+        pytest.fail("revoked session admitted")
