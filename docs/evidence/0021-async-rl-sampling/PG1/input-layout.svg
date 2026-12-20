@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="465" viewBox="0 0 768 465" role="img" aria-labelledby="title desc"><title id="title">Inputs for the independent checks</title><desc id="desc">The cases generate credentials and synthetic records. The request keys and digest labels identify three rows across restart.</desc>
+<rect width="768" height="465" fill="#FFFFFF"/>
+<rect x="16" y="14" width="74" height="35" rx="10" fill="#142F47" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="28" y="37" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="white">PG1 / 3</text>
+<text x="104" y="40" font-family="DejaVu Sans, sans-serif" font-size="23" font-weight="700" fill="#142F47">Inputs for the independent checks</text>
+<rect x="16" y="66" width="736" height="74" rx="10" fill="#E2F6EF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="31" y="94" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#08675E">Cases 1–3   /   Sessions</text>
+<text x="31" y="121" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">study  ·  worker-b  ·  worker role  ·  generated credentials  ·  no user data</text>
+<rect x="16" y="155" width="736" height="164" rx="10" fill="#EDF3FA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="31" y="183" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#142F47">Case 4   /   Request keys for pg1 / sampler</text>
+<text x="31" y="213" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#435C70">Request key</text>
+<text x="31" y="241" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">interrupted</text>
+<text x="31" y="267" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">race</text>
+<text x="31" y="293" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">lost-reply</text>
+<text x="210" y="213" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#435C70">Digest</text>
+<text x="210" y="241" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">d1</text>
+<text x="210" y="267" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">d2</text>
+<text x="210" y="293" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">d3</text>
+<text x="335" y="213" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#435C70">Input event</text>
+<text x="335" y="241" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Disconnect, retry</text>
+<text x="335" y="267" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Four callers</text>
+<text x="335" y="293" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Drop reply</text>
+<text x="559" y="213" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#435C70">ID before → after</text>
+<text x="559" y="241" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">2 → 2</text>
+<text x="559" y="267" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">3 → 3</text>
+<text x="559" y="293" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">8 → 8</text>
+<rect x="16" y="339" width="357" height="103" rx="10" fill="#EDF3FA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="30" y="367" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#142F47">Case 5   /   Lease</text>
+<text x="30" y="395" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">pg1 / sampler · key lease · d4</text>
+<text x="30" y="420" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Workers a and b contend for task 1.</text>
+<rect x="389" y="339" width="363" height="103" rx="10" fill="#FFF0E0" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="403" y="367" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#933E1B">Case 6   /   Frozen file</text>
+<text x="403" y="395" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">study · worker-b / 7 and reader / 2</text>
+<text x="403" y="420" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Two synthetic session epochs</text>
+</svg>
