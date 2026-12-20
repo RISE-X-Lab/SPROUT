@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 498" width="720" height="498">
+  <rect x="0" y="0" width="720" height="498" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1" />
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="20" y="24" font-size="13" font-weight="700" fill="#1f2937">1. Rollout Trajectory Context (run = demo)</text>
+    <rect x="20" y="48" width="136" height="84" rx="8" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="1.5" />
+    <text x="30" y="68" font-size="12" font-weight="700" fill="#15803d">Step 3 · Gen</text>
+    <text x="30" y="86" font-size="10.5" fill="#1f2937">policy: v100 · occ=1</text>
+    <text x="30" y="102" font-size="10" fill="#4b5563">tokens: [40, 41] (&quot; A&quot;)</text>
+    <text x="30" y="118" font-size="10" fill="#4b5563">logprobs: [-0.1, -0.2]</text>
+    <path d="M 156 90 L 174 90 L 174 62 L 192 62" fill="none" stroke="#b91c1c" stroke-width="1.4" stroke-dasharray="4 3" />
+    <polygon points="194,62 187,58 187,66" fill="#b91c1c" />
+    <path d="M 156 90 L 174 90 L 174 132 L 192 132" fill="none" stroke="#15803d" stroke-width="1.6" />
+    <polygon points="194,132 187,128 187,136" fill="#15803d" />
+    <rect x="195" y="38" width="168" height="50" rx="8" fill="#b91c1c" fill-opacity="0.08" stroke="#b91c1c" stroke-width="1.4" stroke-dasharray="5 3" />
+    <text x="205" y="56" font-size="11.5" font-weight="700" fill="#b91c1c">Step 4 · occ=1 (503 Fail)</text>
+    <text x="205" y="74" font-size="10" fill="#4b5563">v101 · audit only, no positions</text>
+    <rect x="195" y="98" width="168" height="68" rx="8" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="1.5" />
+    <text x="205" y="116" font-size="11.5" font-weight="700" fill="#15803d">Step 4 · occ=2 (Retry OK)</text>
+    <text x="205" y="134" font-size="10" fill="#1f2937">policy: v101 (weight switch)</text>
+    <text x="205" y="150" font-size="10" fill="#4b5563">tokens [40, 41] · [-0.1, -0.2]</text>
+    <line x1="363" y1="132" x2="391" y2="132" stroke="#1f2937" stroke-width="1.6" />
+    <polygon points="393,132 386,128 386,136" fill="#1f2937" />
+    <rect x="394" y="46" width="164" height="120" rx="8" fill="#b45309" fill-opacity="0.09" stroke="#b45309" stroke-width="1.5" />
+    <text x="404" y="66" font-size="11.5" font-weight="700" fill="#b45309">Step 5 · Inserted (&quot; 好&quot;)</text>
+    <text x="404" y="84" font-size="10" fill="#1f2937">origin: inserted (locked)</text>
+    <text x="404" y="100" font-size="10" fill="#4b5563">policy_version: none</text>
+    <line x1="404" y1="110" x2="548" y2="110" stroke="#b45309" stroke-width="1" stroke-opacity="0.4" />
+    <text x="404" y="126" font-size="10" fill="#4b5563">Default: unscored (0 calls)</text>
+    <text x="404" y="142" font-size="10" fill="#1f2937">Opt-in prefill: scorer=v103</text>
+    <text x="404" y="157" font-size="10" fill="#4b5563">prompt_positions: [1, 2]</text>
+    <line x1="558" y1="90" x2="584" y2="90" stroke="#1f2937" stroke-width="1.6" />
+    <polygon points="586,90 579,86 579,94" fill="#1f2937" />
+    <rect x="587" y="48" width="113" height="84" rx="8" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="1.5" />
+    <text x="597" y="68" font-size="12" font-weight="700" fill="#15803d">Step 8 · Gen</text>
+    <text x="597" y="86" font-size="10.5" fill="#1f2937">policy: v103</text>
+    <text x="597" y="102" font-size="10" fill="#4b5563">tokens [40, 41]</text>
+    <text x="597" y="118" font-size="10" fill="#4b5563">[-0.1, -0.2]</text>
+    <line x1="360" y1="168" x2="360" y2="198" stroke="#1f2937" stroke-width="1.6" />
+    <polygon points="360,200 355,192 365,192" fill="#1f2937" />
+    <rect x="20" y="202" width="680" height="58" rx="10" fill="#1f2937" fill-opacity="0.06" stroke="#1f2937" stroke-width="1.6" />
+    <text x="360" y="224" font-size="13" font-weight="700" fill="#1f2937" text-anchor="middle">2. PR #27 Invariant Gate: engine_probe.py</text>
+    <text x="360" y="245" font-size="10.5" fill="#4b5563" text-anchor="middle">Cross-checks response vs engine truth: weights_sha256 · token IDs/bytes/logprobs · inserted origin</text>
+    <line x1="225" y1="260" x2="225" y2="292" stroke="#15803d" stroke-width="1.8" />
+    <polygon points="225,294 220,286 230,286" fill="#15803d" />
+    <text x="234" y="282" font-size="10.5" font-weight="700" fill="#15803d">exit 0 · Valid</text>
+    <line x1="572" y1="260" x2="572" y2="292" stroke="#b91c1c" stroke-width="1.8" />
+    <polygon points="572,294 567,286 577,286" fill="#b91c1c" />
+    <text x="581" y="282" font-size="10.5" font-weight="700" fill="#b91c1c">exit 1 · Reject</text>
+    <rect x="20" y="296" width="418" height="190" rx="10" fill="#15803d" fill-opacity="0.05" stroke="#15803d" stroke-width="1.5" />
+    <text x="34" y="318" font-size="12.5" font-weight="700" fill="#15803d">3A. Final Shape Delivered to RL Consumer</text>
+    <rect x="34" y="330" width="88" height="44" rx="6" fill="#15803d" fill-opacity="0.14" stroke="#15803d" stroke-width="1.2" />
+    <text x="78" y="348" font-size="10" font-weight="700" fill="#1f2937" text-anchor="middle">Step 3 · v100</text>
+    <text x="78" y="364" font-size="9.5" fill="#15803d" text-anchor="middle">loss_mask = 1</text>
+    <rect x="130" y="330" width="98" height="44" rx="6" fill="#15803d" fill-opacity="0.14" stroke="#15803d" stroke-width="1.2" />
+    <text x="179" y="348" font-size="10" font-weight="700" fill="#1f2937" text-anchor="middle">Step 4(2) · v101</text>
+    <text x="179" y="364" font-size="9.5" fill="#15803d" text-anchor="middle">loss_mask = 1</text>
+    <rect x="236" y="330" width="96" height="44" rx="6" fill="#b45309" fill-opacity="0.15" stroke="#b45309" stroke-width="1.2" />
+    <text x="284" y="348" font-size="10" font-weight="700" fill="#1f2937" text-anchor="middle">Step 5 · insert</text>
+    <text x="284" y="364" font-size="9.5" fill="#b45309" text-anchor="middle">mask = 0 (opt*)</text>
+    <rect x="340" y="330" width="84" height="44" rx="6" fill="#15803d" fill-opacity="0.14" stroke="#15803d" stroke-width="1.2" />
+    <text x="382" y="348" font-size="10" font-weight="700" fill="#1f2937" text-anchor="middle">Step 8 · v103</text>
+    <text x="382" y="364" font-size="9.5" fill="#15803d" text-anchor="middle">loss_mask = 1</text>
+    <text x="34" y="398" font-size="10.5" fill="#1f2937">• Step 4 occ=1 (503) stays in audit log only — excluded from loss</text>
+    <text x="34" y="418" font-size="10.5" fill="#1f2937">• Each generated turn carries verified policy_version + exact logprobs</text>
+    <text x="34" y="438" font-size="10.5" fill="#1f2937">• Inserted span stays in context (mask=0); opt-in prefill adds scorer</text>
+    <text x="42" y="456" font-size="10" fill="#4b5563">version separately — trainer decides whether to unmask valid scores</text>
+    <rect x="452" y="296" width="248" height="190" rx="10" fill="#b91c1c" fill-opacity="0.05" stroke="#b91c1c" stroke-width="1.5" />
+    <text x="466" y="318" font-size="12.5" font-weight="700" fill="#b91c1c">3B. Faults Blocked (Invariants)</text>
+    <text x="466" y="344" font-size="11" font-weight="700" fill="#b91c1c">✗ No body version</text>
+    <text x="478" y="360" font-size="10" fill="#4b5563">→ unknown (missing_version)</text>
+    <text x="466" y="383" font-size="11" font-weight="700" fill="#b91c1c">✗ Engine weight mismatch</text>
+    <text x="478" y="399" font-size="10" fill="#4b5563">→ unknown (weight_conflict)</text>
+    <text x="466" y="422" font-size="11" font-weight="700" fill="#b91c1c">✗ 2 token IDs / 1 logprob</text>
+    <text x="478" y="438" font-size="10" fill="#4b5563">→ length (no zero-padding)</text>
+    <text x="466" y="461" font-size="11" font-weight="700" fill="#b91c1c">✗ Prefill crosses byte edge</text>
+    <text x="478" y="476" font-size="10" fill="#4b5563">→ span@0 (reject score)</text>
+  </g>
+</svg>

@@ -1,0 +1,246 @@
+73346ac7e8f834e02de410bafae944fd38cbb505 · 2026-12-18
+$ python3 -m pytest -q -rs tests/extension/test_engine_probe.py
+..............................                                           [100%]
+30 passed in 0.06s
+exit 0
+
+$ ./gate/run.sh  # ShellCheck 0.12.0 at 73346ac and 81bcc64
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+
+In ops/btrfs_store.sh line 59:
+if ! findmnt -no OPTIONS "$mount_point" | tr , '\n' | grep -qx user_subvol_rm_allowed; then
+                                                      ^-----------------------------^ SC2337 (warning): In pipefail mode, the exit code of grep -q/-m/-L is subject to a race. Use a non-pipe input like '< <(cmd)' or '<<<' instead.
+
+
+In ops/setup_podman.sh line 117:
+        "$BUNDLE/usr/local/bin/podman" --version 2>/dev/null | grep -q " ${VERSION#v}\$"
+                                                               ^-----------------------^ SC2337 (warning): In pipefail mode, the exit code of grep -q/-m/-L is subject to a race. Use a non-pipe input like '< <(cmd)' or '<<<' instead.
+
+
+In ops/setup_podman.sh line 266:
+    rm -rf "$PREFIX/root"
+           ^------------^ SC2115 (warning): Use "${var:?}" to ensure this never expands to /root .
+
+For more information:
+  https://www.shellcheck.net/wiki/SC2115 -- Use "${var:?}" to ensure this nev...
+  https://www.shellcheck.net/wiki/SC2337 -- In pipefail mode, the exit code o...
+gate: FAIL  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 48 source files
+gate: pass  gate/checks/type_hints.py
+exit 1
+
+$ ./gate/run.sh  # ShellCheck 0.9.0
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 48 source files
+gate: pass  gate/checks/type_hints.py
+exit 0
+
+$ python3 ops/contracts/ci_check.py --slot harbor
+
+== harbor ==
+  ok      harbor == 0.22.0
+  ok      harbor.cli.utils exports parse_kwargs
+  ok      harbor.trial.trial.Trial
+  ok      harbor.trial.trial.Trial.create
+  ok      harbor.trial.trial.Trial.run
+  ok      harbor.environments.base.BaseEnvironment
+  ok      harbor.environments.base.BaseEnvironment.start
+  ok      harbor.environments.base.BaseEnvironment.stop
+  ok      harbor.environments.base.BaseEnvironment.exec
+  ok      harbor.environments.base.BaseEnvironment.upload_file
+  ok      harbor.environments.base.BaseEnvironment.upload_dir
+  ok      harbor.environments.base.BaseEnvironment.download_file
+  ok      harbor.environments.base.BaseEnvironment.download_dir
+  ok      harbor.environments.base.BaseEnvironment._apply_network_policy
+  ok      harbor.environments.base.BaseEnvironment.type
+  ok      harbor.environments.base.BaseEnvironment.capabilities
+  ok      harbor.environments.base.BaseEnvironment.resource_capabilities
+  ok      harbor.environments.base.BaseEnvironment.scoped_exec_env
+  ok      harbor.environments.base.BaseEnvironment.with_default_user
+  ok      harbor.environments.base.BaseEnvironment.download_dir_with_exclusions
+  ok      harbor.environments.base.BaseEnvironment._merge_env
+  ok      harbor.environments.base.BaseEnvironment._resolve_user
+  ok      harbor.environments.base.BaseEnvironment._mount_targets
+  ok      harbor.environments.base.BaseEnvironment._ensure_dirs_command
+  ok      harbor.environments.base.BaseEnvironment._upload_environment_dir_after_start
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.name
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.setup
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.install
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.run
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.version
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.extra_env
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK._get_env
+  ok      harbor.agents.installed.openhands_sdk.OpenHandsSDK.populate_context_post_run
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.name
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.setup
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.install
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.run
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.version
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.extra_env
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.model_connection
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.exec_as_agent
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent._get_env
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.populate_context_post_run
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.get_version_command
+  ok      harbor.agents.installed.mini_swe_agent.MiniSweAgent.parse_version
+  ok      harbor.agents.model_connection.ResolvedModelConnection
+  ok      harbor.agents.model_connection.ResolvedModelConnection field provider
+  ok      harbor.agents.model_connection.ResolvedModelConnection field api_key
+  ok      harbor.agents.model_connection.ResolvedModelConnection field base_url
+  ok      harbor.agents.model_connection.ResolvedModelConnection field configured_base_url
+  ok      harbor.agents.model_connection.ResolvedModelConnection field env
+  ok      harbor.models.trial.config.TrialConfig
+  ok      harbor.models.trial.config.TrialConfig.model_validate
+  ok      harbor.models.trial.config.TrialConfig field task
+  ok      harbor.models.trial.config.TrialConfig field trial_name
+  ok      harbor.models.trial.config.TrialConfig field trials_dir
+  ok      harbor.models.trial.config.TrialConfig field timeout_multiplier
+  ok      harbor.models.trial.config.TrialConfig field agent
+  ok      harbor.models.trial.config.TrialConfig field environment
+  ok      harbor.models.trial.config.TrialConfig field job_id
+  ok      harbor.models.trial.config.TaskConfig
+  ok      harbor.models.trial.config.TaskConfig field path
+  ok      harbor.models.trial.config.AgentConfig
+  ok      harbor.models.trial.config.AgentConfig field name
+  ok      harbor.models.trial.config.AgentConfig field import_path
+  ok      harbor.models.trial.config.AgentConfig field model_name
+  ok      harbor.models.trial.config.AgentConfig field kwargs
+  ok      harbor.models.trial.config.AgentConfig field env
+  ok      harbor.models.trial.config.EnvironmentConfig
+  ok      harbor.models.trial.config.EnvironmentConfig field type
+  ok      harbor.models.trial.config.EnvironmentConfig field import_path
+  ok      harbor.models.trial.config.EnvironmentConfig field delete
+  ok      harbor.models.trial.config.EnvironmentConfig field kwargs
+  ok      harbor.models.trial.result.TrialResult
+  ok      harbor.models.trial.result.TrialResult field trial_name
+  ok      harbor.models.trial.result.TrialResult field task_name
+  ok      harbor.models.trial.result.TrialResult field verifier_result
+  ok      harbor.models.trial.result.TrialResult field exception_info
+  ok      harbor.models.trial.result.TrialResult field started_at
+  ok      harbor.models.trial.result.TrialResult field finished_at
+  ok      harbor.models.trial.result.ExceptionInfo
+  ok      harbor.models.trial.result.ExceptionInfo field exception_type
+  ok      harbor.models.trial.result.ExceptionInfo field exception_message
+  ok      harbor.models.verifier.result.VerifierResult
+  ok      harbor.models.verifier.result.VerifierResult field rewards
+  ok      harbor.models.task.task.Task
+  ok      harbor.models.task.paths.TaskPaths
+  ok      harbor.models.task.paths.TaskPaths.has_configured_steps
+  ok      harbor.environments.capabilities.EnvironmentCapabilities
+  ok      harbor.environments.capabilities.EnvironmentCapabilities field disable_internet
+  ok      harbor.environments.capabilities.EnvironmentCapabilities field dynamic_network_policy
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities field cpu_limit
+  ok      harbor.environments.capabilities.EnvironmentResourceCapabilities field memory_limit
+  ok      harbor.models.task.config.VerifierConfig
+  ok      harbor.models.task.config.VerifierConfig field environment_mode
+  ok      harbor.models.task.config.VerifierConfig field environment
+  ok      harbor.models.task.config.VerifierConfig field collect
+
+100 checks, 0 failures, 0 skipped
+exit 0
+
+$ PYTEST_ADDOPTS=-rs python3 -m pytest -q
+sss..................................................................... [  7%]
+.................ss..................................................... [ 15%]
+........................................................................ [ 23%]
+........................................................................ [ 31%]
+........................................................................ [ 39%]
+.........................sssssssssssssssss.............................. [ 47%]
+...............................sssssssss................................ [ 55%]
+........................................................................ [ 63%]
+........................................................................ [ 71%]
+........................................................................ [ 79%]
+...........................................................sssssssssssss [ 87%]
+sssssssss.........................................................s.s.s. [ 95%]
+s.s.s.s.s.s.s.s.s.s.s.s.s...............                                 [100%]
+=============================== warnings summary ===============================
+tests/api/test_resume_errors.py: 12 warnings
+tests/harbor/test_mini_swe_agent.py: 33 warnings
+tests/harbor/test_openhands.py: 31 warnings
+  <venv>/site-packages/harbor/trial/trial.py:848: DeprecationWarning: Task.checksum will be deprecated soon. Use TrialLock.task.digest from the trial lock when you need the task content hash.
+    task_checksum=self.task.checksum,
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] tests/api/test_api_live.py:95: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/api/test_api_live.py:173: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/api/test_api_live.py:244: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/cli/test_export.py:787: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/cli/test_export.py:852: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:213: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:223: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:237: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:247: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:255: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:263: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [2] tests/harbor/test_live.py:271: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:283: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:302: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:313: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:322: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:336: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:377: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:393: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:442: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_live.py:480: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1389: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1441: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1493: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1544: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1631: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1693: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1743: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1786: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/harbor/test_mini_swe_agent.py:1821: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:200: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:210: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:218: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:230: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:241: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:267: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:281: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:291: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:308: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:323: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:342: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:350: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:368: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:381: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:391: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:401: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:418: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:430: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:447: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:462: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:481: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/sprout_sandbox/test_podman_live.py:492: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:130: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:134: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:147: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:158: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:170: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:190: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:201: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:210: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:222: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:234: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:243: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:253: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:267: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:275: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:284: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+SKIPPED [1] tests/support/test_fakes.py:293: needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist: <isolated-store>
+835 passed, 69 skipped, 76 warnings in 356.54s (0:05:56)
+exit 0
