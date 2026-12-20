@@ -1,253 +1,102 @@
-# Reproduce UC-8 consumer recovery with one delivery
+# UC-8 consumer recovery and replay
 
-Your sampling job delivers a result. The consumer stops before the sender sees an acknowledgment (ACK). Should you consume the sample again? Follow `d1` below. **If the saved row matches, acknowledge it without adding a second row.**
+## What Changed
 
-Before #28, Extension had no external consumer test that could show what survived a crash. P5 adds a [test consumer](https://github.com/RISE-X-Lab/SPROUT/blob/6dacb7f8168cea785d4f3e674eb88f303f30d0db/tests/extension/replay_consumer.py) and a [Python driver](https://github.com/RISE-X-Lab/SPROUT/blob/6dacb7f8168cea785d4f3e674eb88f303f30d0db/tests/extension/test_consumer_replay.py). The test driver sends JSON to real child processes and reads back the file they commit. You can run both locally. This PR adds no public CLI or training API.
+A training worker can stop after saving a sample but before the sender receives its acknowledgment (ACK). Should the sender retry? **Resend the original delivery. If it matches the saved row, the consumer repeats the ACK without adding another row.**
 
-- **Version** · Use the reviewed code at `6dacb7f8168cea785d4f3e674eb88f303f30d0db`. This documentation revision leaves both Python files unchanged.
-- **Working directory** · Start at the root of a SPROUT clone containing that commit. Use a fresh Bash session and run all seven blocks in order in that session.
-- **Environment** · Tested on Ubuntu 24.04.4 x86-64 with Python 3.12.3, Git, tar and Python venv support. Step 1 installs pytest 9.2.0 in a temporary directory. Allow package downloads or use a populated pip cache.
-- **Input** · Step 2 creates a synthetic sample with reward zero. Stay in the temporary directory through Step 7. Each new run starts at Step 1.
-- **Safety** · Use one writer. Only the child started by the block receives SIGKILL. No credentials, live data, PostgreSQL service, GPU or model calls are needed.
+Before #28, researchers had no local Extension test that showed which sample survived a process crash. P5 adds a [consumer subprocess](../../../../tests/extension/replay_consumer.py) and [replay tests](../../../../tests/extension/test_consumer_replay.py). The Quick Demo runs the consumer over standard input. It shows whether a fresh process can recognize the delivery after an ACK goes missing. A changed score or mask produces `conflict`, then `refused` if the sender asks for an ACK.
 
-Each block should exit 0. With `set -e` a failing command ends the disposable shell. The two deliberate child exits show `-9`. Stop on an assertion error, a timeout or an unexpected exit. The excerpts below come from a single run on 2026-12-19. They omit long JSON records. PIDs and timings vary. Match a PID to its own connection and exit within a run.
+This revision adds an illustrated guide and independent commands. The consumer stands in for the training process. No public training API, policy filtering or optimizer step runs here.
 
-## Step 1. Prepare an isolated copy
+### Invariants
 
-Extract the two files directly from Git. This leaves your checkout alone and avoids loading the full repository test environment.
+1. **I1 · Commit.** Save the delivery ID and sample together. Ignore staging files on restart.
+2. **I2 · Retry.** Keep one row per experiment, search, consumer, request and accepted result. A matching retry can repeat the ACK.
+3. **I3 · Original record.** Return the saved revision, token content, scores, origins and loss mask on an exact replay.
+4. **I4 · Conflict.** A changed record with the same delivery ID or requested result cannot replace the original or receive an ACK.
 
-```bash
-set -euo pipefail
-unset PYTHONOPTIMIZE PYTHONPATH PYTEST_ADDOPTS
-rev=6dacb7f8168cea785d4f3e674eb88f303f30d0db
-git rev-parse --verify "$rev^{commit}"
-lab=$(mktemp -d)
-git archive "$rev" tests/extension/{replay_consumer,test_consumer_replay}.py |
-  tar -x -C "$lab" --strip-components=2
-cd "$lab"
-python3.12 -m venv env
-source env/bin/activate
-python -m pip install -q --disable-pip-version-check pytest==9.2.0
-python -V
-python -m pytest --version
-mkdir sink
-```
+### Which results survive a crash?
 
-**Expected** · Check the full commit ID before continuing. The Python patch version can vary. Use Python 3.12 and pytest 9.2.0.
+![Before commit retry d1. After commit replay d1. Recover unread d2 in either case.](crash-recovery.svg)
 
-**Observed**
+### Where does the consumer run?
 
-```text
-6dacb7f8168cea785d4f3e674eb88f303f30d0db
-Python 3.12.3
-pytest 9.2.0
-```
+![Target Run Store and trainer around the controlled sender and real local consumer](runstore-to-trainer.svg)
 
-## Step 2. Save the first delivery
+The sender supplies synthetic results. The consumer stores committed rows in a local file. PostgreSQL recovery, engine calls and training remain outside this exercise. Counting one saved row cannot establish one optimizer update.
 
-Act as the sender for consumer `consumer-7`, request `fast`, result `result-1`. Keep the first message in `first.json` for every retry.
+## Quick Demo
+
+Run the block from the SPROUT repository root in Bash on Linux with Python 3.12. No package installation, service, credentials or model calls are needed. Use the checkout containing this guide. The demo reads the synthetic `record` from line 81 of [events.jsonl](events.jsonl). The sender reads the new file directly after both children exit.
+
+![Input d1 has token IDs 10, 20, 21 and 11. The space and 雪 stay masked.](input-layout.svg)
+
+The first child saves `d1`. The sender drops its ACK and sends the same message to a new child. Both children use one fresh temporary directory.
 
 ```bash
-python - <<'PY'
-import json
+python3.12 -I - <<'PY'
+import json, subprocess, sys, tempfile
 from pathlib import Path
-from test_consumer_replay import scored_delivery, content_hash
-d1 = scored_delivery("r1", {"call":"prefill-1", "scorer":"v103", "logprobs":[-0.2,-0.6]})
-Path("first.json").write_text(json.dumps(d1))
-print(d1["delivery"], d1["revision"], d1["score"]["scorer"], d1["loss_mask"])
-print("text", "".join(d1["tokens"]), content_hash(d1))
+
+events = Path("docs/evidence/0021-async-rl-sampling/P5/events.jsonl")
+lines = events.read_text().splitlines()
+d1 = json.loads(lines[80])["record"]
+with tempfile.TemporaryDirectory() as tmp:
+    cmd = [sys.executable, "-I", "tests/extension/replay_consumer.py", tmp]
+    disk = Path(tmp, "consumed.json")
+
+    def send(*messages):
+        data = "".join(json.dumps(m) + "\n" for m in messages)
+        run = subprocess.run(cmd, input=data, text=True, capture_output=True,
+                             timeout=10, check=True)
+        return [json.loads(line) for line in run.stdout.splitlines()]
+
+    sent = send(d1, "commit", "ack")
+    print([x["event"] for x in sent], "drop", sent[-1]["delivery"])
+    retry = send(d1, "ack")
+    row = retry[0]["record"]
+    print(retry[0]["event"], row["delivery"], row["revision"], row["loss_mask"])
+    print(retry[1])
+    rows = json.loads(disk.read_bytes())
+    print("saved IDs", [r["delivery"] for r in rows])
+    assert rows == [d1] and row == d1 and retry[1] == sent[-1]
+    assert retry[0]["event"] == "replay" and retry[1]["event"] == "ack"
 PY
 ```
 
-**Expected** · Expect delivery `d1`, score revision `r1` and scorer `v103`. The four mask entries correspond to A, a space, 雪 and B. A zero excludes that token from loss. The two inserted tokens stay masked. The SHA-256 digest covers only UTF-8 text. Compare scores and mask separately.
-
-**Observed**
+**Observed output** · Exit 0 on Ubuntu 24.04.4 with Python 3.12.3. The `<-- new:` notes are annotations. The command prints selected fields. ID means identifier. Here `d1` identifies the delivery and `r1` identifies its score revision.
 
 ```text
-d1 r1 v103 [1, 0, 0, 1]
-text A 雪B 21afd5dccbd86687006d673858e379e5a1c9b239f5928894871f169d594e53fd
+['staged', 'committed', 'ack'] drop d1  <-- new: commit before the sender loses the ACK
+replay d1 r1 [1, 0, 0, 1]  <-- new: retry returns the original revision and mask
+{'event': 'ack', 'delivery': 'd1'}  <-- new: the second child repeats the ACK
+saved IDs ['d1']  <-- new: one row remains after two transfers
 ```
 
-## Step 3. Kill the consumer before commit
+Look for `replay` on the second transfer and only one `d1` in the saved IDs. A second commit or a duplicate row fails this check. The two zeros in the mask keep the inserted space and 雪 out of the loss. The sender supplies that mask.
 
-Send the sample. Wait for the child to stage the write, then kill it before sending the commit command.
+## Verification
 
-```bash
-python - <<'PY'
-import json, signal
-from pathlib import Path
-from test_consumer_replay import connect, exchange, records
-sink = Path("sink")
-d1 = json.loads(Path("first.json").read_text())
-with connect(sink, -signal.SIGKILL) as child:
-    reply = exchange(child, d1, "staged")
-    assert reply["record"] == d1
-    print(reply["event"], reply["record"]["delivery"])
-    child.kill()
-assert records(sink) == []
-PY
-```
+[Reproduce each case independently](verification.md). Every row links to one command with its own inputs, expected behavior, captured output and interpretation.
 
-**Expected** · Expect `staged d1`, exit `-9` and an empty disk read. A staging file can survive. Only rows in `sink/consumed.json` count, so it is safe to send the original message again.
+| Case | Invariant | Observed signal |
+| --- | --- | --- |
+| [1. Normal delivery](verification.md#case-1-normal-delivery) | I1 | One saved d1 |
+| [2. Crash before commit](verification.md#case-2-crash-before-commit) | I1 | Empty, then d1 before d2 |
+| [3. Crash after commit](verification.md#case-3-crash-after-commit) | I1, I2 | Replay d1, recover d2 |
+| [4. Lost acknowledgment](verification.md#case-4-lost-acknowledgment) | I2 | Same ACK, one row |
+| [5. Rescore before reconnect](verification.md#case-5-rescore-before-reconnect) | I3 | r1 survives r2 |
+| [6. Score conflict](verification.md#case-6-score-conflict) | I4 | Conflict, ACK refused |
+| [7. Mask conflict](verification.md#case-7-mask-conflict) | I4 | Conflict, ACK refused |
+| [8. Replacement delivery ID](verification.md#case-8-replacement-delivery-id) | I4 | Conflict, ACK refused |
+| [9. Separate consumers and requests](verification.md#case-9-separate-consumers-and-requests) | I2 | Three distinct rows |
+| [10. Missing and zero rewards](verification.md#case-10-missing-and-zero-rewards) | I1, I2 | Absent stays absent |
 
-**Observed**
+## Progress
 
-```text
-{"connect": 3905453}
-{"pid": 3905453, "content_sha256": "21afd5dccbd86687006d673858e379e5a1c9b239f5928894871f169d594e53fd"}
-staged d1
-{"disconnect": 3905453, "exit": -9}
-{"disk": []}
-```
+- [x] Reproduce crashes before and after commit, lost and repeated ACKs, unread results and distinct consumer requests.
+- [x] Compare replay with the first delivery after a controlled rescore. Reject changed scores, masks and replacement IDs.
+- [x] Run all ten isolated commands and the Quick Demo. The [original event log](events.jsonl) and [earlier check output](checks.txt) document the earlier test run.
+- [ ] Live validation still needs the PostgreSQL Run Store, actual engine and verifier records, costs and a participating trainer. The controlled sender pins the first revision in Case 5. Production replay remains unverified.
 
-## Step 4. Retry, commit, rescore and kill before ACK
-
-Restart against the same directory. After the child commits, simulate a new score for the same text. Save it separately and kill the child before it acknowledges anything.
-
-```bash
-python - <<'PY'
-import json, signal
-from pathlib import Path
-from test_consumer_replay import connect, exchange, records, scored_delivery, content_hash
-sink = Path("sink")
-d1 = json.loads(Path("first.json").read_text())
-with connect(sink, -signal.SIGKILL) as child:
-    exchange(child, d1, "staged")
-    exchange(child, "commit", "committed")
-    r2 = scored_delivery("r2", {"call":"prefill-2", "scorer":"v104", "logprobs":[-0.7,-0.3]})
-    assert r2["tokens"] == d1["tokens"]
-    Path("rescore.json").write_text(json.dumps(r2))
-    print("unacked", r2["delivery"], r2["revision"], r2["score"], content_hash(r2))
-    child.kill()
-rows = records(sink)
-assert rows == [d1]
-print("committed IDs", [row["delivery"] for row in rows])
-PY
-```
-
-**Expected** · Expect one committed ID after exit `-9`. The simulated revision `r2` has scorer `v104` and different scores. Its text digest must equal Step 2. The sender still lacks an ACK for `d1`.
-
-**Observed**
-
-```text
-{"connect": 3905536}
-{"pid": 3905536, "content_sha256": "21afd5dccbd86687006d673858e379e5a1c9b239f5928894871f169d594e53fd"}
-{"pid": 3905536, "event": "committed", "delivery": "d1"}
-unacked d1 r2 {'call': 'prefill-2', 'scorer': 'v104', 'logprobs': [-0.7, -0.3]} 21afd5dccbd86687006d673858e379e5a1c9b239f5928894871f169d594e53fd
-{"disconnect": 3905536, "exit": -9}
-committed IDs ['d1']
-```
-
-## Step 5. Reconnect and lose the first ACK
-
-Resend the original message. Compare the entire reply and the disk row before requesting an ACK. Discard that ACK to simulate a lost reply.
-
-```bash
-python - <<'PY'
-import json
-from pathlib import Path
-from test_consumer_replay import connect, exchange, records, content_hash
-sink = Path("sink")
-d1 = json.loads(Path("first.json").read_text())
-with connect(sink) as child:
-    reply = exchange(child, d1, "replay")
-    row = reply["record"]
-    assert row == d1 and records(sink) == [d1]
-    print(reply["event"], "before ACK", row["delivery"], row["revision"], row["score"]["scorer"],
-          row["score"]["logprobs"], row["loss_mask"], content_hash(row))
-    ack = exchange(child, "ack", "ack")
-    print("dropped ACK", ack["delivery"])
-PY
-```
-
-**Expected** · Expect `replay` with `d1/r1/v103`, scores `[-0.2, -0.6]`, the Step 2 mask and the same digest. The sender keeps the first revision by resending `first.json`. The child loads the committed row and returns it only on an exact match. It never selects the latest score.
-
-**Observed**
-
-```text
-{"connect": 3905550}
-{"pid": 3905550, "content_sha256": "21afd5dccbd86687006d673858e379e5a1c9b239f5928894871f169d594e53fd"}
-replay before ACK d1 r1 v103 [-0.2, -0.6] [1, 0, 0, 1] 21afd5dccbd86687006d673858e379e5a1c9b239f5928894871f169d594e53fd
-{"pid": 3905550, "event": "ack", "delivery": "d1"}
-dropped ACK d1
-{"disconnect": 3905550, "exit": 0}
-```
-
-## Step 6. Reject changed data, then acknowledge the original twice
-
-Try to substitute the new score for the outstanding delivery. Next change only one mask entry. Finally send the original message and repeat its ACK.
-
-```bash
-python - <<'PY'
-import json
-from pathlib import Path
-from test_consumer_replay import connect, exchange, records
-sink = Path("sink")
-d1 = json.loads(Path("first.json").read_text())
-r2 = json.loads(Path("rescore.json").read_text())
-with connect(sink) as child:
-    for bad in [r2, {**d1, "loss_mask":[1,0,1,1]}]:
-        print("try", bad["revision"], bad["loss_mask"])
-        exchange(child, bad, "conflict")
-        exchange(child, "ack", "refused")
-        rows = records(sink)
-        assert rows == [d1]
-        print("unchanged", len(rows), rows[0]["delivery"], rows[0]["revision"])
-    assert exchange(child, d1, "replay")["record"] == d1
-    for _ in range(2):
-        assert exchange(child, "ack", "ack")["delivery"] == "d1"
-rows = records(sink)
-assert rows == [d1]
-print("final", len(rows), rows[0]["delivery"], rows[0]["revision"], rows[0]["loss_mask"])
-PY
-```
-
-**Expected** · Each altered message must produce `conflict`, then `refused` on the ACK request. The consumer clears permission to acknowledge and leaves the saved row alone. Both ACKs for the original must name `d1`. The final count must be 1.
-
-**Observed**
-
-```text
-{"connect": 3905559}
-try r2 [1, 0, 0, 1]
-{"pid": 3905559, "event": "conflict"}
-{"pid": 3905559, "event": "refused"}
-unchanged 1 d1 r1
-try r1 [1, 0, 1, 1]
-{"pid": 3905559, "event": "conflict"}
-{"pid": 3905559, "event": "refused"}
-unchanged 1 d1 r1
-{"pid": 3905559, "content_sha256": "21afd5dccbd86687006d673858e379e5a1c9b239f5928894871f169d594e53fd"}
-{"pid": 3905559, "event": "ack", "delivery": "d1"}
-{"pid": 3905559, "event": "ack", "delivery": "d1"}
-{"disconnect": 3905559, "exit": 0}
-final 1 d1 r1 [1, 0, 0, 1]
-```
-
-## Step 7. Check unread results and reward handling
-
-Run the eight repository cases in the isolated copy. Each test uses its own temporary directory. These cases include an unread second result, a dropped ACK with nonzero, zero or absent reward, 11 conflicting replays and separate requests or consumers.
-
-```bash
-python -m pytest -q -rs test_consumer_replay.py
-```
-
-**Expected** · Require eight passes and zero skips. A failure or an empty selection leaves the check open. The time below is specific to this run.
-
-**Observed**
-
-```text
-........                                                                 [100%]
-8 passed in 0.33s
-```
-
-## What the record proves
-
-For this consumer, request and result, the disk count went **0 → 1 → 1**. The child saved the delivery ID and sample together by replacing one file. The driver checked the full list against `[d1]` after restart and after both conflicts. One dropped ACK and two later ACKs still left one row. A second row, a changed mask or an ACK for a conflicting message would fail the demonstration.
-
-The process exits and disk reads are real. The sender, verifier values, delivery order, score revisions and lost ACK are controlled inputs. The fixture pins the original input here. Production recovery still needs a test against the real Run Store. Live PostgreSQL concurrency, leases, cursor recovery, real verifier and cost reconciliation, engine weights, token alignment, billing and trainer integration remain open. No optimizer ran. One saved row cannot establish exactly one optimizer update.
-
-## Earlier evidence
-
-[Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) retains [C10](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md#L116) and adds C11 and C17. The [151 events](https://github.com/RISE-X-Lab/SPROUT/blob/6dacb7f8168cea785d4f3e674eb88f303f30d0db/docs/evidence/0021-async-rl-sampling/P5/events.jsonl) and [check output](https://github.com/RISE-X-Lab/SPROUT/blob/6dacb7f8168cea785d4f3e674eb88f303f30d0db/docs/evidence/0021-async-rl-sampling/P5/checks.txt) came from the separate tests at [d62f6ae](https://github.com/RISE-X-Lab/SPROUT/tree/d62f6aec76d5591047dafafbc4066bd52ae24ec5). Group those records by case before comparing IDs. The lost ACK test uses `d3` and the rescore test uses `d1`. Those logs do not form the continuous run above.
-
-The earlier full suite passed 813 tests, skipped 69 live btrfs cases and reported 76 Harbor deprecation warnings. All 100 Harbor contract checks passed. All seven gates passed with Ubuntu ShellCheck 0.9.0. ShellCheck 0.12.0 reported the same warnings on the Extension base and the P5 code.
+[Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) extends [ADR-0019 C10](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md#L116) with C11 and C17 for UC-8.
