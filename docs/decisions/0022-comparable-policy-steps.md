@@ -1,37 +1,39 @@
 # ADR-0022: Let trainers reject stale rollouts using comparable policy steps
 
-Status: Proposed · Stage: draft · Date: 2026-12-19
+Status: Proposed · Stage: spec · Date: 2026-12-19
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
 
-**Change.** A trainer could compare the oldest contributing policy with its current step before training. Approval would supersede ADR-0021 to extend its UC-8 delivery contract.
+**Change.** Approval would supersede ADR-0021 to let trainers reject stale rollouts before queueing them.
 
 **What changes vs. today**
 
 | Stays | Moves out | Dropped | New |
 | --- | --- | --- | --- |
-| Trainer owns lag policy. Extension preserves labels, digests, history and costs. | None | None | Comparable steps, rollout summary and an acknowledgment for discarded rollouts |
+| Trainer controls lag and unknowns. Costs and history survive. | None | None | Comparable steps, frozen summaries and drop receipts |
 
 **Decisions**
 
+The Engineer proposes the following UC-8 choices. PM review of D5 and D6 is pending. At step 110, a rollout from steps 100, 101 and 103 lags by 10. Limits of 8 and 9 reject it. A limit of 10 passes the age check.
+
 - D1 [DECIDE] Extend UC-8? (EM)
-  Options: steps only / include summaries and drop receipts / defer · Recommended: include steps, summaries and drop receipts · Revert cost: maintain replay compatibility · Gives up: a smaller change.
+  Options: steps only / steps, summaries and receipts / defer · Recommended: all three · Revert cost: support existing receipts · Gives up: smaller scope.
 - D2 [CONFIRM] Mengyang Liu said 「我觉得差不多，可能有一点就是说 policy version应该是可比的，就是说我在训练端拿到一个rollout 我需要能控制说这个rollout 如果太stale了我就不要了」. The request concerns trainer control. The details below remain proposals.
 - D3 [DECIDE] How should trainers compare weights? (Cindy, PM, EM)
-  Options: explicit training sequence and integer step / labels alone · Recommended: require trusted sampling evidence, keep missing or conflicting steps null and never parse labels · Revert cost: revisit stored provenance · Gives up: coverage for labels without evidence.
-- D4 [DECIDE] Which tokens count? (PM)
-  Options: summarize contributing generated tokens / let each trainer aggregate · Recommended: summarize contributing generation including inherited tokens. Exclude failures and every insertion, even scored ones · Revert cost: version summaries · Gives up: reusing one summary across masks.
-- D5 [DECIDE] How should trainers handle incomparable data? (EM)
-  Options: expose reasons / reject centrally · Recommended: flag mixed sequences, resets, gaps and empty inputs. Let trainers handle unknowns and future steps · Revert cost: revise readers · Gives up: uniform filtering.
-- D6 [DECIDE] How should a trainer finish a stale delivery? (Cindy, PM)
-  Options: explicit drop acknowledgment / local discard only · Recommended: record `ACK(dropped_stale)` per consumer and delivery · Revert cost: retain terminal records · Gives up: stateless discard.
-- D7 [DECIDE] Assumption: can real weight records and consumer commits support this contract? (EM)
-  Options: prototype first / assume support · Recommended: prototype first · Revert cost: revise unsupported fields · Gives up: earlier commitment.
-- D8 [FYI] Server prefiltering, engine changes and training loops stay outside this draft. No execution or spending is authorized.
+  Options: verified sequence and integer step / labels alone · Recommended: bind steps to actual loads. Never parse labels · Revert cost: revisit provenance · Gives up: coverage without evidence.
+- D4 [DECIDE] Who summarizes the selected tokens? (PM)
+  Options: Extension / each trainer · Recommended: freeze a summary of contributing generated tokens, including inherited positions. Exclude failures and all insertions · Revert cost: version summaries · Gives up: reuse across masks.
+- D5 [DECIDE] Show incomplete bounds? (EM)
+  Options: diagnostic bounds / hide them / separate sequences · Recommended: show reasons. Measure age only for complete, nonempty, same-sequence inputs without future steps · Revert cost: revise readers · Gives up: simpler displays.
+- D6 [DECIDE] How should trainers close stale deliveries? (Cindy, PM)
+  Options: explicit drop receipt / local discard · Recommended: use `ACK(dropped_stale)` per consumer and delivery for proven staleness. PM must clarify rejection without measurable lag · Revert cost: retain terminal history · Gives up: stateless discard.
+- D7 [DECIDE] Assumption: can checkpoint records and consumer commits support this contract? (EM)
+  Options: prototype first / assume support · Recommended: verify both first · Revert cost: revise identities and queues · Gives up: earlier commitment.
+- D8 [FYI] No server prefiltering, engine changes, automatic scoring or training loop. No execution or spending authorized.
 
 ---
-<!-- audience: agent | role: evidence | verified-at: 81bcc6480f3334a5937fc3e1c2a22c806893273a -->
+<!-- audience: agent | role: evidence | verified-at: 52fc990dfe3464beae04a9dddde1a9f004956340 -->
 ## Evidence (checker agent; reviewer can skip)
 
 ### Request and product input
@@ -52,11 +54,12 @@ Status: Proposed · Stage: draft · Date: 2026-12-19
 
 ### What the existing records establish
 
-- E4 → D1: [Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L18-L36) governs until superseded. Retain all unchanged decisions and [C1 through C22](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L272-L316) by reference. C12 records actual versions. D7 leaves lag to the trainer. C10 and C11 cover durable consumption. This draft adds ordering evidence and distinguishes a terminal discard from training.
-- E5 → D1: At [Extension 81bcc64](https://github.com/RISE-X-Lab/SPROUT/tree/81bcc6480f3334a5937fc3e1c2a22c806893273a), `sprout_ext/service.py:164-175` handles `/v1/session` and rejects other paths. `src/sprout/_run/export.py:121-158` loads the inclusive parent prefix and projects raw events. The local step locates a turn. It does not measure training progress. There is no trainer delivery route in that service.
+- E4 → D1: [Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L18-L36) governs until superseded. Retain all unchanged decisions and [C1 through C22](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L272-L316) by reference. C12 records actual versions. D7 leaves lag to the trainer. C10 and C11 cover durable consumption. This proposal adds ordering evidence and distinguishes a terminal discard from training.
+- E5 → D1: At the draft baseline [Extension 81bcc64](https://github.com/RISE-X-Lab/SPROUT/tree/81bcc6480f3334a5937fc3e1c2a22c806893273a), `sprout_ext/service.py:164-175` handles `/v1/session` and rejects other paths. `src/sprout/_run/export.py:121-158` loads the inclusive parent prefix and projects raw events. The local step locates a turn. It does not measure training progress. There is no trainer delivery route in that service.
+  At [Extension 52fc990d](https://github.com/RISE-X-Lab/SPROUT/blob/52fc990dfe3464beae04a9dddde1a9f004956340/sprout_ext/service.py#L137-L179), the same session route and [SQLite store](https://github.com/RISE-X-Lab/SPROUT/blob/52fc990dfe3464beae04a9dddde1a9f004956340/sprout_ext/store.py#L18-L63) remain. Role and experiment checks alone cannot bind a reader to a search and consumer. The [gateway](https://github.com/RISE-X-Lab/SPROUT/blob/52fc990dfe3464beae04a9dddde1a9f004956340/src/sprout/gateway/server.py#L458-L481) writes the reply before recording the raw event. A disconnect can interrupt that sequence. Use ADR-0021's metered capture before relay and preserve the [core export](https://github.com/RISE-X-Lab/SPROUT/blob/52fc990dfe3464beae04a9dddde1a9f004956340/src/sprout/_run/export.py#L121-L160). The offline comparator below is also present at this revision.
 - E6 → D3: The [P4 offline comparator](https://github.com/RISE-X-Lab/SPROUT/blob/87083917b2b202c8a944dc61b5e2a78fca86b834/tests/extension/engine_probe.py#L20-L31) checks a label against a weight digest and returns `unknown` on failure. [Lines 114–153](https://github.com/RISE-X-Lab/SPROUT/blob/87083917b2b202c8a944dc61b5e2a78fca86b834/tests/extension/engine_probe.py#L114-L153) track occurrence, request and scorer separately. The [synthetic 503 example](https://github.com/RISE-X-Lab/SPROUT/blob/87083917b2b202c8a944dc61b5e2a78fca86b834/docs/evidence/0021-async-rl-sampling/P4/verification.md#L14-L38) has `v101` on both attempts and generated positions only on success. Neither the digest nor the label supplies a verified training step.
 - E7 → D6: The [P5 test consumer](https://github.com/RISE-X-Lab/SPROUT/blob/03e7e3f4b041b1fc1f5aa4b8578eb296221d5a48/tests/extension/replay_consumer.py#L9-L56) stores records in a single-writer file, detects changed replays and emits a generic ACK. [Lost ACK coverage](https://github.com/RISE-X-Lab/SPROUT/blob/03e7e3f4b041b1fc1f5aa4b8578eb296221d5a48/tests/extension/test_consumer_replay.py#L107-L125) replays a committed consumption. [Separate consumers](https://github.com/RISE-X-Lab/SPROUT/blob/03e7e3f4b041b1fc1f5aa4b8578eb296221d5a48/tests/extension/test_consumer_replay.py#L223-L235) have distinct deliveries. Neither check proves that a server remembers a stale rejection.
-- E8 → D7: [PG1 transaction handling](https://github.com/RISE-X-Lab/SPROUT/blob/68e00e04e3f6dd635bf21bf209bd6a73330b3907/sprout_ext/store.py#L77-L95) uses a pooled transaction. [The storage prototype](https://github.com/RISE-X-Lab/SPROUT/blob/68e00e04e3f6dd635bf21bf209bd6a73330b3907/tests/extension/test_continuous.py#L1-L32) creates a requests table inside a test. P4, P5 and PG1 are separate source snapshots. No integrated run, live step evidence or drop receipt is claimed here.
+- E8 → D7: [PG1 transaction handling](https://github.com/RISE-X-Lab/SPROUT/blob/68e00e04e3f6dd635bf21bf209bd6a73330b3907/sprout_ext/store.py#L77-L95) uses a pooled transaction. [The storage prototype](https://github.com/RISE-X-Lab/SPROUT/blob/68e00e04e3f6dd635bf21bf209bd6a73330b3907/tests/extension/test_continuous.py#L1-L32) creates a requests table inside a test. The cited P4, P5 and PG1 snapshots are prototype evidence only. The cited P5 files match a4feaf1, and the cited PG1 files match 59e4e89. No integrated run, live step evidence or server drop receipt is claimed.
 
 ### EM assessment
 
@@ -64,49 +67,113 @@ Status: Proposed · Stage: draft · Date: 2026-12-19
 2. **Boundaries (D1, D8).** Limit the addition to Extension provenance, a mask-specific summary, and per-consumer disposition. Preserve the core export, PostgreSQL choice, C21 and C22 gates, reward fidelity and spending controls. Exclude a new scheduler, a training loop, server thresholds, automatic scoring and engine modifications.
 3. **Contract change (D3, D6).** Extend the Extension record and acknowledgment described in [ADR-0021's replay rules](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L223). Keep generic consumption distinct from a drop. Never reinterpret an old acknowledgment or rewrite an outstanding payload. Legacy labels alone yield no numeric step.
 4. **Simplicity (D4–D7).** Reuse the per-call evidence, frozen delivery mask and PostgreSQL transaction boundary. No second queue or backend is proposed. Per-call fields alone are a smaller first slice. They leave every consumer to reconstruct lineage, mask and retry rules, and cannot close a dropped delivery.
-5. **Incremental estimate (EM, D1).** Allow 4 to 8 engineering days including review and ordinary corrections. This assumes eight slices of 0.5 to 1 day each, on top of working ADR-0021 delivery and with access to existing weight records and one durable consumer. The baseline lacks the delivery route (E5). This estimate excludes building that route, new engine capabilities, environment setup and approval waits. Revisit it if the evidence binding or consumer contract fails.
+5. **Incremental effort (D1).** The Engineer retains EM's 4 to 8 engineering days after the ADR-0021 prerequisites. E21–E23 detail the eight slices and when to re-estimate.
 
-| Slice | Proposed observable result | Basis |
+### Engineer proposal for UC-8
+
+- E9 → D1: The Engineer's 2026-12-19 handoff and *UC-8 review of comparable policy steps* (SPEC.md, SHA-256 `b70fdfd60944f0d73371424993ef7324cc982a312cc64aa4e32a51cbb57e99d0`) address [the draft at a4b5315](https://github.com/RISE-X-Lab/SPROUT/blob/a4b5315aeb2c71f6e4a8823e836293ef62738335/docs/decisions/0022-comparable-policy-steps.md). The behavior, options, effort and checks below are proposals. No new endpoint or runtime result is claimed.
+
+| Researcher action | Before | Proposed behavior |
 | --- | --- | --- |
-| 1 | Correlate a real weight switch with sequence and step or document the missing source. | E6, C23 |
-| 2 | Distinguish verified generation, unknown evidence and scorer steps across retries. | E6, C23 |
-| 3 | Reconstruct the generated token set across a fork, masking and rescoring. | E5, C24 |
-| 4 | Check summary bounds, gaps and incompatible sequences at the trainer. | C25, C26 |
-| 5 | Demonstrate threshold decisions and durable local discard before ACK. | E7, C27 |
-| 6 | Verify the server's terminal record and duplicate or conflicting requests. | E8, C28 |
-| 7 | Interrupt both sides of the ACK boundary and compare independent consumers and ledger entries. | E7, C29, C30 |
-| 8 | Reproduce the integrated cases independently and review researcher evidence. | C31 |
+| B1 · Sample across weight updates | A turn index locates an event. A version label alone gives no distance in training steps. | Inspect the actual training steps, the oldest and newest contributing steps and reasons comparison is unsafe. Count inherited generation once under the effective mask. Keep scorer steps separate. |
+| B2 · Reconnect after a discard | The inspected service exposes no trainer delivery or drop receipt. | Persist the decision before acknowledging. A lost request permits the same delivery to replay. A lost reply after server commit causes no redelivery. A's discard leaves B's consumption, the trajectory, reward and costs intact. |
 
-### Proposed delivery behavior
+### PM review needed for D5 and D6
 
-- E9 → D3: For each generated turn, bind the actual inference to a trusted training sequence, training step and weight digest. Carry `policy_step: int | null` per attempt. A verified zero remains zero. Preserve the original `policy_version` and available `weights_sha256`. A step may repeat across calls. Arrival order, turn number, requested label and digits in a name are never evidence. Keep a reason for missing or conflicting data. A separate prefill operation has only its own `scorer_step: int | null`. Never copy it into `policy_step`.
-- E10 → D4: Freeze the token selection with the delivery. Include each successful generated position selected for training once, including the inherited prefix through the fork. Use the steps of the calls that produced those positions. Compute `min_policy_step` and `max_policy_step` over known comparable values. Set `has_unknown_policy` when any selected generated position lacks reliable evidence. Treat partial bounds as incomplete. If a trainer changes its mask locally, it must recompute from the selected positions before using the summary.
-- E11 → D5: The cases below are EM recommendations for review. The trainer supplies its current step and sequence. Subtract steps only within a shared training sequence. No universal threshold or unknown-data action is implied.
+- E10 → D5: The Engineer raised this question in the handoff (see also SPEC line 61). 「无可测滞后时，训练端按未知策略拒绝能否用 dropped_stale 关闭？建议仅用于已证实过期，未知拒绝不冒充已关闭。」 PM confirmed trainer control in E3. Whether an explicit local rejection without measurable lag may use `dropped_stale` with a reason remains open.
+- E11 → D6: The Engineer recommends reserving that receipt for proven staleness. A hold has no ACK or training entry. Record a local unknown-policy rejection with its actual reason and no fabricated lag. C25 makes no assertion of server closure for that rejection. This proposal adds no other terminal outcome.
 
-| Open case | Proposed treatment | Alternative and cost |
+### Options and tradeoffs
+
+Engineer assessment, lines 21–32. The owner column identifies the source of each choice.
+
+| Decision and owner | Recommendation | Alternative, sacrifice and reversal |
 | --- | --- | --- |
-| Different models or training sequences | Require explicit proof of a shared sequence. Otherwise report incomparable and suppress combined bounds. | Per-sequence summaries require multiple trainer reference points. |
-| Counter reset | Start a distinct sequence unless continuity is proven. | An explicit mapping needs evidence across the reset. |
-| Missing or conflicting provenance | Use `null` for the affected step and surface the reason. Let the trainer choose whether to hold or reject. | Suppress even partial bounds to prevent misuse, losing diagnostics. |
-| Any step ahead of the trainer | Compare the maximum to the current step first. Report a future step and let the trainer decide. | Wait for the trainer to catch up, adding delay. |
-| No contributing generation | Propose null bounds, `has_unknown_policy=false` and an explicit empty indication. Do not classify as fresh. | Reject the request, losing access to context-only samples. |
+| D1, EM | Include per-attempt facts, a frozen summary and an explicit drop receipt. | Fields alone reduce initial work but leave each trainer to reconstruct lineage and leave drops outstanding. Deferral preserves today's gap. Removing receipts later requires reading existing terminal records. |
+| D3, Cindy, PM and EM | Bind actual weights to one explicit sequence and integer step. | Labels identify versions at best. Parsing them violates PM's boundary. Accept lower coverage and preserve raw evidence for later review. Never backfill a frozen delivery. |
+| D4, PM | Compute once for the delivered selection. | Per-trainer aggregation supports custom masks at the cost of repeated lineage logic. A changed mask needs recomputation. Changing the definition later requires a new summary version. |
+| D5, EM | Show incomplete bounds for diagnosis, with reasons and an explicit completeness check. | Hiding all incomplete bounds reduces accidental use but loses useful known extrema. Per-sequence results need several reference steps. Changing representation affects readers. |
+| D6, Cindy and PM | Extend the existing ACK with a terminal drop for one delivery. | Local deletion saves server state but leaves replay open. A generic consume distorts audit counts. Retain terminal history through any rollback. |
+| D7, EM | Verify existing checkpoint records and the independent consumer's commit boundary first, after authorization. | Assuming both saves an initial probe and risks rework of stored identities and queues. Return missing capabilities for review. |
 
-- E12 → D6: Keep the experiment, search, consumer, request, accepted result and delivery ID from ADR-0021. The trainer would durably store its decision and delivery ID before sending the ACK. Record the summary, reference step, threshold and reason for audit. The service would commit one terminal disposition for that consumer and delivery. A drop closes delivery without counting a training consumption. Repeating the same ACK returns the recorded disposition. A conflicting disposition must not reverse it. If transport keeps failing, surface the pending decision instead of requeuing it for training or retrying in a tight loop. Preserve the original payload, mask, score revision, reward, audit trail and costs. No exactly-once optimizer guarantee follows.
+### B1 · Evidence and age calculation
+
+- E12 → D3: Keep run, journal sequence, turn, occurrence, attempt, unique call, provider request, outcome, raw `policy_version`, available `weights_sha256`, usage and token evidence. Match the exact attempt to the serving trace and loaded checkpoint. Require an authoritative training record linking that load to the model, digest, sequence and step. Identical weights can recur at different steps.
+- E13 → D3: Use the authoritative response body first. C22 gates a single authenticated header. Never infer a step from a label, client header, requested model, turn, submission time or arrival order. Accept nonnegative integers, including zero and repeats. Reject booleans, floats and strings. Missing evidence, collisions, ambiguous loads and conflicting mappings yield `policy_step=null` with reasons. Quarantine conflicts. A known label can lack a step. Preserve `unknown` for an absent version.
+- E14 → D4: Require ADR-0021 eligibility first. Check history, cancellation, requested scores, context, tokenizer, template, token order, byte boundaries and half-open spans. Block gaps, duplicates or ambiguous alignment. For aligned positions, a missing step instead affects comparability. Preserve failed calls and holds. A successful retry can use new weights. Prefill has its own call, revision, scorer version, digest, sequence and nullable `scorer_step`.
+- E15 → D4: Follow the inclusive parent prefix and child suffix. Count each original run, generating call and token offset once. Select successful `generated` positions with loss enabled. Exclude failures, context, masked tokens and all insertions, even scored ones enabled for loss. A masked unknown does not set `has_unknown_policy`. Freeze the payload, positions, mask, score revision and summary by delivery ID. Rescoring leaves them unchanged. A local mask change requires recomputation and a saved selection. Masking step 100 in the PM example leaves 101 and 103, so limit 9 passes on age.
+- E16 → D5: The Engineer proposes the following meanings for `min_policy_step`, `max_policy_step` and `has_unknown_policy`. Partial bounds are diagnostic only.
+
+| Selected generated evidence | Proposed summary and reason | What the trainer can infer |
+| --- | --- | --- |
+| One verified sequence, all known | Integer min and max, sequence, unknown false, nonempty | Check trainer sequence and maximum before subtraction. Repetition or skipped step numbers alone do not imply missing evidence. |
+| Same known sequence plus missing evidence | `[100,null,103]` gives 100 and 103, unknown true, incomplete | Diagnostic only. The missing value could be older or ahead. |
+| All unknown | Both null, unknown true, nonempty | Preserve missing or conflicting reasons. |
+| No generation or fully masked | Both null, unknown false, empty | No age verdict. Preserve which selection was empty. |
+| Mixed unrelated models or sequences, reset without continuity | Suppress combined bounds. Preserve per-call facts and distinct reasons. Unknown tracks missing evidence independently. | Require proof of a common sequence and coordinate system. Treat a reset as a new sequence unless proved continuous. A trainer sequence mismatch also blocks comparison. |
+| Known maximum 111 at current 110 | Show future evidence even with an old minimum. Retain any concurrent unknown reason. | No automatic freshness or stale verdict. A trainer can wait and recheck before a decision. |
+
+- E17 → D5: Require a complete, nonempty selection in the trainer's sequence and no step above `current_step`. Only then compare `current_step - min_policy_step > max_staleness` with the trainer's nonnegative allowance. At 110 with `[100, 101, 103]`, the oldest step gives lag 10. Using 103 would give 7 and wrongly admit both stale cases. The service supplies evidence without choosing a threshold.
+
+### B2 · Durable decision and acknowledgment
+
+- E18 → D6: Bind the delivery ID and immutable payload to the experiment, search, authenticated consumer, request and accepted result. Check the mapping in both directions and compare payloads. Negotiate the extension for new requests only. Preserve old generic ACK semantics and outstanding payload bytes. Legacy labels alone supply no step.
+
+| Event | Independent trainer state and visible effect | Service state and visible effect |
+| --- | --- | --- |
+| First poll | Look up the ID and tuple before evaluating. A hold has no ACK or queue entry. | Publish eligible results using ADR-0021's unique delivery. Scan outstanding rows independently of cursor. |
+| Local decision | Atomically persist ID, tuple, payload identity, effective mask, summary, reference sequence and step, threshold, reason, outcome and pending ACK. A drop creates zero training entries. For a keep commit consumption and the queue entry together. | Still outstanding. A crash before local commit permits a fresh decision and no prior queue effect. |
+| ACK arrives | Send only after durable commit. Retry the same outcome. | In one PostgreSQL transaction check subject, role, experiment, search, consumer and delivery binding. Lock the row, recheck authority and conditionally change outstanding to consumed or dropped. Commit disposition and audit once before replying. Exclude terminal rows from subsequent polls. |
+| Request lost before commit | Recover the pending decision even after trainer progress changes. Match the frozen replay, resend only the ACK. | May replay the same ID and payload until commit. No new delivery. |
+| Reply lost after commit | Resend from durable pending state even if poll is empty. Clear pending only on a matching receipt. | Restart retains terminal state. Repeated matching ACK returns the original receipt with no new effect. |
+| Duplicate, race or conflict | Use one durable decision per identity across workers. Suppress in-flight duplicates. Quarantine changed bodies, remapped IDs or opposite outcomes. Surface divergence. | First committed outcome wins. Reject conflicting ACKs and foreign consumers without mutation. Never use a conflicting consume to undo a drop. |
+
+- E19 → D6: Back off after transport failures, bound automatic retries and expose pending reconciliation. Pending drops never reenter training. Durable deduplication must be shared across consumer workers. There is no exactly-once optimizer guarantee.
+- E20 → D6: Retain trajectories, verifier rewards including zero versus absence, score revisions, usage and ledger history. Keep local insertions free. Charge actual generation and authorized scoring once per receipt revision to the original account, even after a drop. Never recharge inherited work, replay or ACK. Keep uncertain exposure reserved. Quarantine conflicting receipts and freeze spending on overage. Preserve lease, cancellation and budget checks. Discard triggers no refund, new inference or new delivery.
+
+### Dependencies and incremental effort
+
+- E21 → D7: The Engineer retains ADR-0019’s M1 → M2 → M3 and ADR-0021 C1–C22. Require PostgreSQL publication and recovery, authorized polling, unique delivery and durable independent consumption (C10–C11), real call binding (C12), cancellation and budget safety (C6–C7, C13), intact history and isolation (C8–C9), and token alignment and joint behavior (C14–C16). Apply C17–C20 to scored paths. Keep data co-located and use body evidence first. C21 and C22 gate only the placement and header alternatives.
+- E22 → D1: The Engineer retains the EM estimate of **4 to 8 incremental engineering days** for one engineer after prerequisites, including the proposed tests, review and ordinary corrections. Assume trusted load records, atomic consumer commits and a prepared fault-injection environment. Overlap does not reduce the effort estimate.
+
+| Slice | Observable result and location | Depends on and possible overlap | Days |
+| --- | --- | --- | --- |
+| 1 | D7 feasibility, live load join and consumer commit check, C23 and C31 probes | Authorized ADR-0021 probes first | 0.5–1 |
+| 2 | Attempt and scorer provenance in `sprout_ext/`, C23 | 1, can overlap 6 once delivery identity is fixed | 0.5–1 |
+| 3 | Frozen lineage selection in `sprout_ext/`, C24 | 2 and eligible masks | 0.5–1 |
+| 4 | Summary and trainer comparison, C25–C26 | 3 | 0.5–1 |
+| 5 | Independent consumer decision and queue commit, C27 | 4, can overlap 6 | 0.5–1 |
+| 6 | Scoped terminal ACK in `sprout_ext/service.py` and `sprout_ext/store.py`, C28 | 1 and working delivery, can overlap 2–5 | 0.5–1 |
+| 7 | Recovery, conflicting requests, isolation and costs, C28–C30 | 5 and 6 | 0.5–1 |
+| 8 | Independent C31 reproduction, evidence review and corrections | 7 and authorized live cases | 0.5–1 |
+
+- E23 → D7: Exclude base delivery, migration, engine work, setup, approval waits and missing capabilities. Revisit D7 and re-estimate if binding requires engine or core changes, the consumer cannot commit atomically or live replay contradicts the contract. Source inspection cannot validate this schedule.
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
 
-The following UC-8 checks are planned only. Test paths are unassigned. C23 through C31 extend ADR-0021 without renumbering its checks. Keep the input and expected result independent of the implementation.
+These are the Engineer's proposed UC-8 tests (lines 80–105). All nine are **unimplemented and unrun**. Derive expected positions from independent source traces. Inspect the trainer queue, durable decisions, server records and provider receipts. An ACK printout alone cannot prove consumption.
 
-- C23 (UC-8): Bind steps to actual loaded weights across a switch and a same-turn retry. Use an opaque label, a misleading `v999`, missing evidence and a digest conflict. Retain attempts and raw labels. Require the verified integer or `null` with a reason. Never infer 999. Check a separate prefill scorer → test: missing, live provenance and negative fixtures.
-- C24 (UC-8): Fork after parent turns sampled at policy steps 100 and 101. Add a failed 503 attempt at 80, a successful retry at 103, a masked generation at 90 and an insertion scored at 140. Enable the valid insertion for loss and rescore it at 150. Only generated tokens selected for training count. Expect bounds 100 and 103 and no unknowns. Check each included position once. Keep `inserted` and the original delivery stable through replay → test: missing, lineage, token selection and scorer isolation.
-- C25 (UC-8): Compare mixed known and unknown generation, all unknown, no generation and a fully masked generation. Under E10 and E11, `[100, null, 103]` has partial bounds 100 and 103 with the flag set. All unknown gives null bounds with the flag set. An empty selection differs from both. Exercise two trainer choices without a service default → test: missing, incomplete and empty summaries.
-- C26 (UC-8): Try the same number in unrelated models, a reset, conflicting mappings and a maximum of 111 at current step 110. Report the distinct reasons in E11. Never turn a negative lag into a fresh result. Include a verified same-sequence control → test: missing, comparability and future-step checks.
-- C27 (UC-8): For `[100, 101, 103]` and current step 110, expect minimum 100, maximum 103 and `has_unknown_policy=false`. For a complete, comparable summary with no future step, the trainer uses `current_step - min_policy_step > max_staleness`. PM's case gives `110 - 100 = 10 > 8` and drops the rollout. Limit 9 also drops it. Limit 10 keeps it on age alone. Use separate requests and compare actual training queue entries → test: missing, strict threshold boundary and trainer control.
-- C28 (UC-8): Commit `ACK(dropped_stale)` in the store, lose the reply and restart. Poll again and repeat the ACK. Expect no redelivery, no training queue entry and one durable discard. Race duplicate ACKs and attempt a contradictory consume. Preserve the first terminal outcome → test: missing, committed ACK with lost response.
-- C29 (UC-8): Persist the trainer's discard but prevent the ACK from reaching the store. Reconnect after the trainer advances. Allow replay of the same delivery ID and frozen payload. Recover the prior local decision, resend the same ACK without training, and verify polling stops returning it after commit → test: missing, lost request and bounded replay after recovery.
-- C30 (UC-8): Let A drop and B consume the same accepted result under distinct deliveries. Reject cross-consumer acknowledgment. Compare each queue and audit log, original trajectory, reward and ledger. Reconcile late and duplicate charge receipts once with no extra delivery → test: missing, consumer isolation and cost retention.
-- C31 (UC-8): After separate authorization, repeat the weight switch, fork, threshold and disconnect cases with actual engine records, PostgreSQL and an independent trainer consumer. Join call, weight, sequence, position, delivery, disposition and receipt evidence. Show both a kept and a discarded sample. A skipped case or synthetic input cannot establish live support → test: missing, integrated researcher validation.
+- C23 (UC-8): Switch loaded weights across a same-turn retry. Use an opaque label and `v999` at verified 103. Try verified zero, absent proof, reused digest with two possible steps, conflicting digest, duplicate provider ID and a separate prefill. Join load record, training manifest, call and occurrence. Preserve each attempt and raw label. Verified values include 0 and 103, never inferred 999. Ambiguities give null with reason. Only scorer evidence sets scorer step. Live switch requires authorization. → `tests/extension/test_policy_step_binding.py`
+- C24 (UC-8): Fork after parent steps 100 and 101. Add failed 503 at 80, retry at 103, masked generation at 90 and inserted content scored at 140. Enable its loss, rescore at 150 before ACK and reconnect. Include unscored and failed-score controls. Compare source position lists and loss vectors. Each selected parent and retry position occurs once. Bounds 100 and 103, unknown false. All insertions remain inserted. Replay keeps original revision, score, mask and summary. A changed local mask recomputes separately. → `tests/extension/test_policy_step_lineage.py`
+- C25 (UC-8): Use partial, all unknown, insertion-only and fully masked inputs. Compare two explicit consumer policies, hold and local reject. Inspect delivered envelopes and decisions against the table above. Partial gives 100 and 103 with flag. All unknown gives nulls with flag. Both empty inputs give nulls without flag. Service supplies identical facts and no default action. Check the recorded reason and absence of a fabricated lag. PM confirmation of D5 and D6 is pending. Do not infer server closure from local rejection. → `tests/extension/test_policy_step_incomplete.py`
+- C26 (UC-8): Equal numbers on unrelated models, two sequences, reset, conflicting mapping, trainer mismatch, [100,111] at 110 and same-sequence [100,100,103]. Inspect distinct reasons, suppressed mixed bounds, null for contested step, future guard even with old minimum and valid control lag 10. No subtraction across sequences or automatic admission on negative lag. → `tests/extension/test_policy_step_comparability.py`
+- C27 (UC-8): Use three distinct requests for the same eligible [100,101,103] at 110. Freeze one threshold per request. Include a legacy replay control. Inspect min 100, max 103, unknown false and reference. For 8, 9, 10 expect queue counts 0, 0, 1 and drops 1, 1, 0. Check actual queue IDs, terminal rows and unchanged old payload and generic ACK. Check the PM case explicitly (110 − 100 = 10 > 8). Equality at 10 admits the sample on age. → `tests/extension/test_trainer_staleness.py`
+- C28 (UC-8): Let the database commit, suppress the reply, restart service and trainer, poll and duplicate the ACK concurrently. Send contradictory consume. Separately race first commits in both orders. Independent database read shows one drop before reply loss. Poll omits it after restart. Repeats return the saved outcome. Zero queue entries. Opposite requests cannot reverse the first commit in either ordering. Retry from the durable pending decision even on an empty poll. Clear pending only on a matching receipt. → `tests/extension/test_drop_ack_response.py`
+- C29 (UC-8): Interrupt after local commit before request arrival. Advance trainer, reconnect, compare replay and retry. Also interrupt before local commit, degrade transport repeatedly and inject changed replay. Local decision precedes ACK. Store initially outstanding. Same delivery, bytes, score revision and mask recover original reference and decision. Only ACK repeats. No queue entry. Bounded retries expose pending, changed payload conflicts, successful commit ends replay. Before local commit there is no ACK or queue effect. No new delivery ID is issued. → `tests/extension/test_drop_ack_request.py`
+- C30 (UC-8): A drops at 8 and B consumes at 10 under separate deliveries for the same result. Attempt a foreign ACK before B commits. Repeat across searches. Deliver late, duplicate and conflicting receipts. Queue counts A 0 and B 1. Check distinct IDs, unchanged foreign row, audit, trajectory hashes, verifier reward including zero and absence, account holds and bill deltas. One real charge per revision, conflict quarantined, no new work. → `tests/extension/test_drop_isolation_cost.py`
+- C31 (UC-8): After separate authorization repeat C23, C24 and C27 through C30 with actual weight records, PostgreSQL and an independent trainer. Record any injected faults separately. Correlate every identifier in the walkthrough. Observe both kept and dropped samples and each recovery boundary. Failed joins, synthetic substitutes, skipped paths or missing independent queue evidence leave live support unverified. → `tests/extension/test_live_policy_steps.py`
+
+### C31 researcher walkthrough
+
+This is an unexecuted plan for future ADR-0021 interfaces. The inspected service has no trainer poll command. C31 needs separate authorization and real evidence. No access or spending is granted here.
+
+1. Open an isolated experiment and search through the controller. Enroll A and B with distinct consumer identities. Record revisions, starting outstanding rows, queue contents, reference sequence, budget and provider ledger. Start an independent trainer with its durable decision store. Keep a slow rollout active while polling for a completed control.
+2. Submit a parent requesting generated token evidence. Select actual checkpoints at 100 and 101 from the same training sequence. Save the fork snapshot and wait for parent acceptance before forking. Compare the serving load IDs and training records with the returned attempts. Keep the local export as the lineage reference.
+3. On the child capture the failed attempt and successful retry at 103. Mask the 90 contribution. Keep the insertion and, only with existing approved scoring capability, opt in to the valid 140 score and rescore at 150 while the delivery is outstanding. Compare the inherited prefix and original delivery against the source trace. Preserve an unscored control. Label an injected 503 as injected.
+4. At trainer step 110 open separate requests for allowances 8, 9 and 10. Inspect the frozen positions, bounds and reasons before queue admission. Compare the kept queue entry with the verifier result. Record the two local drop decisions and confirm neither reached the queue. Repeat with consumer B on the same accepted result.
+5. On fresh copies of the drop scenario, disconnect once before ACK arrival and once after database commit but before reply. Establish the fault point with independent server reads. Advance and restart the consumer, restart the service, reopen the original request and poll. Compare saved decision, replay if outstanding, repeated ACK, terminal receipt and queue. Include a different outstanding positive control so an empty poll cannot hide a broken connection.
+6. Compare both consumers after a late bill. Join experiment, search, run, journal occurrence, call and provider ID to load digest, sequence, step, original position, revision, selection, accepted result, request, consumer, delivery, decision, queue effect, terminal receipt and ledger revision. Keep private raw traces access-controlled. Publish sanitized joins and clock uncertainty. Missing live evidence stays open.
 
 ### Evidence plan for future PRs
 
