@@ -72,6 +72,21 @@ async def _idle(cache: Cache, image: Image, image_id: str) -> Observation | None
     return item
 
 
+async def _discard(cache: Cache, base: Path, image: Image, identity: list[list[int]]) -> None:
+    """Restore the verified pair if discard failed after making the base writable."""
+    store = cache.pool.store
+    try:
+        await store.discard(base)
+    except (OSError, PodmanError) as error:
+        if base.is_dir() and _identity(base) == identity:
+            await store.set_read_only(base, True)
+            saved = {"Config": read_config(base), "RepoDigests": [image.reference]}
+            problem = await cache._base_problem(base.name, saved)
+            if problem or _identity(base) != identity:
+                raise PodmanError("cannot verify base after failed discard") from error
+        raise
+
+
 async def _drop_image(cache: Cache, image_id: str) -> None:
     await cache._command("image", "rm", "--no-prune", image_id)
 
@@ -140,7 +155,7 @@ async def reclaim(manager: Capacity, plan: Growth, *, unused: Callable[[Observat
                     if not pressure:
                         break
                     if has_store and store.path in pressure and unused(current) is True:
-                        await _finish(store.discard(base))
+                        await _finish(_discard(cache, base, image, entry["identity"]))
                         has_store = False
                         removed.append("base:" + image_id)
                         pressure = await _pressure(manager, plan)
