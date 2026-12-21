@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" font-family="DejaVu Sans, sans-serif" role="img"><title>Two workers, one controller</title><desc>The local run measures admission. The A/B cases require separate approval and disposable stores.</desc>
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#698398"/></marker></defs>
+<rect width="1120" height="540" fill="#f1f5f9"/><rect width="1120" height="128" fill="#122c45"/>
+<text x="36" y="30" font-size="16" font-weight="700" fill="#8edfd4">SPROUT    /    M1h     •     01     /     STAGE 1</text>
+<text x="36" y="74" font-size="32" font-weight="700" fill="white">Two workers, one controller</text>
+<text x="36" y="108" font-size="19" font-weight="400" fill="#d6e5ff">The local run measures admission. The A/B cases require separate approval and disposable stores.</text>
+<rect x="36" y="159" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="54" y="193" font-size="22" font-weight="700" fill="#006d68">Researcher</text>
+<text x="54" y="227" font-size="19" font-weight="400" fill="#213a54">Submit study / root</text>
+<text x="54" y="253" font-size="19" font-weight="400" fill="#213a54">Close the Python client</text>
+<path d="M360,221 L394,221" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="398" y="159" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="416" y="193" font-size="22" font-weight="700" fill="#006d68">Private PostgreSQL</text>
+<text x="416" y="227" font-size="19" font-weight="400" fill="#213a54">Controller owns Service</text>
+<text x="416" y="253" font-size="19" font-weight="400" fill="#213a54">Unix socket • 16.16</text>
+<path d="M722,221 L756,221" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="760" y="159" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="778" y="193" font-size="22" font-weight="700" fill="#006d68">Local worker fixture</text>
+<text x="778" y="227" font-size="19" font-weight="400" fill="#213a54">3 reservation checks</text>
+<text x="778" y="253" font-size="19" font-weight="400" fill="#213a54">1 configuration check</text>
+<rect x="36" y="348" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
+<text x="54" y="382" font-size="22" font-weight="700" fill="#955018">Worker A</text>
+<text x="54" y="416" font-size="19" font-weight="400" fill="#213a54">Dedicated graph + store</text>
+<text x="54" y="442" font-size="19" font-weight="400" fill="#213a54">Rootless account</text>
+<rect x="398" y="348" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
+<text x="416" y="382" font-size="22" font-weight="700" fill="#955018">Stage 2 only</text>
+<text x="416" y="416" font-size="19" font-weight="400" fill="#213a54">SSH test channels</text>
+<text x="416" y="442" font-size="19" font-weight="400" fill="#213a54">12 live cases skipped</text>
+<rect x="760" y="348" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
+<text x="778" y="382" font-size="22" font-weight="700" fill="#955018">Worker B</text>
+<text x="778" y="416" font-size="19" font-weight="400" fill="#213a54">Independent account</text>
+<text x="778" y="442" font-size="19" font-weight="400" fill="#213a54">No submitter paths</text>
+<path d="M398,409 L362,409" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<path d="M720,409 L757,409" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<path d="M559,284 L559,344" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<text x="36" y="512" font-size="18" font-weight="700" fill="#122c45">Pending evidence    /    C1 pickup and race     •     C2 placement and recovery     •     C3 pressure</text>
+</svg>

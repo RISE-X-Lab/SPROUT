@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" font-family="DejaVu Sans, sans-serif" role="img"><title>What the reservation charges</title><desc>Local fixture only. Each pair shows data / metadata in bytes. Graph and store use separate meters.</desc>
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#698398"/></marker></defs>
+<rect width="1120" height="540" fill="#f1f5f9"/><rect width="1120" height="128" fill="#122c45"/>
+<text x="36" y="30" font-size="16" font-weight="700" fill="#8edfd4">SPROUT    /    M1h     •     03     /     STAGE 1</text>
+<text x="36" y="74" font-size="32" font-weight="700" fill="white">What the reservation charges</text>
+<text x="36" y="108" font-size="19" font-weight="400" fill="#d6e5ff">Local fixture only. Each pair shows data / metadata in bytes. Graph and store use separate meters.</text>
+<rect x="36" y="155" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="54" y="189" font-size="22" font-weight="700" fill="#006d68">Graph</text>
+<text x="54" y="223" font-size="19" font-weight="400" fill="#213a54">Pull 20 / 1</text>
+<text x="54" y="249" font-size="19" font-weight="400" fill="#213a54">100 data available</text>
+<rect x="398" y="155" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="416" y="189" font-size="22" font-weight="700" fill="#006d68">Store</text>
+<text x="416" y="223" font-size="19" font-weight="400" fill="#213a54">Extract 30 / 2</text>
+<text x="416" y="249" font-size="19" font-weight="400" fill="#213a54">Sandbox 10 / 2</text>
+<rect x="760" y="155" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="778" y="189" font-size="22" font-weight="700" fill="#006d68">Uploads on store</text>
+<text x="778" y="223" font-size="19" font-weight="400" fill="#213a54">Upload 10 / 1</text>
+<text x="778" y="249" font-size="19" font-weight="400" fill="#213a54">Floor per volume 10 / 2</text>
+<path d="M559,282 L559,331" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="36" y="335" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
+<text x="54" y="369" font-size="22" font-weight="700" fill="#955018">Low reading</text>
+<text x="54" y="403" font-size="19" font-weight="400" fill="#213a54">59 data available</text>
+<text x="54" y="429" font-size="19" font-weight="400" fill="#213a54">1 byte short • pause</text>
+<rect x="398" y="335" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="416" y="369" font-size="22" font-weight="700" fill="#006d68">Store threshold</text>
+<text x="416" y="403" font-size="19" font-weight="400" fill="#213a54">50 / 5 plus floor</text>
+<text x="416" y="429" font-size="19" font-weight="400" fill="#213a54">60 / 7 required</text>
+<rect x="760" y="335" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="778" y="369" font-size="22" font-weight="700" fill="#006d68">Restored</text>
+<text x="778" y="403" font-size="19" font-weight="400" fill="#213a54">100 / 20 available</text>
+<text x="778" y="429" font-size="19" font-weight="400" fill="#213a54">New hold • admit</text>
+<path d="M396,397 L362,397" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<path d="M722,397 L756,397" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<text x="36" y="512" font-size="18" font-weight="700" fill="#122c45">Stage 2 uses real graph, btrfs and upload measurements. Unknown capacity also blocks admission.</text>
+</svg>
