@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="664" viewBox="0 0 920 664" role="img"><title>From submission to a guarded lease</title><desc>study/root   •   task 12d5aa9d   •   bundle sha256:1ddca9f9   •   IDs shown as prefixes</desc>
+<rect x="0" y="0" width="920" height="664" fill="#f1f5fa" rx="12"/>
+<text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-2     •     M1e                                        LOCAL EVIDENCE     /     02</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">From submission to a guarded lease</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">study/root   •   task 12d5aa9d   •   bundle sha256:1ddca9f9   •   IDs shown as prefixes</text>
+<rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="142" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">1    PostgreSQL</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">M1c stores the scripted task as queued</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A new private PostgreSQL 16 cluster uses a Unix socket only.</text>
+<path d="M 143 226 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="238" width="6" height="84" fill="#a64516" rx="3"/>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">2    Outside SQL</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">A prepares the base and holds a fixture pin</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The image disappears. A fresh inspect reports it absent.</text>
+<path d="M 143 322 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">3    Locked task</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">M1d checks local evidence and current approval</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">No lease on the first request. A prepares again outside the lock.</text>
+<path d="M 143 418 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">4    PostgreSQL</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Generation 1 granted    /    replay returns that lease</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Loss of capacity blocks renewal. No model runs.</text>
+<path d="M 143 514 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="526" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="526" width="6" height="84" fill="#435874" rx="3"/>
+<text x="55" y="561" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">5    Future work</text>
+<text x="302" y="560" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Trial execution, delivery and the training consumer</text>
+<text x="302" y="588" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Those stages receive no data in this test. No tokens or rewards.</text>
+<text x="34" y="644" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The Python adapter runs locally. The database is real. Podman and btrfs are simulated.</text>
+</svg>
