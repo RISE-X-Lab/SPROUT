@@ -543,3 +543,107 @@ def test_extract_cancellation(graph, tmp_path):
 
     asyncio.run(asyncio.wait_for(scenario(), 10))
     assert trace(tmp_path) == (1, ["a"], [("a", "store")])
+
+
+@pytest.mark.parametrize(
+    "mode", ["both", "store", "graph", "failure", "partial", "identity", "owner", "reference", "pin"]
+)
+def test_two_volumes(graph, tmp_path, mode):
+    from sprout_ext.capacity import _inventory
+    from sprout_ext.reclaim import reclaim
+
+    store = graph.pool.store
+    base = store.bases / ("a" * 64)
+    sidecar = fixtures.config_path(base)
+    marker = _inventory(graph) / base.name
+    local = tmp_path / "local-a"
+    protected = [
+        store.sandboxes / "live",
+        store.snapshots / "retained",
+        tmp_path / "input",
+        tmp_path / "trial",
+        tmp_path / "upload",
+    ]
+    for path in protected:
+        path.mkdir()
+        (path / "data").write_bytes(path.name.encode())
+    for path in protected[:2]:
+        fixtures.config_path(path).write_text('{"digest":"' + "b" * 64 + '"}')
+    before = [(p / "data").read_bytes() for p in protected]
+    low = {"graph", "store"} if mode == "both" else {"store" if mode == "store" else "graph"}
+
+    def meter(path):
+        if path == tmp_path:
+            return Volume("graph", 29 if "graph" in low and local.exists() else 49, None)
+        return Volume("store", 59 if "store" in low and sidecar.exists() else 89, 20)
+
+    async def scenario():
+        async with capacity(graph, Meter(tmp_path)).reserve(PLAN) as hold:
+            await graph.prepare(image("a"), policy=hold)
+        manager = capacity(graph, meter)
+        allow = True
+
+        async def attempt(step):
+            removed = await reclaim(manager, PLAN, unused=lambda item: allow and item.image_id == base.name)
+            try:
+                async with manager.reserve(PLAN):
+                    outcome = "admitted"
+            except Paused as exc:
+                outcome = str(exc)
+            names = [r.split(":")[0] for r in removed]
+            print(
+                mode,
+                step,
+                names,
+                "base",
+                base.exists(),
+                "sidecar",
+                sidecar.exists(),
+                "marker",
+                marker.exists(),
+                outcome,
+            )
+            assert [(p / "data").read_bytes() for p in protected] == before
+            return names, outcome
+
+        first, status = await attempt(1)
+        if mode == "both":
+            second, status = await attempt(2)
+            assert status == "admitted" and sorted(first + second) == ["base", "image"]
+        else:
+            assert status == "admitted"
+            store_first = mode == "store"
+            assert first == ["base" if store_first else "image"]
+            assert base.exists() == sidecar.exists() == (not store_first)
+            assert local.exists() == store_first and marker.exists()
+            low.update(["store", "graph"])
+            if mode in ("failure", "partial"):
+
+                async def interrupted(path):
+                    if mode == "partial":
+                        await store.delete(path)
+                    raise OSError("fixture delete failed")
+
+                with patch.object(store, "discard", side_effect=interrupted):
+                    with pytest.raises(OSError, match="fixture delete failed"):
+                        await attempt("fault")
+                assert base.exists() == (mode == "failure") and sidecar.exists() and marker.exists()
+                print("delete failed, base", base.exists(), "sidecar and marker retained")
+            if mode in ("identity", "owner", "reference", "pin"):
+                if mode == "identity":
+                    sidecar.write_text(sidecar.read_text() + " ")
+                elif mode == "owner":
+                    allow = False
+                elif mode == "reference":
+                    (tmp_path / "in-use-a").touch()
+                with (graph.locks / f"{base.name}.pin").open("ab") as pin:
+                    if mode == "pin":
+                        fixtures.fcntl.flock(pin, fixtures.fcntl.LOCK_SH)
+                    assert await attempt(2) == ([], "store data 59 < 60")
+                assert marker.exists() and base.exists() and sidecar.exists()
+                return
+            assert await attempt(2) == (["image" if store_first else "base"], "admitted")
+        assert not any(path.exists() for path in (base, sidecar, local, marker))
+        print("unchanged live retained input trial upload")
+
+    asyncio.run(scenario())
