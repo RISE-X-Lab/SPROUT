@@ -2,10 +2,12 @@
 
 import asyncio
 import multiprocessing
+import time
 from unittest.mock import patch
 
 import pytest
 
+from sprout_ext.cache import CacheError, Image
 from sprout_ext.capacity import Capacity, Growth, Paused, Space, Volume
 from tests.extension import test_cache as fixtures
 
@@ -137,3 +139,172 @@ def test_linux_probe(tmp_path):
     assert sample(pools * 2) is None
     assert sample("Data+Metadata, single: total=120, used=20") is None
     print("df data=100 metadata=20 missing/duplicate/mixed=unknown")
+
+
+def image(key):
+    return Image(f"example.org/fixture/{key}@sha256:" + key * 64, "linux/amd64")
+
+
+_MULTI = r"""#!/bin/sh
+set -eu
+g=$(dirname "$0")
+store=$(basename "$PWD")
+echo "$*" >> "$g/commands"
+key=$(for arg do last=$arg; done; printf %.1s "${last##*:}")
+event() { echo "$(date +%s%N) $1 $key $store $$" >> "$g/events"; }
+case "$1 $2" in
+    "info --format") echo "true $g" ;;
+    "image inspect")
+        if ! test -e "$g/local-$key"; then echo 'image not known' >&2; exit 125; fi
+        cat "$g/local-$key" ;;
+    "pull --platform")
+        event start
+        while test -e "$g/block"; do sleep 0.01; done
+        if test -e "$g/deny"; then event denied; echo denied >&2; exit 125; fi
+        cp "$g/registry-$key" "$g/local-$key"
+        event end ;;
+    "create --entrypoint") echo "$key" ;;
+    export*) event export; echo rootfs ;;
+    unshare*) cat >/dev/null ;;
+    rm*) ;;
+    ps*) if test -e "$g/in-use-$key"; then echo container; fi ;;
+    "image rm") event remove; rm "$g/local-$key" ;;
+    *) exit 2 ;;
+esac
+"""
+
+
+@pytest.fixture
+def graph(cache, tmp_path):
+    import json
+
+    (tmp_path / "mirror-wrapper").write_text(_MULTI)
+    script = fixtures._BTRFS.replace(
+        "    *) exit 2",
+        """    "subvolume delete") rm "$3/property"; rmdir "$3" ;;
+    *) exit 2""",
+    )
+    (tmp_path / "btrfs").write_text(script)
+    for key in "abcdef":
+        record = {
+            "Id": key * 64,
+            "Os": "linux",
+            "Architecture": "amd64",
+            "RepoDigests": [image(key).reference],
+            "RepoTags": [],
+            "Config": {},
+        }
+        (tmp_path / f"registry-{key}").write_text(json.dumps([record]))
+    return cache
+
+
+def roomy(path):
+    return Volume("shared", 10000, 1000)
+
+
+def _worker(root, store, key, barrier):
+    with patch("sprout_sandbox.btrfs_store.store_problem", return_value=None):
+        cache = fixtures._cache(root, store)
+
+        async def prepare():
+            async with capacity(cache, roomy).reserve(PLAN) as hold:
+                barrier.wait(timeout=25)
+                ready = await cache.prepare(image(key), policy=hold)
+                assert ready.state == "ready" and hold.pins == [ready]
+
+        asyncio.run(prepare())
+
+
+def events(root):
+    log = root / "events"
+    return [line.split() for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def trace(root):
+    live = set()
+    peak = 0
+    pulls, exports = [], []
+    records = events(root)
+    for stamp, action, key, store, pid in records:
+        if action == "start":
+            pulls.append(key)
+            live.add(pid)
+        elif action in {"end", "denied"}:
+            live.remove(pid)
+        elif action == "export":
+            exports.append((key, store))
+        peak = max(peak, len(live))
+        print(
+            f"+{(int(stamp) - int(records[0][0])) // 1000000}ms {action} "
+            f"image={key} store={store} live={len(live)}"
+        )
+    assert not live and not list((root / "locks").glob("*.hold"))
+    print(f"peak={peak} pulls={len(pulls)} exports={len(exports)} holds=0")
+    return peak, sorted(pulls), sorted(exports)
+
+
+def test_shared_slots(graph, tmp_path):
+    work = [("one", "a"), ("one", "a"), ("two", "a"), ("two", "b"), ("three", "c"), ("one", "d")]
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(len(work))
+    children = [ctx.Process(target=_worker, args=(tmp_path, store, key, barrier)) for store, key in work]
+    block = tmp_path / "block"
+    block.touch()
+    for child in children:
+        child.start()
+    try:
+        deadline = time.monotonic() + 30
+        while len(events(tmp_path)) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(events(tmp_path)) == 2
+        block.unlink()
+        for child in children:
+            child.join(30)
+            assert child.exitcode == 0
+    finally:
+        block.unlink(missing_ok=True)
+        for child in children:
+            if child.is_alive():
+                child.kill()
+                child.join()
+    assert trace(tmp_path) == (2, list("abcd"), sorted({(k, s) for s, k in work}))
+
+
+@pytest.mark.parametrize("mode", ["cancel", "deny"])
+def test_release(graph, tmp_path, mode):
+    async def scenario():
+        manager = capacity(graph, roomy, pulls=1)
+
+        async def run(key):
+            async with manager.reserve(PLAN) as hold:
+                return await graph.prepare(image(key), policy=hold)
+
+        if mode == "cancel":
+            block = tmp_path / "block"
+            block.touch()
+            first = asyncio.create_task(run("a"))
+            try:
+                await fixtures._until(lambda: bool(events(tmp_path)))
+                first.cancel()
+                second = asyncio.create_task(run("b"))
+                await fixtures._until(lambda: len(list(graph.locks.glob("*.hold"))) == 2)
+                first.cancel()
+                await asyncio.sleep(0)
+                assert len(events(tmp_path)) == 1 and not first.done()
+            finally:
+                block.unlink()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            assert (await second).state == "ready"
+        else:
+            (tmp_path / "deny").touch()
+            with pytest.raises(CacheError, match="denied"):
+                await run("a")
+            assert not list(graph.locks.glob("*.hold"))
+            (tmp_path / "deny").unlink()
+        assert (await run("a")).state == "ready"
+
+    asyncio.run(asyncio.wait_for(scenario(), 15))
+    peak, pulls, exports = trace(tmp_path)
+    assert peak == 1 and pulls == (["a", "b"] if mode == "cancel" else ["a", "a"])
+    assert len(exports) == (2 if mode == "cancel" else 1)
