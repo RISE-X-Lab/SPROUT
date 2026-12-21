@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="318" viewBox="0 0 960 318" role="img" aria-labelledby="title desc"><title id="title">What reaches the trainer today?</title><desc id="desc">The lease path ends at the stored result digest. No sample delivery or training.</desc><rect width="100%" height="100%" fill="#f6f8fc" rx="16"/>
+<text x="26" y="40" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="700" fill="#006c61" text-anchor="start">02</text>
+<text x="74" y="40" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" fill="#142e44" text-anchor="start">What reaches the trainer today?</text>
+<text x="933" y="38" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" fill="#495b71" text-anchor="end">SPROUT   /   M1d</text>
+<rect x="24" y="72" width="165" height="137" rx="11" fill="#fff" stroke="#bac8d4" stroke-width="1.6" />
+<text x="106" y="108" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#142e44" text-anchor="middle">Submit</text>
+<text x="106" y="145" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#495b71" text-anchor="middle">#24 client</text>
+<text x="106" y="181" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#006c61" text-anchor="middle">queued</text>
+<path d="M190 140 H202" stroke="#006c61" stroke-width="2.7"/><path d="M209 140l-10 -6v12Z" fill="#006c61"/>
+<rect x="210" y="72" width="165" height="137" rx="11" fill="#d9f3ea" stroke="#72bcb1" stroke-width="1.6" />
+<text x="292" y="108" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#142e44" text-anchor="middle">Claim</text>
+<text x="292" y="145" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#495b71" text-anchor="middle">Task row lock</text>
+<text x="292" y="181" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#006c61" text-anchor="middle">leased</text>
+<path d="M376 140 H388" stroke="#006c61" stroke-width="2.7"/><path d="M395 140l-10 -6v12Z" fill="#006c61"/>
+<rect x="396" y="72" width="165" height="137" rx="11" fill="#d9f3ea" stroke="#72bcb1" stroke-width="1.6" />
+<text x="478" y="108" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#142e44" text-anchor="middle">Finish</text>
+<text x="478" y="145" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#495b71" text-anchor="middle">Result digest</text>
+<text x="478" y="181" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#006c61" text-anchor="middle">finished</text>
+<path d="M562 140 H574" stroke="#495b71" stroke-width="2.7"/><path d="M581 140l-10 -6v12Z" fill="#495b71"/>
+<rect x="582" y="72" width="165" height="137" rx="11" fill="#f0f3f8" stroke="#77859a" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="664" y="108" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#495b71" text-anchor="middle">Deliver</text>
+<text x="664" y="145" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#495b71" text-anchor="middle">Sample + ACK</text>
+<text x="664" y="181" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#495b71" text-anchor="middle">Future</text>
+<path d="M748 140 H760" stroke="#495b71" stroke-width="2.7"/><path d="M767 140l-10 -6v12Z" fill="#495b71"/>
+<rect x="768" y="72" width="165" height="137" rx="11" fill="#f0f3f8" stroke="#77859a" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="850" y="108" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#495b71" text-anchor="middle">Train</text>
+<text x="850" y="145" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#495b71" text-anchor="middle">External caller</text>
+<text x="850" y="181" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#495b71" text-anchor="middle">Future</text>
+<text x="26" y="249" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#006c61" text-anchor="start">Observed in PostgreSQL</text>
+<text x="26" y="282" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#495b71" text-anchor="start">Two fast roots finished while a third stayed locked.</text>
+<text x="584" y="249" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#495b71" text-anchor="start">Dashed steps are pending</text>
+<text x="584" y="282" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#495b71" text-anchor="start">No inference, scoring or training.</text>
+</svg>
