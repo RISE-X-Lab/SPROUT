@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 656" width="1120" height="656" role="img" aria-labelledby="title desc" font-family="DejaVu Sans, sans-serif">
+<title id="title">How the offline records join</title><desc id="desc">Run demo   /   model m   /   A and B shorten two synthetic weight digests.</desc>
+<rect x="0" y="0" width="1120" height="656" rx="0" fill="#f5f8fa"/>
+<text x="38" y="44" font-size="19" font-weight="700" fill="#056957">SPROUT    /    UC-8     •     D7                                      FEASIBILITY      /      02</text>
+<text x="38" y="99" font-size="36" font-weight="700" fill="#132f45">How the offline records join</text>
+<text x="38" y="138" font-size="22" font-weight="400" fill="#435d70">Run demo   /   model m   /   A and B shorten two synthetic weight digests.</text>
+<text x="60" y="191" font-size="18" font-weight="700" fill="#435d70">ATTEMPT</text>
+<text x="285" y="191" font-size="18" font-weight="700" fill="#435d70">SERVING RECORD</text>
+<text x="560" y="191" font-size="18" font-weight="700" fill="#435d70">MANIFEST</text>
+<text x="815" y="191" font-size="18" font-weight="700" fill="#435d70">BOUND FIELD</text>
+<rect x="38" y="205" width="1044" height="67" rx="10" fill="#ffffff"/>
+<text x="60" y="247" font-size="21" font-weight="700" fill="#132f45">4.1   c1 / p1</text>
+<text x="285" y="247" font-size="21" font-weight="400" fill="#132f45">L0   ·   m   ·   A</text>
+<text x="560" y="247" font-size="21" font-weight="400" fill="#132f45">train   /   0</text>
+<text x="815" y="247" font-size="21" font-weight="700" fill="#056957">policy_step</text>
+<rect x="38" y="281" width="1044" height="67" rx="10" fill="#ffffff"/>
+<text x="60" y="323" font-size="21" font-weight="700" fill="#132f45">4.2   c2 / p2</text>
+<text x="285" y="323" font-size="21" font-weight="400" fill="#132f45">L1   ·   m   ·   B</text>
+<text x="560" y="323" font-size="21" font-weight="400" fill="#132f45">train   /   103</text>
+<text x="815" y="323" font-size="21" font-weight="700" fill="#056957">policy_step</text>
+<rect x="38" y="357" width="1044" height="67" rx="10" fill="#ffffff"/>
+<text x="60" y="399" font-size="21" font-weight="700" fill="#132f45">5.1   c3 / p3</text>
+<text x="285" y="399" font-size="21" font-weight="400" fill="#132f45">L2   ·   m   ·   B</text>
+<text x="560" y="399" font-size="21" font-weight="400" fill="#132f45">judge   /   150</text>
+<text x="815" y="399" font-size="21" font-weight="700" fill="#056957">scorer_step</text>
+<rect x="38" y="452" width="1044" height="106" rx="14" fill="#d6f4e9"/>
+<text x="60" y="493" font-size="23" font-weight="700" fill="#056957">L1 and L2 share digest B. Their load IDs distinguish the two records.</text>
+<text x="60" y="532" font-size="22" font-weight="400" fill="#132f45">Fault case 07 adds step 104 to L1. The probe returns ambiguous_manifest.</text>
+<rect x="38" y="578" width="1044" height="54" rx="10" fill="#ffeeda"/>
+<text x="57" y="612" font-size="20" font-weight="700" fill="#983718">Missing or conflicting evidence leaves the step unknown. Labels never supply it.</text>
+</svg>
