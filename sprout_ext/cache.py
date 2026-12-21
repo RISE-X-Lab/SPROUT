@@ -261,13 +261,29 @@ class Cache:
         except OSError:
             raise CacheError(image, "cannot run the pull wrapper", _RECHECK) from None
 
+    async def _finish_pull(self, image: Image) -> None:
+        """Keep both guards until the command exits, even across repeated caller cancellation."""
+        pull = asyncio.create_task(self._pull(image))
+        cancelled = None
+        while not pull.done():
+            try:
+                # Cancelling asyncio.wait leaves the pull running under the command timeout.
+                await asyncio.wait({pull})
+            except asyncio.CancelledError as error:
+                cancelled = error
+        if cancelled is not None:
+            if not pull.cancelled():
+                pull.exception()
+            raise cancelled
+        pull.result()
+
     async def prepare(self, image: Image, *, policy: PreparationPolicy) -> Observation:
         """Warm or start through this path. Admission precedes it and trial pins outlive both locks."""
         async with self.image_lock(image):
             item = await self.inspect(image)
             if item.state == "absent":
                 async with policy.pull_slot():
-                    await self._pull(image)
+                    await self._finish_pull(image)
                 item = await self.inspect(image)
             image_id = item.image_id
             if image_id is None:
