@@ -1,12 +1,13 @@
 """Local UC-2 fixtures. All images, worker ids and registry responses are synthetic."""
 
 import asyncio
+import fcntl
 import json
 import multiprocessing
 import os
 import secrets
 import shutil
-from contextlib import contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -446,3 +447,137 @@ def test_postgres_refusal(cache, root_task, store, tmp_path, fault):
     with store.transaction() as db:
         assert db.execute("SELECT count(*) FROM task_leases").fetchone() == (0,)
     print("study/root", task.task_id[:8], fault, "leases=0")
+
+
+_GATED_PULL = r"""
+        store=$(basename "$PWD")
+        echo "$$" > "$g/$store.pid"
+        while ! test -e "$g/release"; do sleep 0.01; done
+        if test "$store" = store && test -e "$g/fail-first"; then
+            echo denied >&2
+            exit 125
+        fi
+"""
+
+
+def _live_pulls(root, store="*"):
+    return sum(
+        Path("/proc", pid).exists()
+        for path in root.glob(f"{store}.pid")
+        for pid in path.read_text().splitlines()
+    )
+
+
+class TrackedSlots(Slots):
+    def __init__(self, root, store):
+        super().__init__()
+        self.root = root
+        self.store = store
+        self.active = 0
+        self.live_at_release = []
+
+    @asynccontextmanager
+    async def pull_slot(self):
+        self.active += 1
+        try:
+            yield
+        finally:
+            self.live_at_release.append(_live_pulls(self.root, self.store))
+            self.active -= 1
+
+
+def _pickup_after_warmup(root):
+    flock = fcntl.flock
+
+    def observe_contention(fd, operation):
+        try:
+            flock(fd, operation)
+        except BlockingIOError:
+            (root / "blocked").touch()
+            raise
+
+    with (
+        patch("sprout_sandbox.btrfs_store.store_problem", return_value=None),
+        patch.object(fcntl, "flock", observe_contention),
+    ):
+        other = _cache(root, "two")
+        slots = TrackedSlots(root, "two")
+        item = asyncio.run(other.prepare(IMAGE, policy=slots))
+        assert item.state == "ready" and slots.pins == [item]
+        assert slots.active == 0 and not any(slots.live_at_release)
+
+
+async def _until(condition):
+    async with asyncio.timeout(15):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.parametrize("mode", ["cancel", "control", "repeat", "cancel-denied"])
+def test_pull_lifetime(cache, tmp_path, mode):
+    wrapper = tmp_path / "mirror-wrapper"
+    script = _WRAPPER.replace("    pull)\n", "    pull)\n" + _GATED_PULL)
+    wrapper.write_text(
+        script.replace(
+            "    image)",
+            """    image)
+        if test "$(basename "$PWD")" = two; then
+            if test -e "$g/local"; then echo present; else echo absent; fi >> "$g/inspects"
+        fi""",
+        )
+    )
+    if mode == "cancel-denied":
+        (tmp_path / "fail-first").touch()
+    slots = TrackedSlots(tmp_path, "store")
+    waiter = multiprocessing.get_context("spawn").Process(target=_pickup_after_warmup, args=(tmp_path,))
+
+    async def race():
+        warm = asyncio.create_task(cache.prepare(IMAGE, policy=slots))
+        try:
+            await _until(lambda: _live_pulls(tmp_path) == 1)
+            if mode != "control":
+                warm.cancel()
+                await asyncio.sleep(0)
+            if mode == "repeat":
+                warm.cancel()
+                await asyncio.sleep(0)
+            waiter.start()
+            blocked = tmp_path / "blocked"
+            await _until(lambda: blocked.exists() or _live_pulls(tmp_path) == 2)
+            held = blocked.exists() and slots.active == 1 and not warm.done()
+            peak = _live_pulls(tmp_path)
+        finally:
+            (tmp_path / "release").touch()
+        if mode == "control":
+            assert (await warm).state == "ready"
+        else:
+            with pytest.raises(asyncio.CancelledError):
+                await warm
+            assert not slots.pins
+        await _until(lambda: not waiter.is_alive() and not _live_pulls(tmp_path))
+        waiter.join()
+        async with asyncio.timeout(5):
+            async with cache.image_lock(IMAGE), slots.pull_slot():
+                assert slots.active == 1
+        return peak, held
+
+    try:
+        peak, held = asyncio.run(race())
+    finally:
+        if waiter.is_alive():
+            waiter.kill()
+            waiter.join()
+    commands = (tmp_path / "commands").read_text()
+    pulls = commands.count("pull --platform")
+    exports = (tmp_path / "exports").read_text().splitlines()
+    first_inspect = (tmp_path / "inspects").read_text().splitlines()[0]
+    print(f"{mode} exit={waiter.exitcode} pulls={pulls} peak={peak} held={held} exports={exports}")
+    print(
+        f"waiter={first_inspect} live_at_release={slots.live_at_release} "
+        f"slots={slots.active} live={_live_pulls(tmp_path)}"
+    )
+    assert waiter.exitcode == 0 and peak == 1 and held
+    assert slots.live_at_release == [0, 0] and slots.active == 0
+    assert first_inspect == ("absent" if mode == "cancel-denied" else "present")
+    assert pulls == (2 if mode == "cancel-denied" else 1)
+    assert exports == (["store", "two"] if mode == "control" else ["two"])
