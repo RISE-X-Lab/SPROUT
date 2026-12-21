@@ -299,7 +299,7 @@ class Pair:
                 send(True)
             assert proc.wait(timeout=30) == 0 and report is not None, (name, action)
         if action != "check":
-            for field in ("uid", "hostname", "store_id", "graph", "revision"):
+            for field in ("uid", "hostname", "machine", "store_id", "graph", "revision"):
                 assert report[field] == self.identities[name][field]
         print(name, action, json.dumps(report, sort_keys=True))
         return report
@@ -311,7 +311,7 @@ class Pair:
     def preflight(self):
         reports = [self.call(w, "check") for w in "AB"]
         a, b = reports
-        assert (a["hostname"], a["uid"]) != (b["hostname"], b["uid"])
+        assert (a["hostname"], a["uid"], a["machine"]) != (b["hostname"], b["uid"], b["machine"])
         assert a["store_id"] != b["store_id"]
         assert (
             a["revision"]
@@ -326,6 +326,7 @@ class Pair:
 def pair(case, dockerfile=False):
     hosts = Pair(case, dockerfile)
     try:
+        hosts.submit()
         hosts.preflight()
         yield hosts
     finally:
@@ -486,6 +487,7 @@ async def _warm(manager, image):
 
 async def _evict(manager, idle, report):
     """Only the base just prepared in this disposable case is owner-approved."""
+    assert idle.state == "ready" and idle.image_id
     pressure = replace(PLAN, extract=Space(2**62, 0))
     assert await reclaim(manager, pressure, unused=lambda _: False) == []
     assert (await manager.cache.inspect(idle.image)).state == "ready"
@@ -573,6 +575,9 @@ async def _remote(request):
     assert volume and volume.metadata is not None
     report = dict(
         hostname=socket.gethostname(),
+        machine=hashlib.sha256(
+            (request["identity"]["experiment"] + Path("/etc/machine-id").read_text()).encode()
+        ).hexdigest()[:16],
         uid=uid,
         account=pwd.getpwuid(uid).pw_name,
         wrapper=binary,

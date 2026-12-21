@@ -948,7 +948,6 @@ def test_m1h_live_pickup():
     from tests.extension.hosts import pair
 
     with pair("pickup") as hosts:
-        hosts.submit()
         refused = hosts.call("B", "bad_graph")
         assert refused["dispatches"] == 0 and "graph root mismatch" in refused["refusal"]
         hosts.queued()
@@ -961,7 +960,6 @@ def test_m1h_live_race():
     from tests.extension.hosts import pair
 
     with pair("race") as hosts:
-        hosts.submit()
         reports = hosts.parallel([("A", "run"), ("B", "run")], "claim")
         assert sorted(hosts.claims) in [[("A", False), ("B", True)], [("A", True), ("B", False)]]
         assert {r["digest"] for r in reports} == {hosts.task.digest}

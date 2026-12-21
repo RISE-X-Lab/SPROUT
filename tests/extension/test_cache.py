@@ -591,7 +591,6 @@ def test_m1h_live_placement(kind, warm):
     from tests.extension.hosts import pair
 
     with pair(f"{kind}-{warm}", dockerfile=kind == "dockerfile") as hosts:
-        hosts.submit()
         cold = "A" if warm == "B" else "B"
         first = hosts.call(warm, "warm")
         assert first["inventory"]["state"] == "ready"
@@ -625,7 +624,6 @@ def test_m1h_live_denial(name):
     from tests.extension.hosts import pair
 
     with pair(f"denial-{name}") as hosts:
-        hosts.submit()
         refusal = hosts.call(name, "deny")
         assert hosts.cfg["image"] in refusal["diagnostic"]
         assert refusal["inventory"]["state"] == "absent"

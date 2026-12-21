@@ -751,7 +751,6 @@ def test_m1h_live_pressure(name):
     from tests.extension.hosts import pair
 
     with pair(f"pressure-{name}") as hosts:
-        hosts.submit()
         unknown = hosts.call(name, "unknown")
         assert "unknown" in unknown["refusal"] and unknown["dispatches"] == 0
         hosts.queued()
@@ -769,7 +768,6 @@ def test_m1h_live_overlap(name):
     from tests.extension.hosts import pair
 
     with pair(f"overlap-{name}") as hosts:
-        hosts.submit()
         run, warm, other = hosts.parallel([(name, "run"), (name, "warm"), (name, "auxiliary")], "prepare")
         assert run["inventory"]["image_id"] == warm["inventory"]["image_id"]
         events = hosts.call(name, "timeline")["events"]
