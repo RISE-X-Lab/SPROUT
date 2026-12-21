@@ -163,3 +163,20 @@ def test_wrong_receipt(sink, other):
     print(f"wrong receipt={other}")
     worker(sink, {"receipt": {"delivery": "D1", "decision": other}}, conflict=True)
     observe(sink, "unchanged", UNKNOWN, pending=1)
+
+
+@pytest.mark.parametrize(
+    "first,match", [(1, True), (0, False), (True, False)], ids=["exact", "zero", "boolean"]
+)
+def test_mask_replay(sink, first, match):
+    original = deliver(sink, UNKNOWN)
+    assert original == {"delivery": "D1", "decision": UNKNOWN}
+    payload = ITEM["payload"] | {"mask": [first, 1, 1]}
+    print(f"replay={json.dumps(payload)}")
+    ack = worker(sink, {"item": ITEM | {"payload": payload}, "choice": KEEP}, conflict=not match)
+    assert ack == (original if match else None)
+    if match:
+        print(f"exit=0 ACK {json.dumps(ack)}")
+    with connect(sink) as db:
+        assert db.execute("SELECT envelope = %s FROM decisions", (Jsonb(ITEM),)).fetchall() == [(True,)]
+    observe(sink, "unchanged", UNKNOWN, pending=1)
