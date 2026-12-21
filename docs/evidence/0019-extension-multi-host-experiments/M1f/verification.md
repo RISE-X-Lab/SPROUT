@@ -1,10 +1,10 @@
 # Reproduce
 
-Run from the repository root of this change in Bash on Linux as a regular user. [Tested source](https://github.com/RISE-X-Lab/SPROUT/tree/b1c7937a4ef413e2eb02e7e89c01b8702299039c) includes [the #26 merge](https://github.com/RISE-X-Lab/SPROUT/commit/f458ef5acb2e3a6adf0cbb6b1aa7a604fed11ab0). The documentation commit preserves that source. Use a fresh checkout with Python 3.12, venv, Git, the PostgreSQL runtime libraries, Ubuntu package indexes and package download access. Run setup once and keep this shell. Each scenario starts with fresh private state.
+Run from the repository root of this change in Bash on Linux as a regular user. [Tested source](https://github.com/RISE-X-Lab/SPROUT/tree/837158a6d7bd82a342cb2e63a3767692a1e643cc) includes [the #26 merge](https://github.com/RISE-X-Lab/SPROUT/commit/f458ef5acb2e3a6adf0cbb6b1aa7a604fed11ab0). The documentation commit preserves that source. Use a fresh checkout with Python 3.12, venv, Git, the PostgreSQL runtime libraries, Ubuntu package indexes and package download access. Run setup once and keep this shell. Each scenario starts with fresh private state.
 
 ```bash
 test "$(id -u)" -ne 0 || exit 1
-git diff --exit-code b1c7937a4ef413e2eb02e7e89c01b8702299039c -- sprout_ext tests/extension || exit 1
+git diff --exit-code 837158a6d7bd82a342cb2e63a3767692a1e643cc -- sprout_ext tests/extension || exit 1
 work=$(mktemp -d)
 /usr/bin/python3.12 -m venv "$work/venv"
 source "$work/venv/bin/activate"
@@ -33,6 +33,8 @@ Six spawned processes request a/a/d in store one, a/b in two and c in three. Eac
 
 [Database fixtures](../../../../tests/extension/conftest.py) start a private PostgreSQL cluster per case on a Unix socket with TCP disabled. M1c submits the [shell task](../../../../tests/fixtures/harbor/shell-task) as study/root with model openai/scripted. Worker A uses the [M1e fixtures](../../../../tests/extension/test_cache.py) with a synthetic Python image. The submitter and worker use temporary sessions. Each database case checks the stored task and counts rows in `task_leases`. Storage commands and capacity probes are checked outside the claim.
 
+For the F1 cases, each temporary store starts with verified entry a. The meter returns 29 data bytes on a pressured graph and 59 on a pressured store, versus thresholds of 30 and 60. After removal it returns 49 and 89 respectively. The store meter follows the sidecar so it can model an interrupted discard. The single-volume controls switch pressure to the other volume for pass two. In the logs `base` in a removal list means the store cleanup operation, including a sidecar-only retry. The five protected payloads are compared byte for byte. [Red and green traces](checks.md#two-volume-regression) show the original defect.
+
 Read the assertion and the event counts together. Require one pass, zero skips and exit 0 for each command. Task prefixes (eight hex digits), event order and timings can vary. The dot is pytest progress. [Regression logs](checks.md) cover the earlier cancellation case and database controls.
 
 ## Graph headroom
@@ -47,7 +49,7 @@ echo "exit=$?"
 ```text
 graph graph data 29 < 30 restored=80/8 reserved=70/6 floor=10/2 admitted
 .
-1 passed in 0.20s
+1 passed in 0.19s
 exit=0
 ```
 **Decision** · 29 is below 20 plus 10. The next shared reading admits the plan.
@@ -64,7 +66,7 @@ echo "exit=$?"
 ```text
 data store data 59 < 60 restored=80/8 reserved=70/6 floor=10/2 admitted
 .
-1 passed in 0.18s
+1 passed in 0.19s
 exit=0
 ```
 **Decision** · 59 misses 30 + 10 + 10 + 10 by one.
@@ -115,7 +117,7 @@ echo "exit=$?"
 ```text
 shared same data 79 < 80 restored=80/8 reserved=70/6 floor=10/2 admitted
 .
-1 passed in 0.17s
+1 passed in 0.18s
 exit=0
 ```
 **Decision** · 79 fails. Exactly 80 data and 8 metadata pass.
@@ -132,7 +134,7 @@ echo "exit=$?"
 ```text
 moved filesystem changed restored=80/8 reserved=70/6 floor=10/2 admitted
 .
-1 passed in 0.19s
+1 passed in 0.18s
 exit=0
 ```
 **Decision** · A changed key interrupts the check even when the new volume has more space.
@@ -149,7 +151,7 @@ echo "exit=$?"
 ```text
 graph free=49 floor=10 held=20 incoming=20 second=paused released=20
 .
-1 passed in 0.47s
+1 passed in 0.50s
 exit=0
 ```
 **Decision** · 49 is less than 20 + 20 + 10. The child exits cleanly and the parent releases its hold.
@@ -166,7 +168,7 @@ echo "exit=$?"
 ```text
 monitor=paused hold=retained
 .
-1 passed in 0.22s
+1 passed in 0.23s
 exit=0
 ```
 **Decision** · The monitor signals pause. The test checks the hold file inside and after the context.
@@ -183,7 +185,7 @@ echo "exit=$?"
 ```text
 pull=1 store free=59 required=60 exports=0 holds=0
 .
-1 passed in 0.24s
+1 passed in 0.25s
 exit=0
 ```
 **Decision** · One pull, zero exports and zero leaked holds show the second check ran.
@@ -215,22 +217,22 @@ python3 -m pytest -q -s tests/extension/test_capacity.py::test_shared_slots
 echo "exit=$?"
 ```
 ```text
-+0ms start image=a store=one live=1
-+25ms start image=b store=two live=2
-+37ms end image=b store=two live=1
-+44ms end image=a store=one live=0
-+50ms start image=d store=one live=1
++0ms start image=c store=three live=1
++0ms start image=a store=one live=2
++12ms end image=c store=three live=1
++12ms end image=a store=one live=0
++25ms start image=b store=two live=1
++27ms end image=b store=two live=0
++33ms export image=c store=three live=0
++33ms export image=a store=one live=0
++47ms export image=b store=two live=0
++51ms start image=d store=one live=1
 +52ms end image=d store=one live=0
-+58ms export image=b store=two live=0
-+65ms export image=a store=one live=0
 +73ms export image=d store=one live=0
-+75ms start image=c store=three live=1
-+77ms end image=c store=three live=0
-+98ms export image=c store=three live=0
-+112ms export image=a store=two live=0
++113ms export image=a store=two live=0
 peak=2 pulls=4 exports=5 holds=0
 .
-1 passed in 0.69s
+1 passed in 0.70s
 exit=0
 ```
 **Decision** · Read the live column and the five image/store pairs. Two requests for a in one share an export. No hold remains.
@@ -247,13 +249,13 @@ echo "exit=$?"
 ```text
 +0ms start image=a store=store live=1
 +12ms end image=a store=store live=0
-+36ms start image=b store=store live=1
-+38ms end image=b store=store live=0
-+58ms export image=b store=store live=0
-+88ms export image=a store=store live=0
++35ms start image=b store=store live=1
++37ms end image=b store=store live=0
++57ms export image=b store=store live=0
++87ms export image=a store=store live=0
 peak=1 pulls=2 exports=2 holds=0
 .
-1 passed in 0.28s
+1 passed in 0.29s
 exit=0
 ```
 **Decision** · End a precedes start b. Both bases publish once. The cancelled caller receives cancellation.
@@ -270,12 +272,12 @@ echo "exit=$?"
 ```text
 +0ms start image=a store=store live=1
 +0ms denied image=a store=store live=0
-+8ms start image=a store=store live=1
++9ms start image=a store=store live=1
 +10ms end image=a store=store live=0
-+28ms export image=a store=store live=0
++30ms export image=a store=store live=0
 peak=1 pulls=2 exports=1 holds=0
 .
-1 passed in 0.22s
+1 passed in 0.23s
 exit=0
 ```
 **Decision** · Two starts, one denial and one export leave zero holds.
@@ -290,9 +292,9 @@ python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_postgres_capacit
 echo "exit=$?"
 ```
 ```text
-study/root e3730749 unknown queued leases=0 retry=leased generation=1 leases=1
+study/root 061bc373 unknown queued leases=0 retry=leased generation=1 leases=1
 .
-1 passed in 1.07s
+1 passed in 1.21s
 exit=0
 ```
 **Decision** · The initial count is zero. A fresh reservation admits generation one.
@@ -307,9 +309,9 @@ python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_postgres_capacit
 echo "exit=$?"
 ```
 ```text
-study/root 9c3f7238 low queued leases=0 retry=leased generation=1 leases=1
+study/root 98e92d20 low queued leases=0 retry=leased generation=1 leases=1
 .
-1 passed in 1.15s
+1 passed in 1.18s
 exit=0
 ```
 **Decision** · Zero rows precede the retry. The accepted retry creates one lease.
@@ -324,9 +326,9 @@ python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_postgres_capacit
 echo "exit=$?"
 ```
 ```text
-study/root 6b8f0acb monitor queued leases=0 retry=leased generation=1 leases=1
+study/root 167f2146 monitor queued leases=0 retry=leased generation=1 leases=1
 .
-1 passed in 1.19s
+1 passed in 1.20s
 exit=0
 ```
 **Decision** · The open guard reads the pause flag. Only a new reservation can obtain generation one.
@@ -341,9 +343,9 @@ python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_postgres_capacit
 echo "exit=$?"
 ```
 ```text
-study/root 252ada61 guard queued leases=0 retry=leased generation=1 leases=1
+study/root 854c85df guard queued leases=0 retry=leased generation=1 leases=1
 .
-1 passed in 1.12s
+1 passed in 1.08s
 exit=0
 ```
 **Decision** · The queued task has zero lease rows. The approved retry creates one.
@@ -379,7 +381,7 @@ echo "exit=$?"
 ```text
 identity kept=base,sidecar,image
 .
-1 passed in 0.23s
+1 passed in 0.24s
 exit=0
 ```
 **Decision** · The file identity changed. The base remains ready and no image removal runs.
@@ -447,7 +449,7 @@ echo "exit=$?"
 ```text
 pinned kept=base,sidecar,image
 .
-1 passed in 0.22s
+1 passed in 0.23s
 exit=0
 ```
 **Decision** · The exclusive pin cannot be acquired. The ready inventory survives.
@@ -464,7 +466,7 @@ echo "exit=$?"
 ```text
 other process pinned=kept cancelled=released base+sidecar=removed graph=kept free=59 still paused
 .
-1 passed in 0.55s
+1 passed in 0.54s
 exit=0
 ```
 **Decision** · The graph survives. Despite reclamation, free space of 59 still blocks admission.
@@ -481,10 +483,179 @@ echo "exit=$?"
 ```text
 +0ms start image=a store=store live=1
 +1ms end image=a store=store live=0
-+23ms export image=a store=store live=0
++21ms export image=a store=store live=0
 peak=1 pulls=1 exports=1 holds=0
 .
 1 passed in 0.22s
 exit=0
 ```
 **Decision** · A retry reuses the ready result. One pull, one export and zero holds remain.
+
+## Two volumes
+
+**Question** · Can pickup resume with 29 graph bytes and 59 store bytes?<br>
+**Expected** · Resolve both shortages within two passes.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[both]'
+echo "exit=$?"
+```
+```text
+both 1 ['image'] base True sidecar True marker True store data 59 < 60
+both 2 ['base'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.
+1 passed in 0.25s
+exit=0
+```
+**Decision** · First the image goes and the marker stays. Next the store pair goes, the marker disappears and a fresh reservation succeeds.
+
+## Store first
+
+**Question** · Does store pressure remove a healthy graph image?<br>
+**Expected** · Remove only the pair. Retain the marker for later graph pressure.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[store]'
+echo "exit=$?"
+```
+```text
+store 1 ['base'] base False sidecar False marker True admitted
+store 2 ['image'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.
+1 passed in 0.26s
+exit=0
+```
+**Decision** · Both retries admit. Only the second pass removes the image.
+
+## Graph first
+
+**Question** · Does graph pressure discard a healthy base?<br>
+**Expected** · Remove only the image. Keep the pair discoverable.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[graph]'
+echo "exit=$?"
+```
+```text
+graph 1 ['image'] base True sidecar True marker True admitted
+graph 2 ['base'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.
+1 passed in 0.26s
+exit=0
+```
+**Decision** · The first reservation succeeds. Later store pressure removes the pair without a new pull.
+
+## Failed discard
+
+**Question** · Can a failed store deletion strand the pair after image removal?<br>
+**Expected** · Propagate the injected error and keep both files tracked.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[failure]'
+echo "exit=$?"
+```
+```text
+failure 1 ['image'] base True sidecar True marker True admitted
+delete failed, base True sidecar and marker retained
+failure 2 ['base'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.
+1 passed in 0.25s
+exit=0
+```
+**Decision** · The unchanged pair is still present just after the error. The next successful pass removes it.
+
+## Sidecar retry
+
+**Question** · What if deletion stops between subvolume removal and sidecar unlink?<br>
+**Expected** · Keep the marker for the remaining verified sidecar.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[partial]'
+echo "exit=$?"
+```
+```text
+partial 1 ['image'] base True sidecar True marker True admitted
+delete failed, base False sidecar and marker retained
+partial 2 ['base'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.
+1 passed in 0.26s
+exit=0
+```
+**Decision** · The fault leaves the base absent. The next store operation clears the sidecar and permits admission.
+
+## Retained identity
+
+**Question** · Can a replacement sidecar pass the second check?<br>
+**Expected** · Reject a rewritten sidecar despite equivalent JSON.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[identity]'
+echo "exit=$?"
+```
+```text
+identity 1 ['image'] base True sidecar True marker True admitted
+identity 2 [] base True sidecar True marker True store data 59 < 60
+.
+1 passed in 0.24s
+exit=0
+```
+**Decision** · The second pass removes nothing. The store stays below 60 and the marker stays.
+
+## Retained owner
+
+**Question** · Can the owner veto deletion after image removal?<br>
+**Expected** · Require fresh affirmative approval.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[owner]'
+echo "exit=$?"
+```
+```text
+owner 1 ['image'] base True sidecar True marker True admitted
+owner 2 [] base True sidecar True marker True store data 59 < 60
+.
+1 passed in 0.25s
+exit=0
+```
+**Decision** · With approval withdrawn, both files and their marker remain.
+
+## Retained reference
+
+**Question** · Does a new container reference protect the remaining pair?<br>
+**Expected** · Check references again on the second pass.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[reference]'
+echo "exit=$?"
+```
+```text
+reference 1 ['image'] base True sidecar True marker True admitted
+reference 2 [] base True sidecar True marker True store data 59 < 60
+.
+1 passed in 0.25s
+exit=0
+```
+**Decision** · The fixture reports a container. Nothing is removed and admission stays paused.
+
+## Retained pin
+
+**Question** · Does a use pin acquired between passes protect the pair?<br>
+**Expected** · Skip the held entry.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[pin]'
+echo "exit=$?"
+```
+```text
+pin 1 ['image'] base True sidecar True marker True admitted
+pin 2 [] base True sidecar True marker True store data 59 < 60
+.
+1 passed in 0.24s
+exit=0
+```
+**Decision** · An exclusive pin cannot be obtained. Both files and the marker survive.

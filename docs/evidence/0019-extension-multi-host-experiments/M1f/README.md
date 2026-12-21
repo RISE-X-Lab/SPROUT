@@ -2,44 +2,45 @@
 
 ## What Changed
 
-A researcher can queue tasks that need different images on one worker. [M1e](https://github.com/RISE-X-Lab/SPROUT/pull/26) coordinated repeats of the same image. Different pulls could still compete for the last free space.
+A researcher can queue work that needs several images on one host. M1f limits how many pulls can run together and reserves space before preparation or pickup. In the [first review](https://github.com/RISE-X-Lab/SPROUT/pull/31#issuecomment-7925133761), a worker stayed paused when both the graph and the store were low. Deleting the graph image erased the only marker for the remaining base. The next pass skipped it.
 
-The local Extension adapter now reserves growth for a warm-up or pickup. Six processes using two slots pulled four distinct images and exported five bases across three stores. When the monitor lost the store reading, the submitted task stayed queued with zero leases. Worker A obtained generation one after a fresh measurement.
+`reclaim` now keeps that marker until the graph image, store base and sidecar are gone. Each pass acts on measured pressure. With both volumes low, the first pass freed the graph. The second verified and removed the idle store pair. The next reservation succeeded. If store deletion stops midway, the next pass can still identify the unchanged sidecar. A new reference, use pin, changed identity or owner refusal blocks removal.
 
-Use `Capacity.reserve` around `Cache.prepare` and the entire use of its pins. `Reservation.admission` checks local evidence before `Leases.claim`. A caller can request a single `reclaim` pass under pressure. The caller must supply projections, a shared private lock directory, a consistent host limit, the existing server guard and current evidence of external references.
+The Python entry points are `Capacity.reserve`, `Cache.prepare`, `Reservation.admission` and `Leases.claim`. Six fixture processes using two slots pulled four images and exported five bases across three stores. When a worker lost the store reading, a real PostgreSQL task stayed queued with zero leases. The retry received generation one. Trial execution and training remain outside this change.
 
 [Accepted ADR-0019](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md) defines UC-2. [Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) sets PostgreSQL as the Run Store.
 
-![Preparation requests and measured concurrency](context.svg)
+![Graph-first recovery and retained inventory](context.svg)
 
 ## Invariants
 
 1. Acquire image then store/base locks. Keep the pull slot through command exit, including repeated cancellation.
 2. Charge each filesystem for outstanding holds, projected growth and one safety floor. Unknown or insufficient capacity pauses admission.
 3. Recheck before extraction, before pickup and periodically. Hold reservations and pins until use ends. The locked server predicate reads local state from memory.
-4. Reclaim only previously pinned, verified idle entries on a pressured filesystem. Check identity, pins, containers, sandbox and snapshot references and owner approval under lock. Measure again after each removal.
+4. Reclaim only previously pinned, verified idle entries on a pressured filesystem. Check identity, pins, containers, sandbox and snapshot references and owner approval under lock. Measure again after each removal. Keep the marker for any surviving component.
 5. Preserve authentication, task state, placement, cancellation and budget checks. No global prune.
 
 ## Quick Demo
 
 From the repository root on Linux with Python 3.12, install `python3 -m pip install -e '.[harbor,dev]' -r sprout_ext/requirements.txt` in a fresh virtual environment. Put PostgreSQL 16 server tools on PATH. Run as a regular user with a private temporary directory. [Reproduce](verification.md#reproduce) includes the setup commands.
 
-The first fixture gives six processes one graph, three stores and two slots. The second submits the shell task to a real private PostgreSQL cluster and loses its store reading. The third selects an idle base among six candidates. Podman, btrfs, capacity readings and external references use temporary fixtures.
+The first test gives the graph 29 free bytes and the store 59. They need 30 and 60. The second interrupts discard after the base disappears. The third submits a shell task to a private PostgreSQL cluster. The Podman graph, btrfs commands, capacity readings and external references use disposable fixtures.
 
 ```bash
-python3 -m pytest -q -s tests/extension/test_capacity.py::test_shared_slots
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[both]'
+python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_two_volumes[partial]'
 python3 -m pytest -q -s 'tests/extension/test_capacity.py::test_postgres_capacity[monitor]'
-python3 -m pytest -q -s tests/extension/test_capacity.py::test_lru
 ```
 
-Selected output from three independent runs, each with exit 0. Text after `<-- new:` is annotation. The task ID shows eight hex digits. LRU means least recently used. Times and IDs vary.
+Selected output, each command exited 0. Text after `<-- new:` is annotation. `base` in a removal list means store cleanup, including a sidecar-only retry. ID is the eight-digit task prefix and varies per run.
 
 ```text
-peak=2 pulls=4 exports=5 holds=0  <-- new: peak active pull wrappers, no outstanding reservations
-study/root 6b8f0acb monitor queued leases=0 retry=leased generation=1 leases=1  <-- new: refusal then pickup
-bases=abcdef touch=e pinned=a referenced=b container=c input=d LRU=f
-free=69 after-base=79 after-image=10000 bases=abcde admitted  <-- new: retry after fresh readings
+both 1 ['image'] base True sidecar True marker True store data 59 < 60  <-- new: keep the marker
+both 2 ['base'] base False sidecar False marker False admitted  <-- new: resume on a fresh measurement
 unchanged live retained input trial upload
+delete failed, base False sidecar and marker retained
+partial 2 ['base'] base False sidecar False marker False admitted  <-- new: finish interrupted cleanup
+study/root 167f2146 monitor queued leases=0 retry=leased generation=1 leases=1
 ```
 
 ![Submission, local checks, claim and future training](flow.svg)
@@ -62,6 +63,8 @@ async with manager.reserve(plan) as hold:
     # A future executor must keep this context open while using the bases.
 ```
 
+For graph-only pressure, leave the store pair in place. For store-only pressure, keep the image. A later call can address the remaining volume. When the graph image is gone, the owner receives an `absent` observation with the original pinned image ID. The store pair must match the saved file identities and pass sidecar, digest, extraction format and read-only checks. A lone sidecar must match its recorded identity. A failed check leaves the entry tracked and can keep the worker paused.
+
 On `Paused`, leave the task queued. After a measured shortage, the owner can call `await reclaim(manager, plan, unused=owner_confirms_idle)` from `sprout_ext.reclaim` outside the transaction. The callback must positively exclude references from other stores, resume inputs, trials, uploads and retained artifacts under the same locks. If that inventory is unavailable, skip cleanup. Only a new reservation authorizes retry. A lost reading invalidates the current hold for further claims. The caller can observe `hold.paused` while retaining pins through shutdown.
 
 ![Input paths and reserved bytes](input.svg)
@@ -74,7 +77,7 @@ Only previously verified entries in the managed store participate in this pass. 
 
 ## Verification
 
-[Setup](verification.md#reproduce) · [Regression output](checks.md#local-checks) · [F1 control](checks.md#pull-lifetime) · [Private PostgreSQL](checks.md#database) · [Baseline CI](checks.md#baseline)
+[Setup](verification.md#reproduce) · [Regression output](checks.md#local-checks) · [#31 F1 red and green](checks.md#two-volume-regression) · [#26 cancellation control](checks.md#pull-lifetime) · [Private PostgreSQL](checks.md#database) · [Baseline CI](checks.md#baseline)
 
 - **Budget** · [Graph headroom](verification.md#graph-headroom) · [Store data](verification.md#store-data) · [Store metadata](verification.md#store-metadata) · [Unknown readings](verification.md#unknown-readings) · [Shared filesystem](verification.md#shared-filesystem) · [Changed filesystem](verification.md#changed-filesystem)
 - **Rechecks** · [Competing processes](verification.md#competing-processes) · [Periodic check](verification.md#periodic-check) · [Before extraction](verification.md#before-extraction) · [Linux probe](verification.md#linux-probe)
@@ -82,10 +85,13 @@ Only previously verified entries in the managed store participate in this pass. 
 - **PostgreSQL** · [Unknown before claim](verification.md#unknown-before-claim) · [Low before claim](verification.md#low-before-claim) · [Monitor before claim](verification.md#monitor-before-claim) · [Server refusal](verification.md#server-refusal)
 - **Reclamation** · [Idle eviction](verification.md#idle-eviction) · [Changed identity](verification.md#changed-identity) · [Additional tag](verification.md#additional-tag) · [Unknown references](verification.md#unknown-references) · [Unknown pressure](verification.md#unknown-pressure) · [Use pin](verification.md#use-pin)
 - **Cleanup** · [Process pin](verification.md#process-pin) · [Cancelled extraction](verification.md#cancelled-extraction)
+- **F1 recovery** · [Two volumes](verification.md#two-volumes) · [Store first](verification.md#store-first) · [Graph first](verification.md#graph-first) · [Failed discard](verification.md#failed-discard) · [Sidecar retry](verification.md#sidecar-retry)
+- **F1 safeguards** · [Retained identity](verification.md#retained-identity) · [Retained owner](verification.md#retained-owner) · [Retained reference](verification.md#retained-reference) · [Retained pin](verification.md#retained-pin)
 
 ## Progress
 
 - [x] Bound concurrent preparations and charge projected growth per filesystem.
 - [x] Verify cancellation, safe eviction, recovery and private PostgreSQL claims.
-- [x] Capture independent scenario logs and diagrams.
+- [x] Reproduce #31 F1, recover in two passes and verify both single-volume controls.
+- [x] Capture 34 independent scenarios, including interrupted cleanup and protection checks.
 - [ ] Separate follow-up milestones cover the scripted executor and two-host acceptance.

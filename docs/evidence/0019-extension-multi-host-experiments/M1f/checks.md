@@ -2,7 +2,7 @@
 
 ## Local checks
 
-Run from the repository root with [the isolated environment](verification.md#reproduce). Captured on 2026-12-21 at [b1c7937](https://github.com/RISE-X-Lab/SPROUT/commit/b1c7937a4ef413e2eb02e7e89c01b8702299039c). These commands overlap. Every completed check below recorded zero failures, errors and skips. The Extension listing retains individual results and omits captured stdout. The [scenario log](verification.md#shared-slots) retains the independent traces. The PR records the final repository run and CI against the published head.
+Run from the repository root with [the isolated environment](verification.md#reproduce). Captured on 2026-12-21 at [837158a](https://github.com/RISE-X-Lab/SPROUT/commit/837158a6d7bd82a342cb2e63a3767692a1e643cc). These commands overlap. All regression checks on the fixed source recorded zero failures, errors and skips. The final section includes the failing test-only commit for comparison. The Extension listing retains individual results and omits captured stdout. The [scenario log](verification.md#shared-slots) retains the independent traces. The PR records the final repository run and CI against the published head.
 
 ## Capacity
 
@@ -10,8 +10,19 @@ Run from the repository root with [the isolated environment](verification.md#rep
 python3 -m pytest -q -rs tests/extension/test_capacity.py
 ```
 ```text
+..................................                                       [100%]
+34 passed in 6.59s
+exit=0
+```
+
+## Original capacity cases
+
+```bash
+python3 -m pytest -q -rs tests/extension/test_capacity.py -k 'not two_volumes'
+```
+```text
 .........................                                                [100%]
-25 passed in 5.87s
+25 passed, 9 deselected in 5.90s
 exit=0
 ```
 
@@ -22,7 +33,7 @@ python3 -m pytest -q -rs tests/extension/test_cache.py
 ```
 ```text
 ........................................                                 [100%]
-40 passed in 16.98s
+40 passed in 16.82s
 exit=0
 ```
 
@@ -53,27 +64,27 @@ The first exit in each case belongs to the waiter process. Check peak=1, held=Tr
 python3 -m pytest -qs tests/extension/test_capacity.py tests/extension/test_cache.py -k postgres
 ```
 ```text
-study/root a31274d6 unknown queued leases=0 retry=leased generation=1 leases=1
-.study/root 44c9fb12 low queued leases=0 retry=leased generation=1 leases=1
-.study/root e44cf0ec monitor queued leases=0 retry=leased generation=1 leases=1
-.study/root fed34a5c guard queued leases=0 retry=leased generation=1 leases=1
-.study/root f0423d78 sha256:1ddca9f9 A cold selected, evicted before claim, queued
+study/root 64ae3593 unknown queued leases=0 retry=leased generation=1 leases=1
+.study/root 1c106c24 low queued leases=0 retry=leased generation=1 leases=1
+.study/root 0c174c05 monitor queued leases=0 retry=leased generation=1 leases=1
+.study/root f73e2d1b guard queued leases=0 retry=leased generation=1 leases=1
+.study/root fb4eed25 sha256:1ddca9f9 A cold selected, evicted before claim, queued
 retry ready, leased generation=1, replay=same, capacity lost, renewal refused
-.study/root 882acba7 capacity leases=0
-.study/root 2f1cd8d7 budget leases=0
-.study/root a28d8ca1 placement leases=0
-.study/root 3ed437f7 cancelled leases=0
-.study/root 8077da66 auth leases=0
-.study/root 8445a653 worker leases=0
-.study/root 8f41d585 epoch leases=0
-.study/root e200e913 digest leases=0
-.study/root 4a35fdbd task leases=0
-.study/root 68f4686e experiment leases=0
-.study/root ae8c532f expired leases=0
-.study/root 04eccfaf unpinned leases=0
-.study/root 6d4a55d6 changed leases=0
+.study/root 60a9fdf6 capacity leases=0
+.study/root c959bd1f budget leases=0
+.study/root 123ed439 placement leases=0
+.study/root 0a79a5bb cancelled leases=0
+.study/root f9baf1e8 auth leases=0
+.study/root 8c167a2b worker leases=0
+.study/root f3f60e89 epoch leases=0
+.study/root 428b1fb5 digest leases=0
+.study/root 2d7c49f4 task leases=0
+.study/root 4e3b8651 experiment leases=0
+.study/root 6070dc9c expired leases=0
+.study/root 24c47df0 unpinned leases=0
+.study/root 177311d1 changed leases=0
 .
-18 passed, 47 deselected in 16.09s
+18 passed, 56 deselected in 16.48s
 exit=0
 ```
 
@@ -150,6 +161,15 @@ PASSED tests/extension/test_capacity.py::test_no_reclaim[unknown]
 PASSED tests/extension/test_capacity.py::test_no_reclaim[pinned]
 PASSED tests/extension/test_capacity.py::test_cross_process_pin
 PASSED tests/extension/test_capacity.py::test_extract_cancellation
+PASSED tests/extension/test_capacity.py::test_two_volumes[both]
+PASSED tests/extension/test_capacity.py::test_two_volumes[store]
+PASSED tests/extension/test_capacity.py::test_two_volumes[graph]
+PASSED tests/extension/test_capacity.py::test_two_volumes[failure]
+PASSED tests/extension/test_capacity.py::test_two_volumes[partial]
+PASSED tests/extension/test_capacity.py::test_two_volumes[identity]
+PASSED tests/extension/test_capacity.py::test_two_volumes[owner]
+PASSED tests/extension/test_capacity.py::test_two_volumes[reference]
+PASSED tests/extension/test_capacity.py::test_two_volumes[pin]
 PASSED tests/extension/test_claims.py::test_claim_race
 PASSED tests/extension/test_claims.py::test_reply_recovery
 PASSED tests/extension/test_claims.py::test_independent_finishes
@@ -303,7 +323,7 @@ PASSED tests/extension/test_submission.py::test_session_expires_before_commit
 PASSED tests/extension/test_submission.py::test_precommit_disconnect_rolls_back_bundle
 PASSED tests/extension/test_submission.py::test_lost_response_and_changed_file
 PASSED tests/extension/test_submission.py::test_exit_retry_and_reopen_by_experiment
-218 passed in 80.00s (0:01:19)
+227 passed in 78.88s (0:01:18)
 exit=0
 ```
 
@@ -445,16 +465,85 @@ exit=0
 100 checks, 0 failures, 0 skipped
 ```
 
-## Development history
+## Two volume regression
 
-Initial test-first runs in the isolated checkout, before adding the corresponding implementations. These excerpts document missing entry points. Use the final scenario commands to verify actual behavior.
+The [first review](https://github.com/RISE-X-Lab/SPROUT/pull/31#issuecomment-7925133761) used ed9f1d9. The reproduction driver reports two pytest passes even when the second reservation fails. The regression asserts admission and the remaining files. The same nine test nodes run at both revisions. Use a separate disposable checkout at the indicated commit for each historical comparison, with the same setup as the manual.
+
+### Before the fix
+
+[Revision 14f74d8](https://github.com/RISE-X-Lab/SPROUT/commit/14f74d88479206593bc21c3560bcd359b74a8685) · Event output and pytest summary. Failure tracebacks omitted. F and dots are pytest progress.
+
+```bash
+python3 -m pytest -qs --tb=short tests/extension/test_capacity.py -k two_volumes
+```
+```text
+both 1 ['image'] base True sidecar True marker False store data 59 < 60
+both 2 [] base True sidecar True marker False store data 59 < 60
+Fstore 1 ['base'] base False sidecar False marker True admitted
+store 2 ['image'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.graph 1 ['image'] base True sidecar True marker False admitted
+Ffailure 1 ['image'] base True sidecar True marker False admitted
+Fpartial 1 ['image'] base True sidecar True marker False admitted
+Fidentity 1 ['image'] base True sidecar True marker False admitted
+Fowner 1 ['image'] base True sidecar True marker False admitted
+Freference 1 ['image'] base True sidecar True marker False admitted
+Fpin 1 ['image'] base True sidecar True marker False admitted
+F
+8 failed, 1 passed, 25 deselected in 0.91s
+exit=1
+```
+
+### After the fix
+
+[Revision 837158a](https://github.com/RISE-X-Lab/SPROUT/commit/837158a6d7bd82a342cb2e63a3767692a1e643cc) · Event output and pytest summary. Failure tracebacks omitted. F and dots are pytest progress.
+
+```bash
+python3 -m pytest -qs --tb=short tests/extension/test_capacity.py -k two_volumes
+```
+```text
+both 1 ['image'] base True sidecar True marker True store data 59 < 60
+both 2 ['base'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.store 1 ['base'] base False sidecar False marker True admitted
+store 2 ['image'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.graph 1 ['image'] base True sidecar True marker True admitted
+graph 2 ['base'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.failure 1 ['image'] base True sidecar True marker True admitted
+delete failed, base True sidecar and marker retained
+failure 2 ['base'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.partial 1 ['image'] base True sidecar True marker True admitted
+delete failed, base False sidecar and marker retained
+partial 2 ['base'] base False sidecar False marker False admitted
+unchanged live retained input trial upload
+.identity 1 ['image'] base True sidecar True marker True admitted
+identity 2 [] base True sidecar True marker True store data 59 < 60
+.owner 1 ['image'] base True sidecar True marker True admitted
+owner 2 [] base True sidecar True marker True store data 59 < 60
+.reference 1 ['image'] base True sidecar True marker True admitted
+reference 2 [] base True sidecar True marker True store data 59 < 60
+.pin 1 ['image'] base True sidecar True marker True admitted
+pin 2 [] base True sidecar True marker True store data 59 < 60
+.
+9 passed, 25 deselected in 0.81s
+exit=0
+```
+
+The store-first case passed at both commits. Seven graph-first cases used to fail at the missing marker before they could exercise their second step. The simultaneous case failed because admission was still paused. On the fixed revision all four safety refusals leave the entry tracked.
+
+### Independent driver replay
+
+The reviewer’s two-case driver ran unchanged in the private test environment with a local temporary script path. The first seven characters of each removal label appear below. The admission result distinguishes recovery from an empty second pass.
 
 ```text
-E   ModuleNotFoundError: No module named 'sprout_ext.capacity'
-1 error in 0.22s
-exit=2
-E       AttributeError: 'Reservation' object has no attribute 'admission'
-E       ModuleNotFoundError: No module named 'sprout_ext.reclaim'
-10 failed, 13 deselected in 3.71s
-exit=1
+both 1 ['image:a'] base True sidecar True marker True store data 59 < 60
+both 2 ['base:aa'] base False sidecar False marker False admitted
+.store-first 1 ['base:aa'] base False sidecar False marker True admitted
+store-first 2 ['image:a'] base False sidecar False marker False admitted
+.
+2 passed in 0.39s
+exit=0
 ```
