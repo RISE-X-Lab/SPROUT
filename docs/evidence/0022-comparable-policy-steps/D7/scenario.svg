@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 656" width="1120" height="656" role="img" aria-labelledby="title desc" font-family="DejaVu Sans, sans-serif">
+<title id="title">One retry, two loaded checkpoints</title><desc id="desc">Synthetic turn 4 keeps both attempts. Only the second succeeds.</desc>
+<rect x="0" y="0" width="1120" height="656" rx="0" fill="#f5f8fa"/>
+<text x="38" y="44" font-size="19" font-weight="700" fill="#056957">SPROUT    /    UC-8     •     D7                                      FEASIBILITY      /      01</text>
+<text x="38" y="99" font-size="36" font-weight="700" fill="#132f45">One retry, two loaded checkpoints</text>
+<text x="38" y="138" font-size="22" font-weight="400" fill="#435d70">Synthetic turn 4 keeps both attempts. Only the second succeeds.</text>
+<text x="60" y="191" font-size="18" font-weight="700" fill="#435d70">CALL / PROVIDER</text>
+<text x="285" y="191" font-size="18" font-weight="700" fill="#435d70">OCCURRENCE</text>
+<text x="560" y="191" font-size="18" font-weight="700" fill="#435d70">RAW LABEL</text>
+<text x="815" y="191" font-size="18" font-weight="700" fill="#435d70">OBSERVED STEP</text>
+<rect x="38" y="205" width="1044" height="67" rx="10" fill="#ffffff"/>
+<text x="60" y="247" font-size="21" font-weight="700" fill="#132f45">c1 / p1</text>
+<text x="285" y="247" font-size="21" font-weight="400" fill="#132f45">4.1   ·   503</text>
+<text x="560" y="247" font-size="21" font-weight="400" fill="#132f45">opaque</text>
+<text x="815" y="247" font-size="21" font-weight="700" fill="#056957">0  ·  train</text>
+<rect x="38" y="281" width="1044" height="67" rx="10" fill="#ffffff"/>
+<text x="60" y="323" font-size="21" font-weight="700" fill="#132f45">c2 / p2</text>
+<text x="285" y="323" font-size="21" font-weight="400" fill="#132f45">4.2   ·   success</text>
+<text x="560" y="323" font-size="21" font-weight="400" fill="#132f45">v999</text>
+<text x="815" y="323" font-size="21" font-weight="700" fill="#056957">103  ·  train</text>
+<rect x="38" y="357" width="1044" height="67" rx="10" fill="#ffffff"/>
+<text x="60" y="399" font-size="21" font-weight="700" fill="#132f45">c3 / p3</text>
+<text x="285" y="399" font-size="21" font-weight="400" fill="#132f45">5.1   ·   prefill</text>
+<text x="560" y="399" font-size="21" font-weight="400" fill="#132f45">score</text>
+<text x="815" y="399" font-size="21" font-weight="700" fill="#056957">150  ·  judge</text>
+<text x="39" y="465" font-size="23" font-weight="700" fill="#132f45">Separate crash runs for D1    /    queue rows after restart</text>
+<rect x="38" y="488" width="340" height="66" rx="14" fill="#d6f4e9"/>
+<text x="60" y="530" font-size="24" font-weight="700" fill="#056957">Keep     1</text>
+<rect x="390" y="488" width="340" height="66" rx="14" fill="#e1ecf8"/>
+<text x="412" y="530" font-size="24" font-weight="700" fill="#125589">Stale     0</text>
+<rect x="742" y="488" width="340" height="66" rx="14" fill="#e1ecf8"/>
+<text x="764" y="530" font-size="24" font-weight="700" fill="#125589">Incomparable     0</text>
+<rect x="38" y="578" width="1044" height="54" rx="10" fill="#ffeeda"/>
+<text x="57" y="612" font-size="20" font-weight="700" fill="#983718">No live checkpoint trace. The two probes use independent inputs.</text>
+</svg>

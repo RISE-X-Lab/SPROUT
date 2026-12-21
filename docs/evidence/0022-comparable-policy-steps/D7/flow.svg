@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 656" width="1120" height="656" role="img" aria-labelledby="title desc" font-family="DejaVu Sans, sans-serif">
+<title id="title">What survives a consumer crash?</title><desc id="desc">D1   /   missing version   /   independent reads from a private PostgreSQL cluster</desc>
+<rect x="0" y="0" width="1120" height="656" rx="0" fill="#f5f8fa"/>
+<text x="38" y="44" font-size="19" font-weight="700" fill="#056957">SPROUT    /    UC-8     •     D7                                      FEASIBILITY      /      03</text>
+<text x="38" y="99" font-size="36" font-weight="700" fill="#132f45">What survives a consumer crash?</text>
+<text x="38" y="138" font-size="22" font-weight="400" fill="#435d70">D1   /   missing version   /   independent reads from a private PostgreSQL cluster</text>
+<rect x="38" y="175" width="324" height="154" rx="14" fill="#e1ecf8"/>
+<text x="56" y="215" font-size="22" font-weight="700" fill="#125589">01   Trainer process</text>
+<text x="56" y="263" font-size="22" font-weight="400" fill="#132f45">Save refusal</text>
+<text x="56" y="300" font-size="22" font-weight="400" fill="#132f45">No queue row</text>
+<text x="366" y="263" font-size="31" font-weight="700" fill="#435d70">→</text>
+<rect x="398" y="175" width="324" height="154" rx="14" fill="#d6f4e9"/>
+<text x="416" y="215" font-size="22" font-weight="700" fill="#056957">02   PostgreSQL</text>
+<text x="416" y="263" font-size="22" font-weight="400" fill="#132f45">Commit decision</text>
+<text x="416" y="300" font-size="22" font-weight="400" fill="#132f45">Pending ACK = true</text>
+<text x="726" y="263" font-size="31" font-weight="700" fill="#435d70">→</text>
+<rect x="758" y="175" width="324" height="154" rx="14" fill="#e1ecf8"/>
+<text x="776" y="215" font-size="22" font-weight="700" fill="#125589">03   Fresh trainer</text>
+<text x="776" y="263" font-size="22" font-weight="400" fill="#132f45">Recover decision</text>
+<text x="776" y="300" font-size="22" font-weight="400" fill="#132f45">Repeat saved ACK</text>
+<text x="40" y="371" font-size="23" font-weight="700" fill="#132f45">Test peer    /    outstanding deliveries before retry</text>
+<rect x="38" y="391" width="512" height="119" rx="14" fill="#ffffff"/>
+<text x="58" y="433" font-size="22" font-weight="700" fill="#132f45">Request lost</text>
+<text x="353" y="433" font-size="23" font-weight="700" fill="#056957">D1 + D2</text>
+<text x="58" y="481" font-size="22" font-weight="400" fill="#132f45">Replay D1. Recover its refusal.</text>
+<rect x="570" y="391" width="512" height="119" rx="14" fill="#ffffff"/>
+<text x="590" y="433" font-size="22" font-weight="700" fill="#132f45">Response lost</text>
+<text x="885" y="433" font-size="23" font-weight="700" fill="#056957">D2 only</text>
+<text x="590" y="481" font-size="22" font-weight="400" fill="#132f45">Retry from the pending flag.</text>
+<text x="40" y="550" font-size="22" font-weight="700" fill="#056957">Both retries leave one receipt, pending false and zero D1 queue rows.</text>
+<rect x="38" y="578" width="1044" height="54" rx="10" fill="#ffeeda"/>
+<text x="57" y="612" font-size="20" font-weight="700" fill="#983718">Peer commits are simulated. Production delivery and optimizer remain outside D7.</text>
+</svg>
