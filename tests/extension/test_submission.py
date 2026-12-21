@@ -458,13 +458,14 @@ class WorkerStudy:
         self.host = host
         self.root = root
         self.events = []
-        self.reader = self.service.login(self.keys[READER])[1]
+        self.reader = self.service.login(self.keys[READER])[1] if READER in self.keys else None
 
     def submit(self, key="root", bundle=None):
         token = self.service.login(self.keys[WRITER])[1]
         return submit(self.service, token, "study", key, bundle or pack(message=None))
 
-    def connect(self, name="B", **kwargs):
+    def connect(self, name="B", *, barrier=None, **kwargs):
+        import asyncio
         from contextlib import asynccontextmanager
 
         from sprout_ext.worker import Worker
@@ -477,6 +478,8 @@ class WorkerStudy:
             holds = Slots()
             self.events.append("reserve")
             try:
+                if barrier is not None:
+                    await asyncio.wait_for(barrier.wait(), timeout=10)
                 yield holds
             finally:
                 self.events.append(f"release:{len(holds.pins)}")
@@ -488,6 +491,7 @@ class WorkerStudy:
             self.keys[identity],
             root=self.root / name,
             cache=self.host,
+            platform="linux/amd64",
             reserve=reserve,
             guard=kwargs.pop("guard", lambda *_: True),
             can_stage=kwargs.pop("can_stage", lambda *_: True),
@@ -561,6 +565,16 @@ def _scripted_trial(monkeypatch):
     monkeypatch.setattr(PodmanEnvironment, "download_dir", no_download)
 
 
+def _submit_child(socket_dir, source, credential):
+    store = Store(socket_dir)
+    try:
+        service = Service(store, {WRITER: credential})
+        task = submit(service, service.login(credential)[1], "study", "root", pack(source, message=None))
+        assert task.state == "queued"
+    finally:
+        store.close()
+
+
 def _run_child(socket_dir, root, keys):
     import asyncio
     import os
@@ -594,13 +608,17 @@ def test_m1g_scripted_root(worker_study, store, cluster):
 
     s = worker_study
     source = shutil.copytree(SOURCE, s.root / "published")
-    task = s.submit(bundle=pack(source, message=None))
+    spawn = multiprocessing.get_context("spawn")
+    publisher = spawn.Process(target=_submit_child, args=(cluster.directory, source, s.keys[WRITER]))
+    publisher.start()
+    publisher.join(timeout=30)
+    assert publisher.exitcode == 0
+    [task] = reopen(s.service, s.reader, "study")
     assert task.state == "queued"
     shutil.rmtree(source)
     store.close()
-    child = multiprocessing.get_context("spawn").Process(
-        target=_run_child, args=(cluster.directory, s.root, s.keys)
-    )
+    worker = Principal("B", "worker", "study")
+    child = spawn.Process(target=_run_child, args=(cluster.directory, s.root, {worker: s.keys[worker]}))
     child.start()
     child.join(timeout=90)
     assert child.exitcode == 0
@@ -608,7 +626,7 @@ def test_m1g_scripted_root(worker_study, store, cluster):
     cluster.start()
     fresh = Store(cluster.directory)
     try:
-        service = Service(fresh, s.keys)
+        service = Service(fresh, {READER: s.keys[READER]})
         reader = service.login(s.keys[READER])[1]
         from sprout_ext.worker import read_results
 
@@ -617,7 +635,7 @@ def test_m1g_scripted_root(worker_study, store, cluster):
         assert state.task_id == result.task_id == task.task_id
         assert state.state == "finished" and result.rewards == {"reward": 1} and result.error is None
         assert result.trial_name == "root-" + result.attempt
-        print(f"study/root task={task.task_id[:8]} bundle={task.digest[:15]} source=removed")
+        print(f"study/root task={task.task_id[:8]} bundle={task.digest[:15]} submit_exit=0 source=removed")
         print("worker=B pins=1 sprout.run=1 scripted_requests=1 worker_exit=0")
         print(f"postgres=restarted reopen={state.state} attempt={result.attempt[:8]} reward=1 receipts=1")
     finally:
@@ -688,22 +706,22 @@ def test_m1g_disabled_dispatch(worker_study):
     s = worker_study
     for key, fields in (
         ("provider", {"model": "unavailable"}),
+        ("platform", {"platform": "linux/arm64"}),
         ("agent", {"agent": "foreign:Agent"}),
         ("kwargs", {"options": {"agent_kwargs": {}}}),
     ):
         bundle = pack_task(
             SOURCE,
-            platform="linux/amd64",
             resolve=lambda *_: "docker.io/library/python@sha256:" + "a" * 64,
-            **{"model": "openai/scripted", **fields},
+            **{"model": "openai/scripted", "platform": "linux/amd64", **fields},
         )
         task = s.submit(key, bundle)
         with pytest.raises(NotReady):
             asyncio.run(s.connect().run_once(task.task_id))
     with pytest.raises(ValueError, match="local scripted"):
         s.connect(scripted_url="https://provider.invalid/v1")
-    assert s.events == [] and s.states() == ["queued"] * 3
-    print("provider=denied agent_import=denied unknown_options=denied remote_url=denied reservations=0")
+    assert s.events == [] and s.states() == ["queued"] * 4
+    print("provider=denied platform=denied agent_import=denied options=denied url=denied holds=0")
 
 
 def test_m1g_competition(worker_study, monkeypatch):
@@ -723,18 +741,7 @@ def test_m1g_competition(worker_study, monkeypatch):
             return sprout.TrialRun(started[0], path, "root", {"reward": 0})
 
         monkeypatch.setattr(sprout, "run", run)
-        workers = [s.connect(name) for name in ("B", "C")]
-        for worker in workers:
-            original = worker._reserve
-            from contextlib import asynccontextmanager
-
-            @asynccontextmanager
-            async def wait_for_peer(task, reserve=original):
-                async with reserve(task) as holds:
-                    await asyncio.wait_for(both.wait(), timeout=10)
-                    yield holds
-
-            monkeypatch.setattr(worker, "_reserve", wait_for_peer)
+        workers = [s.connect(name, barrier=both) for name in ("B", "C")]
         outcomes = await asyncio.gather(*(w.run_once(task.task_id) for w in workers))
         assert outcomes.count(None) == 1
         assert all(not w._slot.locked() for w in workers)
@@ -790,3 +797,53 @@ def test_m1g_unsealed_result(worker_study, monkeypatch):
         asyncio.run(s.connect().run_once())
     assert s.results() == [] and s.states() == ["leased"] and s.events[-1] == "release:1"
     print("finish=denied state=leased visible_results=0 released_pins=1")
+
+
+def test_m1g_lost_heartbeat(worker_study, store, monkeypatch):
+    import asyncio
+
+    s = worker_study
+    s.submit()
+
+    async def run(*args, **kwargs):
+        try:
+            with store.transaction() as db:
+                db.execute("UPDATE sessions SET expires_at=0 WHERE subject='B'")
+            await asyncio.Event().wait()
+        finally:
+            s.events.append("stopped")
+
+    monkeypatch.setattr("sprout.run", run)
+    monkeypatch.setattr("sprout_ext.worker.HEARTBEAT_SECONDS", 0.5)
+
+    async def drive():
+        with pytest.raises(Unauthorized):
+            await asyncio.wait_for(s.connect().run_once(), timeout=10)
+
+    asyncio.run(drive())
+    assert s.events == ["reserve", "stopped", "release:1"]
+    assert s.results() == [] and s.states() == ["leased"]
+    print("session=expired renewal=denied order=stop,release results=0")
+
+
+def test_m1g_trial_error_result(worker_study, store, monkeypatch):
+    import asyncio
+
+    import sprout
+
+    s = worker_study
+    s.submit()
+
+    async def run(path, **kwargs):
+        return sprout.TrialRun(kwargs["trial_name"], path, "root", None, "AgentTimeout", "private")
+
+    monkeypatch.setattr(sprout, "run", run)
+    result = asyncio.run(s.connect().run_once())
+    assert result.error == "AgentTimeout" and result.rewards is None
+    assert s.results() == [result] and s.states() == ["finished"]
+    with store.transaction() as db:
+        assert b"private" not in db.execute("SELECT payload FROM scripted_results").fetchone()[0]
+        db.execute("UPDATE scripted_results SET payload=%s", (b"changed",))
+    with pytest.raises(ValueError, match="damaged"):
+        s.results()
+    print("trial_error=AgentTimeout private_detail=omitted damaged_result=rejected")

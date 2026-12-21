@@ -154,12 +154,14 @@ class Worker:
         *,
         root: Path,
         cache: Cache,
+        platform: str,
         scripted_url: str,
         reserve: Callable[[Task], AbstractAsyncContextManager[PreparationPolicy]],
         can_stage: Callable[[Session, Task], bool],
         guard: Admission,
     ) -> None:
-        if not re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}/v1", scripted_url):
+        match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1", scripted_url)
+        if not match or int(match[1]) > 65535:
             raise ValueError("expected a local scripted endpoint")
         self.session, self._token = service.login(credential)
         if identity.role != "worker" or self.session.principal != identity:
@@ -167,6 +169,7 @@ class Worker:
         self._service = service
         self._root = root.resolve()
         self._cache = cache
+        self._platform = platform
         self._url = scripted_url
         self._reserve = reserve
         self._can_stage = can_stage
@@ -209,12 +212,14 @@ class Worker:
             if hint is None:
                 return None
             task, bundle = hint
-            timeout = _timeout(bundle.manifest["run"])
+            manifest = bundle.manifest
+            if manifest["run"]["platform"] != self._platform:
+                raise NotReady("worker platform mismatch")
+            timeout = _timeout(manifest["run"])
             async with self._reserve(task) as policy:
                 path = stage(self._root / "inputs", bundle, task.digest)
                 pins = [
-                    await self._cache.prepare(image, policy=policy)
-                    for image in required_images(bundle.manifest)
+                    await self._cache.prepare(image, policy=policy) for image in required_images(manifest)
                 ]
                 async with self._authority(task, bundle, pins) as leases:
                     _verify(path, bundle.manifest["execution"])
@@ -262,7 +267,8 @@ class Worker:
 
         lease = grant.lease
         watch = Watchdog(grant, sent, stop)
-        try:
+
+        async def start() -> Result:
             name = "root-" + lease.attempt
             async with self._authority(task, bundle, pins) as leases:
                 _verify(path, bundle.manifest["execution"])
@@ -270,7 +276,10 @@ class Worker:
                     pass
             if not watch.running():
                 raise LeaseLost
-            trial = asyncio.create_task(self._trial(path, name, timeout, bundle, grant))
+            return await self._trial(path, name, timeout, bundle, grant)
+
+        try:
+            trial = asyncio.create_task(start())
             while not trial.done():
                 done, _ = await asyncio.wait({trial}, timeout=HEARTBEAT_SECONDS)
                 if done:
