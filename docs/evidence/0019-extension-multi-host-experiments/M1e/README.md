@@ -1,46 +1,50 @@
 ## What Changed
 
-A researcher could submit a root and reopen its lease with [#25](https://github.com/RISE-X-Lab/SPROUT/pull/25). A past warm-up still left the worker guessing whether the image and base were present. Now a local Python caller can inspect both, prefer an idle warm worker with `choose_worker`, or prepare a lone cold worker with `Cache.prepare`. A denied pull identifies the image and explains how to retry.
+A researcher can cancel a speculative warm-up while an execution worker needs the same image. In the [first review of #26](https://github.com/RISE-X-Lab/SPROUT/pull/26#issuecomment-7922693497), cancellation released the image lock and pull slot while the wrapper still ran. A second process could start another pull.
 
-`Cache.admission` reinspects the held bases before `Leases.claim`. In the demo, a worker loses its image after preparation. The researcher sees `queued` until the worker prepares again. The same submission then becomes `leased`.
+Now `Cache.prepare` keeps both resources through wrapper exit and then propagates cancellation. The waiter inspects again. It reuses a successful pull or retries a failed one. Cancellation can take up to the remaining command timeout plus cleanup. The pool's default bulk timeout is 1,800 seconds.
+
+The Python adapter also ranks eligible polls with `choose_worker`, accepts a lone cold worker and reports the image, cause and remedy on denial. `Cache.admission` rechecks held bases before `Leases.claim`. An evicted image leaves the root queued until the worker prepares it again.
 
 [Accepted ADR-0019](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md) covers UC-2. [Accepted ADR-0021 D3](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) selects PostgreSQL. This local adapter uses real PostgreSQL and fixture approvals. The tests simulate Podman, btrfs and the registry. No worker transport, live trial, training consumer or paid call ships here. M1f owns space and pin management. M1h owns two-host acceptance.
 
-![Eligible polls and coordinated preparation](context.svg)
+![Cancellation and control results](context.svg)
 
 ## Invariants
 
 1. **C2 placement.** Exclude unavailable workers first. Prefer full fresh coverage, then the oldest poll. No warm worker has to arrive before a cold one can start.
 2. **C2 identity.** Match the pinned repository digest and platform. Verify the image ID, sidecar, extraction format and read-only flag. Warm only the selected base. Leave overlay replay to each trial.
-3. **C3 coordination.** Cooperating processes share a lock per account, graph and digest. A second lock protects each store and image ID. Reinspect after each lock.
-4. **D3 admission.** Prepare outside PostgreSQL. Under the task lock, match the session, task, digests and deadline. Require current server approval on every live operation. Cancellation and authentication still use M1d.
+3. **C3 coordination.** Cooperating processes share a lock per account, graph and digest. A second lock protects each store and image ID. Reinspect after each lock. Repeated cancellation must never release a live pull.
+4. **D3 admission.** Prepare outside PostgreSQL. Under the task lock, match the session, task, digests and deadline. Require current server approval on every live operation. M1d enforces task state and authentication.
 
 ![The scripted root and the future training boundary](flow.svg)
 
 ## Quick Demo
 
-Run from the SPROUT root on this revision as a non-root Linux user. Use Python 3.12, `pip install -e '.[harbor,dev]' -r sprout_ext/requirements.txt` and PostgreSQL 16 server tools on PATH. [Reproduce](verification.md#reproduce) gives the isolated setup. The test starts a private Unix-socket cluster and submits `tests/fixtures/harbor/shell-task` as `study/root` on linux/amd64 with a synthetic Python digest.
+Run as a non-root Linux user at the SPROUT root on this revision. Use Python 3.12, procfs and `pip install -e '.[harbor,dev]' -r sprout_ext/requirements.txt`. [Reproduce](verification.md#reproduce) includes isolated setup. This case creates two processes, a shared temporary graph, two stores and a synthetic Python pin for linux/amd64. It cancels the warm-up while its wrapper is blocked.
 
 ```bash
-python3 -m pytest -q -s tests/extension/test_cache.py::test_postgres_pickup
+python3 -m pytest -q -s 'tests/extension/test_cache.py::test_pull_lifetime[cancel]'
 echo "exit=$?"
 ```
 
 ```text
-study/root 12d5aa9d sha256:1ddca9f9 A cold selected, evicted before claim, queued  <-- new: stale success gives no lease
-retry ready, leased generation=1, replay=same, capacity lost, renewal refused      <-- new: fresh check, same grant on replay
+cancel exit=0 pulls=1 peak=1 held=True exports=['two']  <-- new: one live pull at most
+waiter=present live_at_release=[0, 0] slots=0 live=0  <-- new: waiter reuses the image
 .
-1 passed in 1.21s
+1 passed in 0.67s
 exit=0
 ```
 
-The arrows are editorial notes. The task ID and bundle digest show eight hex digits. IDs and times vary. A skip means the database case did not run. In the fixtures, `ro` means read-only and an export counts one extraction through the wrapper.
+The arrows are annotations. The first exit code belongs to the waiter. The last belongs to pytest. In the original review, both driver and waiter exited zero despite two concurrent pulls. Compare `peak` and `held`. The two release counts cover the original slot and a fresh acquisition. PID means process ID. The test counts only fixture pull processes. Timings vary.
 
-![Harbor inputs, local inspect fields and server checks](input.svg)
+![Local image and PostgreSQL input fields](input.svg)
 
 ## Verification
 
-[Cache](checks.md#cache-tests) passed 36 cases including 14 with private PostgreSQL. [Extension](checks.md#extension) passed all 189. [Gates](checks.md#gates) and [100 Harbor contracts](checks.md#harbor-contracts) passed. The [full rerun](checks.md#repository-suite) recorded 942 passes, no failures or errors, 69 live Podman skips and 76 Harbor warnings. All five commands exited 0. The [interrupted run](checks.md#development-history) had no summary.
+All five local checks exited 0. The cache suite includes the [original 36 cases, including 14 on private PostgreSQL](checks.md#original-cases-and-database-subset) plus four cancellation cases. The full suite recorded 946 passes, no failures or errors, 69 live Podman skips and 76 Harbor warnings.
+
+[Red and green traces](checks.md#cancellation-regression) · [40 cache cases](checks.md#cache-tests) · [193 Extension cases](checks.md#extension) · [Gates](checks.md#gates) · [100 Harbor contracts](checks.md#harbor-contracts) · [Repository suite](checks.md#repository-suite)
 
 - C2 inputs · [Declared image](verification.md#declared-image) · [Matching overlay](verification.md#matching-overlay) · [Different build image](verification.md#different-build-image) · [Dockerfile only](verification.md#dockerfile-only)
 - C2 placement · [Warm placement](verification.md#warm-placement) · [Excluded polls](verification.md#excluded-polls) · [Eviction](verification.md#eviction)
@@ -49,6 +53,7 @@ The arrows are editorial notes. The task ID and bundle digest show eight hex dig
 - C3 preparation · [Cold race](verification.md#cold-race) · [Shared image ID](verification.md#shared-image-id) · [Missing policy](verification.md#missing-policy)
 - PostgreSQL · [PostgreSQL pickup](verification.md#postgresql-pickup) · [Capacity](verification.md#capacity) · [Budget](verification.md#budget) · [Placement](verification.md#placement) · [Cancellation](verification.md#cancellation) · [Authorization](verification.md#authorization)
 - Claim binding · [Worker binding](verification.md#worker-binding) · [Session epoch](verification.md#session-epoch) · [Bundle digest](verification.md#bundle-digest) · [Task identity](verification.md#task-identity) · [Experiment](verification.md#experiment) · [Expired evidence](verification.md#expired-evidence) · [Missing pin](verification.md#missing-pin) · [Changed image](verification.md#changed-image)
+- C3 cancellation · [Cancelled warmup](verification.md#cancelled-warmup) · [Uncancelled control](verification.md#uncancelled-control) · [Repeated cancellation](verification.md#repeated-cancellation) · [Denied after cancellation](verification.md#denied-after-cancellation)
 
 ## Integration
 

@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="568" viewBox="0 0 920 568" role="img"><title>Inputs to the cache and claim checks</title><desc>The same shell task drives separate overlay, registry and PostgreSQL cases.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="568" viewBox="0 0 920 568" role="img"><title>Inputs to the cache and claim checks</title><desc>Fixture inputs for the overlay, cancellation and PostgreSQL cases.</desc>
 <rect x="0" y="0" width="920" height="568" fill="#f1f5fa" rx="12"/>
 <text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-2     •     M1e                                        LOCAL EVIDENCE     /     03</text>
 <text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">Inputs to the cache and claim checks</text>
-<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">The same shell task drives separate overlay, registry and PostgreSQL cases.</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Fixture inputs for the overlay, cancellation and PostgreSQL cases.</text>
 <rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="142" width="6" height="84" fill="#08665e" rx="3"/>
 <text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Harbor task</text>
@@ -16,8 +16,8 @@
 <rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
 <text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Worker inventory</text>
-<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">mirror-wrapper    /    image ID bbbb…    /    ro=true</text>
-<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Check the graph, base sidecar, extraction format and read-only flag.</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">mirror-wrapper   /   image ID bbbb…   /   ro=true</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">F1 records wrapper PIDs for stores store and two in one graph.</text>
 <rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
 <text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Server evidence</text>

@@ -1,8 +1,90 @@
 # Local check receipts
 
-Measured 2026-12-21 on [6d5a316](https://github.com/RISE-X-Lab/SPROUT/tree/6d5a31617b235e54c6edeb080fb4ea01d8b68e51) with the [isolated setup](verification.md#reproduce). The final gates include the evidence documents. The local branch preserves [the original draft](https://github.com/RISE-X-Lab/SPROUT/tree/7b14cbed4767643ec154d4403c66f56c46462d2a) and incorporates [the PostgreSQL base](https://github.com/RISE-X-Lab/SPROUT/tree/8cb930fb800b97db97cd476790ebbe98d385819b). The draft's 14 cases covered inventory and candidate selection before the PostgreSQL integration. All counts below come from new runs.
+On 2026-12-21 the [original head](https://github.com/RISE-X-Lab/SPROUT/tree/9c28f3952fcf0167c0c519346ea7121eb2e6f601) supplied the failing implementation. The [test commit](https://github.com/RISE-X-Lab/SPROUT/commit/4dc065aa731318b32b198d6ba398306a47b23029) only adds the regression. The [fix](https://github.com/RISE-X-Lab/SPROUT/commit/cea60ec934b5ce5816ded099bfa0f8f362ae14a3) changes only cache.py. The same tests ran on both. The [historical receipts](https://github.com/RISE-X-Lab/SPROUT/blob/9c28f3952fcf0167c0c519346ea7121eb2e6f601/docs/evidence/0019-extension-multi-host-experiments/M1e/checks.md) predate F1. The new counts below come from the [isolated setup](verification.md#reproduce).
 
-Private paths, credentials and task contents are excluded. The [scenario manual](verification.md) has independent commands, real outputs and the correlation IDs. The following excerpts show suite totals and skip reasons.
+## Cancellation regression
+
+[Review F1](https://github.com/RISE-X-Lab/SPROUT/pull/26#issuecomment-7922693497) cancelled a warm-up after the pull started. We repeated the driver in a private temporary graph. We counted only PIDs recorded by our own wrapper instead of scanning other processes. The peak sample starts before cancellation. The uncancelled control starts the waiter during the pull. All four driver invocations exited 0. Compare the actual overlapping wrappers.
+
+| Driver | Runs | Output per run |
+| --- | ---: | --- |
+| Before, cancel | 5 | `exit 0 pulls 2 peak 2 exports ['two'] live 0` |
+| Before, control | 3 | `exit 0 pulls 1 peak 1 exports ['store', 'two'] live 0` |
+| After, cancel | 5 | `exit 0 pulls 1 peak 1 exports ['two'] live 0` |
+| After, control | 3 | `exit 0 pulls 1 peak 1 exports ['store', 'two'] live 0` |
+
+The deterministic test blocks the wrapper until it observes lock contention or two live processes. Run this command in separate checkouts of the test and fix commits. Each [independent case](verification.md#cancelled-warmup) has its own command. The excerpts omit traceback paths. The leading dot and F characters are pytest progress markers.
+
+```bash
+python3 -m pytest -q -s tests/extension/test_cache.py::test_pull_lifetime
+echo "exit=$?"
+```
+
+Before the fix at `4dc065a`
+
+```text
+cancel exit=0 pulls=2 peak=2 held=False exports=['two']
+waiter=absent live_at_release=[1, 0] slots=0 live=0
+Fcontrol exit=0 pulls=1 peak=1 held=True exports=['store', 'two']
+waiter=present live_at_release=[0, 0] slots=0 live=0
+.repeat exit=0 pulls=2 peak=2 held=False exports=['two']
+waiter=absent live_at_release=[1, 0] slots=0 live=0
+Fcancel-denied exit=0 pulls=2 peak=2 held=False exports=['two']
+waiter=absent live_at_release=[1, 0] slots=0 live=0
+3 failed, 1 passed in 2.20s
+exit=1
+```
+
+After the fix at `cea60ec`
+
+```text
+cancel exit=0 pulls=1 peak=1 held=True exports=['two']
+waiter=present live_at_release=[0, 0] slots=0 live=0
+.control exit=0 pulls=1 peak=1 held=True exports=['store', 'two']
+waiter=present live_at_release=[0, 0] slots=0 live=0
+.repeat exit=0 pulls=1 peak=1 held=True exports=['two']
+waiter=present live_at_release=[0, 0] slots=0 live=0
+.cancel-denied exit=0 pulls=2 peak=1 held=True exports=['two']
+waiter=absent live_at_release=[0, 0] slots=0 live=0
+4 passed in 2.14s
+exit=0
+```
+
+A single or repeated cancellation now leaves one pull and one export. The denial path still needs a second attempt. The waiter observes the missing image after the first process exits. The two pulls never overlap. A missing slot or lock release fails the reacquisition check. These results cover coroutine cancellation during a pull on a running event loop. They do not cover host failure, a killed worker, network bytes, real pin management or cancellation of a database task.
+
+## Original cases and database subset
+
+```text
+$ python3 -m pytest -q -s -rA tests/extension/test_cache.py -k 'not pull_lifetime'
+36 passed, 4 deselected in 15.99s
+exit=0
+$ python3 -m pytest -q -s -rA tests/extension/test_cache.py -k postgres
+14 passed, 26 deselected in 13.95s
+exit=0
+```
+
+The 14 real PostgreSQL cases belong to the original 36. Both sets are included once in the 40 cache cases. The excerpts below retain case names, summaries and skip reasons.
+
+## Repeated runs
+
+With asyncio debug mode enabled, the four regression cases passed in five independent runs. Each run created its own graph. These repeats do not add to the number of distinct cases.
+
+```bash
+PYTHONASYNCIODEBUG=1 python3 -m pytest -q -s -W error::ResourceWarning tests/extension/test_cache.py::test_pull_lifetime
+```
+
+```text
+4 passed in 2.25s
+exit=0
+4 passed in 2.21s
+exit=0
+4 passed in 2.22s
+exit=0
+4 passed in 2.21s
+exit=0
+4 passed in 2.16s
+exit=0
+```
 
 ## Cache tests
 
@@ -47,7 +129,11 @@ PASSED tests/extension/test_cache.py::test_postgres_refusal[experiment]
 PASSED tests/extension/test_cache.py::test_postgres_refusal[expired]
 PASSED tests/extension/test_cache.py::test_postgres_refusal[unpinned]
 PASSED tests/extension/test_cache.py::test_postgres_refusal[changed]
-36 passed in 14.95s
+PASSED tests/extension/test_cache.py::test_pull_lifetime[cancel]
+PASSED tests/extension/test_cache.py::test_pull_lifetime[control]
+PASSED tests/extension/test_cache.py::test_pull_lifetime[repeat]
+PASSED tests/extension/test_cache.py::test_pull_lifetime[cancel-denied]
+40 passed in 16.93s
 exit=0
 ```
 
@@ -94,6 +180,10 @@ PASSED tests/extension/test_cache.py::test_postgres_refusal[experiment]
 PASSED tests/extension/test_cache.py::test_postgres_refusal[expired]
 PASSED tests/extension/test_cache.py::test_postgres_refusal[unpinned]
 PASSED tests/extension/test_cache.py::test_postgres_refusal[changed]
+PASSED tests/extension/test_cache.py::test_pull_lifetime[cancel]
+PASSED tests/extension/test_cache.py::test_pull_lifetime[control]
+PASSED tests/extension/test_cache.py::test_pull_lifetime[repeat]
+PASSED tests/extension/test_cache.py::test_pull_lifetime[cancel-denied]
 PASSED tests/extension/test_claims.py::test_claim_race
 PASSED tests/extension/test_claims.py::test_reply_recovery
 PASSED tests/extension/test_claims.py::test_independent_finishes
@@ -247,7 +337,7 @@ PASSED tests/extension/test_submission.py::test_session_expires_before_commit
 PASSED tests/extension/test_submission.py::test_precommit_disconnect_rolls_back_bundle
 PASSED tests/extension/test_submission.py::test_lost_response_and_changed_file
 PASSED tests/extension/test_submission.py::test_exit_retry_and_reopen_by_experiment
-189 passed in 70.10s (0:01:10)
+193 passed in 75.66s (0:01:15)
 exit=0
 ```
 
@@ -384,7 +474,9 @@ exit=0
 
 ## Repository suite
 
-All 69 skips need live Podman. The isolated setup leaves the binary and store unavailable to protect existing data. The totals are 3 API, 2 CLI, 17 Harbor live, 9 mini-swe-agent, 22 Podman live and 16 support cases. The 76 warnings report Harbor Task.checksum deprecation. These checks do not establish host UID or GID mapping, registry access or real overlay execution.
+The isolated environment has no live Podman binary or store. Skipped cases provide no evidence for real worker mapping, registry access or two-host acceptance.
+
+The 69 skips cover 3 API, 2 CLI, 17 Harbor live, 9 mini-swe-agent, 22 Podman live and 16 support cases. The 76 warnings concern Harbor Task.checksum deprecation.
 
 ```bash
 python3 -m pytest -q -rap
@@ -459,13 +551,6 @@ SKIPPED [1] tests/support/test_fakes.py:267: needs podman on PATH or in $SPROUT_
 SKIPPED [1] tests/support/test_fakes.py:275: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
 SKIPPED [1] tests/support/test_fakes.py:284: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
 SKIPPED [1] tests/support/test_fakes.py:293: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
-942 passed, 69 skipped, 76 warnings in 428.18s (0:07:08)
+946 passed, 69 skipped, 76 warnings in 400.78s (0:06:40)
 exit=0
 ```
-
-## Development history
-
-- The original preparation draft allowed callers to omit the reservation policy. The regression failed before the required argument and passed afterwards.
-- The first local pickup test ran before Cache.admission existed. A later assertion compared reply timestamps as well as lease identity. M1d reads current server time on each replay. The final test checks the same lease, expiry and sequence with nondecreasing server time.
-- The first full run ended during the 35% progress line. The outer command exited 143 without a pytest summary. The cause is unknown. No pass count comes from that run. The repository result above uses a separate invocation of the same command.
-- The first gate with the README returned 1 for formatting of the Python example. Ruff formatted the example. No gate rule changed.

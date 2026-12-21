@@ -1,12 +1,12 @@
 # Reproduce
 
-Use a checkout of PR #26 on Ubuntu 24.04 x86_64. Run each command from the repository root as an unprivileged user. The [tested implementation](https://github.com/RISE-X-Lab/SPROUT/tree/6d5a31617b235e54c6edeb080fb4ea01d8b68e51) includes [#30](https://github.com/RISE-X-Lab/SPROUT/commit/8cb930fb800b97db97cd476790ebbe98d385819b). Later documentation commits leave the tested sources unchanged.
+Use a checkout of PR #26 on Ubuntu 24.04 x86_64. Run each command from the repository root as an unprivileged user. The [tested implementation](https://github.com/RISE-X-Lab/SPROUT/tree/cea60ec934b5ce5816ded099bfa0f8f362ae14a3) includes [#30](https://github.com/RISE-X-Lab/SPROUT/commit/8cb930fb800b97db97cd476790ebbe98d385819b). Later documentation commits leave the tested sources unchanged.
 
 Use Bash, Git, Python 3.12 with venv, PostgreSQL runtime libraries, Ubuntu package indexes and package download access. Create a fresh private directory. Stop on setup errors. Keep the same environment for each independent command.
 
 ```bash
 test "$(id -u)" -ne 0
-git diff --exit-code 6d5a31617b235e54c6edeb080fb4ea01d8b68e51 -- sprout_ext tests/extension
+git diff --exit-code cea60ec934b5ce5816ded099bfa0f8f362ae14a3 -- sprout_ext tests/extension
 work=$(mktemp -d)
 /usr/bin/python3.12 -m venv "$work/venv"
 source "$work/venv/bin/activate"
@@ -31,16 +31,17 @@ Measured on 2026-12-21 with Ubuntu 24.04.4, Python 3.12.3, PostgreSQL 16.16, psy
 
 [PostgreSQL fixtures](../../../../tests/extension/conftest.py) start one private cluster per database case with TCP disabled. Each case submits the [shell task](../../../../tests/fixtures/harbor/shell-task) as study/root with openai/scripted. Worker and submitter sessions use disposable secrets. Capacity and budget checks use fixture approvals. The task and bundle identifiers show eight hex digits. IDs and timings vary. Every case requires one pass, exit 0 and no skip.
 
+The four F1 cases need Linux procfs. The shell wrapper records its own process ID in the private test directory. It waits for a file before publishing the image. The second Python process attempts the same real file lock. Its first failed lock attempt or a second live wrapper opens the observation window. The parent samples the blocked processes before it releases the wrapper. The 15-second test guard bounds the handshake. No network traffic is measured.
+
+The field `exit` on the first line belongs to the waiter. The final `exit` belongs to pytest. Neither alone proves exclusivity. Check the peak and the inventory too. `held` requires a blocked waiter, an active fixture slot and an unfinished warm-up. `live_at_release` counts the first wrapper at slot release and again after the lock and slot are reacquired. `live` counts surviving recorded pull PIDs. Each cancelled warm-up must raise CancelledError and leave no pin. [Red and green comparison](checks.md#cancellation-regression) records the review trigger.
+
 ![Fixture fields](input.svg)
 
 ## Declared image
 
-**Question** · Which image warms without a Dockerfile?
-
-**Expected** · Use the declared Python pin for both contexts.
-
+**Question** · Which image warms without a Dockerfile?<br>
+**Expected** · Use the declared Python pin for both contexts.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_selected_bases_and_replay[declared]'
 echo "exit=$?"
@@ -48,7 +49,7 @@ echo "exit=$?"
 ```text
 declared sha256:e2e6833e54b853a1aeab82e9f6083b0d68513fb0bfe88be20381542ebe5df8fb ready, replay False
 .
-1 passed in 0.35s
+1 passed in 0.34s
 exit=0
 ```
 
@@ -56,12 +57,9 @@ exit=0
 
 ## Matching overlay
 
-**Question** · Does a matching FROM retain COPY and RUN?
-
-**Expected** · Prepare one base and keep both instructions.
-
+**Question** · Does a matching FROM retain COPY and RUN?<br>
+**Expected** · Prepare one base and keep both instructions.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_selected_bases_and_replay[matching]'
 echo "exit=$?"
@@ -77,12 +75,9 @@ exit=0
 
 ## Different build image
 
-**Question** · Does a builder FROM replace the runtime image?
-
-**Expected** · Keep the declared Python pin and ignore builder instructions.
-
+**Question** · Does a builder FROM replace the runtime image?<br>
+**Expected** · Keep the declared Python pin and ignore builder instructions.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_selected_bases_and_replay[different]'
 echo "exit=$?"
@@ -90,7 +85,7 @@ echo "exit=$?"
 ```text
 different sha256:255a660e732fb382edd8ef2d91084b562d1741372f60ffdc7a4059a93f0a4d63 ready, replay False
 .
-1 passed in 0.33s
+1 passed in 0.32s
 exit=0
 ```
 
@@ -98,12 +93,9 @@ exit=0
 
 ## Dockerfile only
 
-**Question** · Can the main environment omit docker_image?
-
-**Expected** · Take the base from FROM and preserve COPY and RUN.
-
+**Question** · Can the main environment omit docker_image?<br>
+**Expected** · Take the base from FROM and preserve COPY and RUN.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_selected_bases_and_replay[dockerfile]'
 echo "exit=$?"
@@ -119,12 +111,9 @@ exit=0
 
 ## Warm placement
 
-**Question** · Which idle worker wins?
-
-**Expected** · B beats cold A and newer warm C. A wins alone.
-
+**Question** · Which idle worker wins?<br>
+**Expected** · B beats cold A and newer warm C. A wins alone.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_cache.py::test_warm_then_oldest_and_lone_cold
 echo "exit=$?"
@@ -133,7 +122,7 @@ echo "exit=$?"
 [('A', 11, ('absent',)), ('B', 12, ('ready',)), ('C', 13, ('ready',))]
 selected B cold alone A
 .
-1 passed in 0.18s
+1 passed in 0.19s
 exit=0
 ```
 
@@ -141,12 +130,9 @@ exit=0
 
 ## Excluded polls
 
-**Question** · Can stale success reserve work?
-
-**Expected** · Exclude disconnected, busy, expired and incompatible polls.
-
+**Question** · Can stale success reserve work?<br>
+**Expected** · Exclude disconnected, busy, expired and incompatible polls.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_cache.py::test_hard_constraints_and_stale_success
 echo "exit=$?"
@@ -154,7 +140,7 @@ echo "exit=$?"
 ```text
 UC2-exclusions ['disconnected', 'busy', 'stale poll', 'wrong platform']
 .
-1 passed in 0.17s
+1 passed in 0.18s
 exit=0
 ```
 
@@ -162,12 +148,9 @@ exit=0
 
 ## Eviction
 
-**Question** · Does a previous success survive removal?
-
-**Expected** · Inspect five times without a pull.
-
+**Question** · Does a previous success survive removal?<br>
+**Expected** · Inspect five times without a pull.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_cache.py::test_reinspect_after_eviction
 echo "exit=$?"
@@ -175,7 +158,7 @@ echo "exit=$?"
 ```text
 UC2-evict mirror-wrapper [('absent', None), ('image-only', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), ('ready', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), ('image-only', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), ('absent', None)]
 .
-1 passed in 0.27s
+1 passed in 0.26s
 exit=0
 ```
 
@@ -183,12 +166,9 @@ exit=0
 
 ## Base config
 
-**Question** · What happens after changing the saved OCI config?
-
-**Expected** · Keep the image but withhold ready status.
-
+**Question** · What happens after changing the saved OCI config?<br>
+**Expected** · Keep the image but withhold ready status.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_untrusted_base[config]'
 echo "exit=$?"
@@ -204,12 +184,9 @@ exit=0
 
 ## Base identity
 
-**Question** · What happens after changing the sidecar image ID?
-
-**Expected** · Keep the image but withhold ready status.
-
+**Question** · What happens after changing the sidecar image ID?<br>
+**Expected** · Keep the image but withhold ready status.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_untrusted_base[digest]'
 echo "exit=$?"
@@ -217,7 +194,7 @@ echo "exit=$?"
 ```text
 digest image-only base identity mismatch
 .
-1 passed in 0.25s
+1 passed in 0.26s
 exit=0
 ```
 
@@ -225,12 +202,9 @@ exit=0
 
 ## Extraction format
 
-**Question** · What happens after changing the extraction format?
-
-**Expected** · Keep the image but withhold ready status.
-
+**Question** · What happens after changing the extraction format?<br>
+**Expected** · Keep the image but withhold ready status.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_untrusted_base[extract]'
 echo "exit=$?"
@@ -238,7 +212,7 @@ echo "exit=$?"
 ```text
 extract image-only obsolete extraction format
 .
-1 passed in 0.24s
+1 passed in 0.25s
 exit=0
 ```
 
@@ -246,12 +220,9 @@ exit=0
 
 ## Base repository
 
-**Question** · What happens after changing the sidecar repository list?
-
-**Expected** · Keep the image but withhold ready status.
-
+**Question** · What happens after changing the sidecar repository list?<br>
+**Expected** · Keep the image but withhold ready status.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_untrusted_base[repo_digests]'
 echo "exit=$?"
@@ -267,12 +238,9 @@ exit=0
 
 ## Damaged sidecar
 
-**Question** · What happens after changing the JSON syntax?
-
-**Expected** · Keep the image but withhold ready status.
-
+**Question** · What happens after changing the JSON syntax?<br>
+**Expected** · Keep the image but withhold ready status.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_untrusted_base[malformed]'
 echo "exit=$?"
@@ -280,7 +248,7 @@ echo "exit=$?"
 ```text
 malformed image-only invalid sidecar
 .
-1 passed in 0.24s
+1 passed in 0.25s
 exit=0
 ```
 
@@ -288,12 +256,9 @@ exit=0
 
 ## Writable base
 
-**Question** · What happens after changing the read-only property?
-
-**Expected** · Keep the image but withhold ready status.
-
+**Question** · What happens after changing the read-only property?<br>
+**Expected** · Keep the image but withhold ready status.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_untrusted_base[ro]'
 echo "exit=$?"
@@ -301,7 +266,7 @@ echo "exit=$?"
 ```text
 ro image-only base is not read-only
 .
-1 passed in 0.24s
+1 passed in 0.25s
 exit=0
 ```
 
@@ -309,12 +274,9 @@ exit=0
 
 ## Worker identity
 
-**Question** · Can an unexpected graph, account or broken inspect trigger a pull?
-
-**Expected** · Reject each check before a pull.
-
+**Question** · Can an unexpected graph, account or broken inspect trigger a pull?<br>
+**Expected** · Reject each check before a pull.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_cache.py::test_account_graph_and_inspect_failure
 echo "exit=$?"
@@ -329,12 +291,9 @@ exit=0
 
 ## Denied pull
 
-**Question** · How does a worker recover from registry denial?
-
-**Expected** · Show the affected pin, reason and remedy without leaking stderr. Restore access and retry.
-
+**Question** · How does a worker recover from registry denial?<br>
+**Expected** · Show the affected pin, reason and remedy without leaking stderr. Restore access and retry.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_cache.py::test_denial_and_retry
 echo "exit=$?"
@@ -351,12 +310,9 @@ exit=0
 
 ## Mirror digest
 
-**Question** · Can a mirror return a different or invalid repository digest?
-
-**Expected** · Reject the inspected image before extraction.
-
+**Question** · Can a mirror return a different or invalid repository digest?<br>
+**Expected** · Reject the inspected image before extraction.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_mirror[RepoDigests-value0-repository digest mismatch]'
 echo "exit=$?"
@@ -372,12 +328,9 @@ exit=0
 
 ## Mirror architecture
 
-**Question** · Can a mirror return a different or invalid CPU architecture?
-
-**Expected** · Reject the inspected image before extraction.
-
+**Question** · Can a mirror return a different or invalid CPU architecture?<br>
+**Expected** · Reject the inspected image before extraction.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_mirror[Architecture-arm64-image platform mismatch]'
 echo "exit=$?"
@@ -393,12 +346,9 @@ exit=0
 
 ## Mirror variant
 
-**Question** · Can a mirror return a different or invalid platform variant?
-
-**Expected** · Reject the inspected image before extraction.
-
+**Question** · Can a mirror return a different or invalid platform variant?<br>
+**Expected** · Reject the inspected image before extraction.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_mirror[Variant-v8-image platform mismatch]'
 echo "exit=$?"
@@ -414,12 +364,9 @@ exit=0
 
 ## Mirror image ID
 
-**Question** · Can a mirror return a different or invalid image ID path?
-
-**Expected** · Reject the inspected image before extraction.
-
+**Question** · Can a mirror return a different or invalid image ID path?<br>
+**Expected** · Reject the inspected image before extraction.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_mirror[Id-../bad-invalid image ID]'
 echo "exit=$?"
@@ -435,12 +382,9 @@ exit=0
 
 ## Cold race
 
-**Question** · Can four processes prepare one cold image in two stores?
-
-**Expected** · Pull once and export once per store.
-
+**Question** · Can four processes prepare one cold image in two stores?<br>
+**Expected** · Pull once and export once per store.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_prepare_race[False]'
 echo "exit=$?"
@@ -448,7 +392,7 @@ echo "exit=$?"
 ```text
 processes=4 aliases=False pulls=1 exports=['one', 'two']
 .
-1 passed in 0.77s
+1 passed in 0.78s
 exit=0
 ```
 
@@ -456,12 +400,9 @@ exit=0
 
 ## Shared image ID
 
-**Question** · Can two local references with different digest locks duplicate an extraction?
-
-**Expected** · Reuse one local image ID per store.
-
+**Question** · Can two local references with different digest locks duplicate an extraction?<br>
+**Expected** · Reuse one local image ID per store.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_prepare_race[True]'
 echo "exit=$?"
@@ -469,7 +410,7 @@ echo "exit=$?"
 ```text
 processes=4 aliases=True pulls=0 exports=['one', 'two']
 .
-1 passed in 0.61s
+1 passed in 0.67s
 exit=0
 ```
 
@@ -477,12 +418,9 @@ exit=0
 
 ## Missing policy
 
-**Question** · Can preparation omit the capacity policy?
-
-**Expected** · Require the policy before any external command.
-
+**Question** · Can preparation omit the capacity policy?<br>
+**Expected** · Require the policy before any external command.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_cache.py::test_reservation_required
 echo "exit=$?"
@@ -497,21 +435,18 @@ exit=0
 
 ## PostgreSQL pickup
 
-**Question** · Can a cold worker claim after a stale success?
-
-**Expected** · Reject the evicted image. Retry after preparation. Recover the same lease. Block renewal after capacity loss.
-
+**Question** · Can a cold worker claim after a stale success?<br>
+**Expected** · Reject the evicted image. Retry after preparation. Recover the same lease. Block renewal after capacity loss.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_cache.py::test_postgres_pickup
 echo "exit=$?"
 ```
 ```text
-study/root 12d5aa9d sha256:1ddca9f9 A cold selected, evicted before claim, queued
+study/root 02d2f672 sha256:1ddca9f9 A cold selected, evicted before claim, queued
 retry ready, leased generation=1, replay=same, capacity lost, renewal refused
 .
-1 passed in 1.21s
+1 passed in 1.13s
 exit=0
 ```
 
@@ -519,20 +454,17 @@ exit=0
 
 ## Capacity
 
-**Question** · Can the worker claim if we deny capacity?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we deny capacity?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[capacity]'
 echo "exit=$?"
 ```
 ```text
-study/root f82cc0b1 capacity leases=0
+study/root 3823e969 capacity leases=0
 .
-1 passed in 1.10s
+1 passed in 1.07s
 exit=0
 ```
 
@@ -540,18 +472,15 @@ exit=0
 
 ## Budget
 
-**Question** · Can the worker claim if we deny the budget?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we deny the budget?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[budget]'
 echo "exit=$?"
 ```
 ```text
-study/root 99dfe229 budget leases=0
+study/root 5cc661c6 budget leases=0
 .
 1 passed in 1.10s
 exit=0
@@ -561,20 +490,17 @@ exit=0
 
 ## Placement
 
-**Question** · Can the worker claim if we withdraw placement approval?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we withdraw placement approval?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[placement]'
 echo "exit=$?"
 ```
 ```text
-study/root 80b276b5 placement leases=0
+study/root 1d14cbc6 placement leases=0
 .
-1 passed in 1.11s
+1 passed in 1.15s
 exit=0
 ```
 
@@ -582,20 +508,17 @@ exit=0
 
 ## Cancellation
 
-**Question** · Can the worker claim if we commit cancelled on the task row?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we commit cancelled on the task row?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[cancelled]'
 echo "exit=$?"
 ```
 ```text
-study/root 1839760d cancelled leases=0
+study/root 6267e1d9 cancelled leases=0
 .
-1 passed in 1.09s
+1 passed in 1.11s
 exit=0
 ```
 
@@ -603,20 +526,17 @@ exit=0
 
 ## Authorization
 
-**Question** · Can the worker claim if we use an invalid bearer or a reader session?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we use an invalid bearer or a reader session?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[auth]'
 echo "exit=$?"
 ```
 ```text
-study/root 7d961167 auth leases=0
+study/root 5a95b304 auth leases=0
 .
-1 passed in 1.09s
+1 passed in 1.08s
 exit=0
 ```
 
@@ -624,20 +544,17 @@ exit=0
 
 ## Worker binding
 
-**Question** · Can the worker claim if we claim as B using evidence for A?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we claim as B using evidence for A?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[worker]'
 echo "exit=$?"
 ```
 ```text
-study/root e0abc26f worker leases=0
+study/root f96b321a worker leases=0
 .
-1 passed in 1.12s
+1 passed in 1.15s
 exit=0
 ```
 
@@ -645,20 +562,17 @@ exit=0
 
 ## Session epoch
 
-**Question** · Can the worker claim if we change the expected worker epoch?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we change the expected worker epoch?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[epoch]'
 echo "exit=$?"
 ```
 ```text
-study/root 66d8a2cb epoch leases=0
+study/root 28af61d9 epoch leases=0
 .
-1 passed in 1.13s
+1 passed in 1.08s
 exit=0
 ```
 
@@ -666,20 +580,17 @@ exit=0
 
 ## Bundle digest
 
-**Question** · Can the worker claim if we change the expected bundle digest?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we change the expected bundle digest?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[digest]'
 echo "exit=$?"
 ```
 ```text
-study/root 62be3e64 digest leases=0
+study/root 3fe8e2e2 digest leases=0
 .
-1 passed in 1.06s
+1 passed in 1.11s
 exit=0
 ```
 
@@ -687,20 +598,17 @@ exit=0
 
 ## Task identity
 
-**Question** · Can the worker claim if we change the task ID in the evidence?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we change the task ID in the evidence?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[task]'
 echo "exit=$?"
 ```
 ```text
-study/root 800ce0ea task leases=0
+study/root ab0e9785 task leases=0
 .
-1 passed in 1.05s
+1 passed in 1.13s
 exit=0
 ```
 
@@ -708,20 +616,17 @@ exit=0
 
 ## Experiment
 
-**Question** · Can the worker claim if we change the expected experiment?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we change the expected experiment?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[experiment]'
 echo "exit=$?"
 ```
 ```text
-study/root 9dd700c2 experiment leases=0
+study/root 4cc50f3f experiment leases=0
 .
-1 passed in 1.10s
+1 passed in 1.22s
 exit=0
 ```
 
@@ -729,20 +634,17 @@ exit=0
 
 ## Expired evidence
 
-**Question** · Can the worker claim if we set the evidence lifetime to zero?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we set the evidence lifetime to zero?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[expired]'
 echo "exit=$?"
 ```
 ```text
-study/root ce20ab89 expired leases=0
+study/root 3c06eb27 expired leases=0
 .
-1 passed in 1.18s
+1 passed in 1.14s
 exit=0
 ```
 
@@ -750,20 +652,17 @@ exit=0
 
 ## Missing pin
 
-**Question** · Can the worker claim if we clear the held pins?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we clear the held pins?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[unpinned]'
 echo "exit=$?"
 ```
 ```text
-study/root afbeb098 unpinned leases=0
+study/root b531ba6e unpinned leases=0
 .
-1 passed in 1.08s
+1 passed in 1.17s
 exit=0
 ```
 
@@ -771,21 +670,94 @@ exit=0
 
 ## Changed image
 
-**Question** · Can the worker claim if we change the local image ID after preparation?
-
-**Expected** · Refuse the claim without inserting a lease.
-
+**Question** · Can the worker claim if we change the local image ID after preparation?<br>
+**Expected** · Refuse the claim without inserting a lease.<br>
 **Command and observation**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_cache.py::test_postgres_refusal[changed]'
 echo "exit=$?"
 ```
 ```text
-study/root d8d8b0fa changed leases=0
+study/root d1431633 changed leases=0
 .
-1 passed in 1.05s
+1 passed in 1.25s
 exit=0
 ```
 
 **Interpretation** · The changed case reads leases=0 from PostgreSQL after the attempt.
+
+## Cancelled warmup
+
+**Question** · Can another process start a second pull after a warm-up cancellation?<br>
+**Expected** · Hold the slot and lock until the wrapper exits. Propagate cancellation. Let the waiter reuse the image.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_cache.py::test_pull_lifetime[cancel]'
+echo "exit=$?"
+```
+```text
+cancel exit=0 pulls=1 peak=1 held=True exports=['two']
+waiter=present live_at_release=[0, 0] slots=0 live=0
+.
+1 passed in 0.67s
+exit=0
+```
+
+**Interpretation** · Read peak=1, held=True and waiter=present together. Only the store named `two` exports a base. Both releases see zero live wrappers and the final counts are zero.
+
+## Uncancelled control
+
+**Question** · Do normal warm-up and execution still share the image?<br>
+**Expected** · Export one base in each store after one pull.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_cache.py::test_pull_lifetime[control]'
+echo "exit=$?"
+```
+```text
+control exit=0 pulls=1 peak=1 held=True exports=['store', 'two']
+waiter=present live_at_release=[0, 0] slots=0 live=0
+.
+1 passed in 0.76s
+exit=0
+```
+
+**Interpretation** · The output lists `store` and `two`. The waiter first sees present. The slot and lock can be acquired again.
+
+## Repeated cancellation
+
+**Question** · Can a second cancellation interrupt the wait for the pull?<br>
+**Expected** · Keep the slot through both requests. The warm-up must raise CancelledError without pinning.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_cache.py::test_pull_lifetime[repeat]'
+echo "exit=$?"
+```
+```text
+repeat exit=0 pulls=1 peak=1 held=True exports=['two']
+waiter=present live_at_release=[0, 0] slots=0 live=0
+.
+1 passed in 0.66s
+exit=0
+```
+
+**Interpretation** · Compare with the single cancellation. The first release shows zero live wrappers and only the second store exports its base.
+
+## Denied after cancellation
+
+**Question** · What if the in-flight pull fails after cancellation?<br>
+**Expected** · Propagate cancellation and let the waiter retry only after it observes an absent image.<br>
+**Command and observation**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_cache.py::test_pull_lifetime[cancel-denied]'
+echo "exit=$?"
+```
+```text
+cancel-denied exit=0 pulls=2 peak=1 held=True exports=['two']
+waiter=absent live_at_release=[0, 0] slots=0 live=0
+.
+1 passed in 0.68s
+exit=0
+```
+
+**Interpretation** · Two attempts with peak=1 show a serial retry. The refused pull creates no base. Only the second store exports.
