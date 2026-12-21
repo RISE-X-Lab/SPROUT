@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import fcntl
+import hashlib
 import json
 import os
 import re
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_cli import PodmanError, run_command
@@ -113,6 +117,29 @@ _RECHECK = "Check the worker account, wrapper and local store, then retry prepar
 _REPAIR = "Check the managed base and sidecar before retrying preparation."
 
 
+class PreparationPolicy(Protocol):
+    """Capacity hooks for M1f. The caller owns reservation and pin lifetimes."""
+
+    def pull_slot(self) -> AbstractAsyncContextManager[object]: ...
+    async def before_extract(self, image: Image, image_id: str) -> None: ...
+    async def pin(self, ready: Observation) -> None: ...
+
+
+@asynccontextmanager
+async def _lock(directory: Path, *key: str) -> AsyncIterator[None]:
+    """Keep stable lock files. Closing the descriptor releases flock, including on cancellation."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    name = hashlib.sha256(json.dumps(key).encode()).hexdigest()
+    with (directory / name).open("a") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(0.025)
+        yield
+
+
 def _verify_image(image: Image, record: dict[str, Any]) -> str:
     digests = record.get("RepoDigests")
     if not isinstance(digests, list) or image.reference not in digests:
@@ -200,3 +227,59 @@ class Cache:
             ["btrfs", "property", "get", "-ts", str(base), "ro"], timeout=self.pool.timeout
         )
         return "" if prop.strip() == "ro=true" else "base is not read-only"
+
+    def image_lock(self, image: Image) -> AbstractAsyncContextManager[None]:
+        """Acquire first, including during eviction. All stores share one private host lock directory."""
+        return _lock(self.locks, "image", str(self.uid), str(self.graph_root), image.reference.split("@")[1])
+
+    def base_lock(self, image_id: str) -> AbstractAsyncContextManager[None]:
+        """Acquire second. Multiple repository digests can name the same local image ID."""
+        return _lock(self.locks, "base", str(self.pool.store.path), image_id)
+
+    async def _pull(self, image: Image) -> None:
+        try:
+            await self._command("pull", "--platform", image.platform, image.reference, pull=True)
+        except PodmanError as error:
+            if re.search(
+                r"denied|unauthorized|authentication required|forbidden|\b40[13]\b", str(error), re.I
+            ):
+                raise CacheError(
+                    image,
+                    "registry access denied",
+                    "Restore pull access for the worker account in its configured registry or mirror, "
+                    "then retry prepare with the same pinned image.",
+                ) from None
+            raise CacheError(
+                image, "image pull failed", "Check registry connectivity and retry prepare."
+            ) from None
+        except OSError:
+            raise CacheError(image, "cannot run the pull wrapper", _RECHECK) from None
+
+    async def prepare(self, image: Image, *, policy: PreparationPolicy) -> Observation:
+        """Warm or start through this path. Admission precedes it and trial pins outlive both locks."""
+        async with self.image_lock(image):
+            item = await self.inspect(image)
+            if item.state == "absent":
+                async with policy.pull_slot():
+                    await self._pull(image)
+                item = await self.inspect(image)
+            image_id = item.image_id
+            if image_id is None:
+                raise CacheError(image, "pull did not provide the requested image", _RECHECK)
+            async with self.base_lock(image_id):
+                current = await self.inspect(image)
+                if current.image_id != image_id:
+                    raise CacheError(image, "image changed during preparation", _RECHECK)
+                if current.state != "ready":
+                    if current.reason != "missing base":
+                        raise CacheError(image, current.reason, _REPAIR)
+                    await policy.before_extract(image, image_id)
+                    try:
+                        await self.pool.prepare(image.reference)
+                    except (OSError, PodmanError, ValueError, TimeoutError):
+                        raise CacheError(image, "base extraction failed", _REPAIR) from None
+                    current = await self.inspect(image)
+                    if current.state != "ready" or current.image_id != image_id:
+                        raise CacheError(image, "base verification failed after extraction", _REPAIR)
+                await policy.pin(current)
+                return current

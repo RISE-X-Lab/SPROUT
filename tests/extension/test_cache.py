@@ -2,10 +2,13 @@
 
 import asyncio
 import json
+import multiprocessing
 import os
 import shutil
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -90,7 +93,6 @@ def test_hard_constraints_and_stale_success():
     print("UC2-exclusions", [c.exclusion for c in choose_worker((IMAGE,), polls, now=14, ttl=5).candidates])
 
 
-# Exercise real command dispatch, core publication and sidecars against a private fake graph.
 _WRAPPER = r"""#!/bin/sh
 set -eu
 g=$(dirname "$0")
@@ -106,7 +108,7 @@ case "$1" in
         sleep 0.05
         cp "$g/registry" "$g/local" ;;
     create) echo container ;;
-    export) sleep 0.05; echo rootfs ;;
+    export) basename "$PWD" >> "$g/exports"; sleep 0.05; echo rootfs ;;
     unshare) cat >/dev/null ;;
     rm) ;;
     *) exit 2 ;;
@@ -190,3 +192,106 @@ def test_account_graph_and_inspect_failure(cache, tmp_path):
     with pytest.raises(CacheError, match="cannot verify"):
         asyncio.run(cache.inspect(IMAGE))
     assert "pull" not in (tmp_path / "commands").read_text()
+
+
+class Slots:
+    """Fixture approval for a single private cache. M1f owns real reservations and pin release."""
+
+    def __init__(self):
+        self.pins = []
+
+    def pull_slot(self):
+        return nullcontext()
+
+    async def before_extract(self, image, image_id):
+        assert image_id == ID
+
+    async def pin(self, ready):
+        self.pins.append(ready)
+
+
+def test_denial_and_retry(cache, tmp_path):
+    denied = tmp_path / "deny"
+    denied.touch()
+    slots = Slots()
+    with pytest.raises(CacheError) as failure:
+        asyncio.run(cache.prepare(IMAGE, policy=slots))
+    message = str(failure.value)
+    assert PIN in message and "registry access denied" in message
+    assert "private-test-detail" not in message and "Restore pull access" in message and "retry" in message
+    assert not slots.pins and asyncio.run(cache.inspect(IMAGE)).state == "absent"
+    print("mirror-wrapper absent", message)
+    denied.unlink()
+    item = asyncio.run(cache.prepare(IMAGE, policy=slots))
+    assert slots.pins == [item] and item.state == "ready" and item.image_id == ID
+    assert item.image == IMAGE and (cache.pool.store.bases / ID / "property").read_text().strip() == "ro=true"
+    assert (tmp_path / "commands").read_text().splitlines().count(f"pull --platform linux/amd64 {PIN}") == 2
+    print("retry", item.state, item.image.platform, item.image_id, "ro=true")
+
+
+@pytest.mark.parametrize(
+    "field,value,reason",
+    [
+        ("RepoDigests", [PIN[:-1] + "c"], "repository digest mismatch"),
+        ("Architecture", "arm64", "image platform mismatch"),
+        ("Variant", "v8", "image platform mismatch"),
+        ("Id", "../bad", "invalid image ID"),
+    ],
+)
+def test_mirror(cache, tmp_path, field, value, reason):
+    registry = tmp_path / "registry"
+    record = json.loads(registry.read_text())
+    record[0][field] = value
+    registry.write_text(json.dumps(record))
+    slots = Slots()
+    with pytest.raises(CacheError, match=reason):
+        asyncio.run(cache.prepare(IMAGE, policy=slots))
+    assert not slots.pins and not (tmp_path / "exports").exists()
+    print("mirror-wrapper", field, reason, "exports=0 pins=0")
+
+
+def _race(root, store, image, barrier):
+    with patch("sprout_sandbox.btrfs_store.store_problem", return_value=None):
+        worker = _cache(root, store)
+        barrier.wait(timeout=30)
+        slots = Slots()
+        item = asyncio.run(worker.prepare(image, policy=slots))
+        assert item.state == "ready" and item.image_id == ID and slots.pins == [item]
+
+
+@pytest.mark.parametrize("aliases", [False, True])
+def test_prepare_race(cache, tmp_path, aliases):
+    alias = Image(PIN.replace("a" * 64, "c" * 64), IMAGE.platform)
+    if aliases:
+        record = json.loads((tmp_path / "registry").read_text())
+        record[0]["RepoDigests"].append(alias.reference)
+        (tmp_path / "local").write_text(json.dumps(record))
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(4)
+    children = [
+        ctx.Process(target=_race, args=(tmp_path, store, image, barrier))
+        for store in ("one", "two")
+        for image in (IMAGE, alias if aliases else IMAGE)
+    ]
+    for child in children:
+        child.start()
+    try:
+        for child in children:
+            child.join(45)
+            assert child.exitcode == 0
+    finally:
+        for child in children:
+            if child.is_alive():
+                child.kill()
+                child.join()
+    pulls = [line for line in (tmp_path / "commands").read_text().splitlines() if line.startswith("pull ")]
+    exports = sorted((tmp_path / "exports").read_text().splitlines())
+    assert pulls == ([] if aliases else [f"pull --platform linux/amd64 {PIN}"])
+    assert exports == ["one", "two"]
+    print("processes=4 aliases=%s pulls=%d exports=%s" % (aliases, len(pulls), exports))
+
+
+def test_reservation_required(cache, tmp_path):
+    with pytest.raises(TypeError):
+        asyncio.run(cache.prepare(IMAGE))
+    assert not (tmp_path / "commands").exists()
