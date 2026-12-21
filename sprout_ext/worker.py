@@ -25,7 +25,7 @@ from sprout_ext.cache import Cache, required_images
 from sprout_ext.capacity import Reservation
 from sprout_ext.client import Task, initialize_submissions, read_input
 from sprout_ext.inputs import Bundle, stage_task
-from sprout_ext.leases import HEARTBEAT_SECONDS, Admission, Grant, LeaseLost, Leases, Watchdog, install
+from sprout_ext.leases import HEARTBEAT_SECONDS, Admission, Grant, Lease, LeaseLost, Leases, Watchdog, install
 from sprout_ext.service import Forbidden, Principal, Service, Session
 from sprout_ext.store import Store
 
@@ -144,6 +144,16 @@ def _timeout(run: dict[str, Any]) -> float:
     return float(value)
 
 
+class WorkerLeases(Leases):
+    """Keep the result write inside the trusted lease boundary."""
+
+    def record(self, bearer: str, lease: Lease, payload: bytes) -> None:
+        with self.writing(bearer, lease) as db:
+            db.execute(
+                "INSERT INTO scripted_results VALUES (%s,%s,%s)", (lease.attempt, _digest(payload), payload)
+            )
+
+
 class Worker:
     """One local slot for a trusted Run Store adapter and an operator-owned loopback script."""
 
@@ -198,9 +208,9 @@ class Worker:
         return None
 
     @asynccontextmanager
-    async def _authority(self, task: Task, bundle: Bundle, hold: Reservation) -> AsyncIterator[Leases]:
+    async def _authority(self, task: Task, bundle: Bundle, hold: Reservation) -> AsyncIterator[WorkerLeases]:
         async with hold.admission(self.session, task, bundle, self._guard, ttl=HEARTBEAT_SECONDS) as admit:
-            yield Leases(self._service, admit)
+            yield WorkerLeases(self._service, admit)
 
     async def run_once(self, task_id: str | None = None) -> Result | None:
         """Poll once. A busy slot, absent candidate or lost race returns None."""
@@ -296,10 +306,7 @@ class Worker:
             payload = json.dumps(asdict(result), allow_nan=False, sort_keys=True).encode()
             digest = _digest(payload)
             async with self._authority(task, bundle, hold) as leases:
-                with leases.writing(self._token, lease) as db:
-                    db.execute(
-                        "INSERT INTO scripted_results VALUES (%s,%s,%s)", (lease.attempt, digest, payload)
-                    )
+                leases.record(self._token, lease, payload)
             async with self._authority(task, bundle, hold) as leases:
                 if not watch.running():
                     raise LeaseLost

@@ -744,3 +744,49 @@ def test_writable_failure(graph, tmp_path, fault):
         assert state == ("ro=false" if changed else "ro=true")
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("name", ["A", "B"])
+def test_m1h_live_pressure(name):
+    from tests.extension.hosts import pair
+
+    with pair(f"pressure-{name}") as hosts:
+        hosts.submit()
+        unknown = hosts.call(name, "unknown")
+        assert "unknown" in unknown["refusal"] and unknown["dispatches"] == 0
+        hosts.queued()
+        paused = hosts.call(name, "low")
+        assert " < " in paused["refusal"] and paused["dispatches"] == 0
+        hosts.queued()
+        protected = hosts.call(name, "protected")
+        assert protected["before"] == protected["after"] and protected["removed"]
+        hosts.queued()
+        hosts.finished(hosts.call(name, "run"))
+
+
+@pytest.mark.parametrize("name", ["A", "B"])
+def test_m1h_live_overlap(name):
+    from tests.extension.hosts import pair
+
+    with pair(f"overlap-{name}") as hosts:
+        hosts.submit()
+        run, warm, other = hosts.parallel([(name, "run"), (name, "warm"), (name, "auxiliary")], "prepare")
+        assert run["inventory"]["image_id"] == warm["inventory"]["image_id"]
+        events = hosts.call(name, "timeline")["events"]
+        active = peak = 0
+        pulls = []
+        exports = []
+        for _stamp, op, actor, image_ref in events:
+            if op == "pull":
+                active += 1
+                peak = max(peak, active)
+                pulls.append(image_ref)
+            elif op == "end":
+                active -= 1
+            elif op == "export":
+                exports.append(actor)
+            assert 0 <= active <= 1
+        assert sorted(pulls) == sorted([hosts.cfg["image"], hosts.cfg["auxiliary"]])
+        assert peak == 1 and active == 0 and len(exports) == 2 and exports.count("auxiliary") == 1
+        print("peak", peak, "exports", exports)
+        hosts.finished(run)

@@ -897,3 +897,73 @@ def test_m1h_reservation(worker_study, monkeypatch, fault):
     assert s.states() == ["finished"] and s.results() == [result] and len(starts) == 1
     assert s.events[-2:] == ["reserve", "release:1"] and not list(s.host.locks.glob("*.hold"))
     print(f"{fault} pause={error.value} queued=1 starts=0 fresh_hold=1 finished=1 released=1")
+
+
+def test_m1h_configuration(tmp_path, monkeypatch):
+    from tests.extension.hosts import configuration
+
+    monkeypatch.delenv("SPROUT_M1H_CONFIG", raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        configuration()
+    path = tmp_path / "pair.json"
+    monkeypatch.setenv("SPROUT_M1H_CONFIG", str(path))
+
+    def station(name):
+        return dict(
+            target=f"{name}@node",
+            repo="/repo",
+            python="/venv/bin/python",
+            **{
+                key: f"/private/{name}/{{case}}/{key}"
+                for key in ("podman", "denied", "store", "locks", "graph", "root")
+            },
+        )
+
+    cfg = dict(
+        socket="/private/db",
+        A=station("alice"),
+        B=station("bob"),
+        image="docker.io/library/python@sha256:" + "a" * 64,
+        auxiliary="docker.io/library/python@sha256:" + "b" * 64,
+        owner_approved_disposable=True,
+    )
+    path.write_text(json.dumps(cfg))
+    assert configuration() == cfg
+    for bad in [
+        dict(B=cfg["A"]),
+        dict(B=dict(cfg["B"], store="relative")),
+        dict(A=dict(cfg["A"], target="-oProxyCommand=cmd")),
+        dict(socket="host:5432"),
+        dict(owner_approved_disposable=False),
+        dict(image="docker.io/library/python:latest"),
+        dict(auxiliary=cfg["image"]),
+    ]:
+        path.write_text(json.dumps(cfg | bad))
+        with pytest.raises(ValueError):
+            configuration()
+    print("off=skip same_host_accounts=accepted invalid_configs=7 rejected connections=0")
+
+
+def test_m1h_live_pickup():
+    from tests.extension.hosts import pair
+
+    with pair("pickup") as hosts:
+        hosts.submit()
+        refused = hosts.call("B", "bad_graph")
+        assert refused["dispatches"] == 0 and "graph root mismatch" in refused["refusal"]
+        hosts.queued()
+        b = hosts.call("B", "run")
+        assert b["digest"] == hosts.task.digest and b["inventory"]["state"] == "ready"
+        hosts.finished(b)
+
+
+def test_m1h_live_race():
+    from tests.extension.hosts import pair
+
+    with pair("race") as hosts:
+        hosts.submit()
+        reports = hosts.parallel([("A", "run"), ("B", "run")], "claim")
+        assert sorted(hosts.claims) in [[("A", False), ("B", True)], [("A", True), ("B", False)]]
+        assert {r["digest"] for r in reports} == {hosts.task.digest}
+        assert len({r["harbor"] for r in reports}) == 1
+        hosts.finished(*reports)

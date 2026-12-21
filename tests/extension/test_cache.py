@@ -581,3 +581,62 @@ def test_pull_lifetime(cache, tmp_path, mode):
     assert first_inspect == ("absent" if mode == "cancel-denied" else "present")
     assert pulls == (2 if mode == "cancel-denied" else 1)
     assert exports == (["store", "two"] if mode == "control" else ["two"])
+
+
+@pytest.mark.parametrize("kind", ["declared", "dockerfile"])
+@pytest.mark.parametrize("warm", ["A", "B"])
+def test_m1h_live_placement(kind, warm):
+    from time import time
+
+    from tests.extension.hosts import pair
+
+    with pair(f"{kind}-{warm}", dockerfile=kind == "dockerfile") as hosts:
+        hosts.submit()
+        cold = "A" if warm == "B" else "B"
+        first = hosts.call(warm, "warm")
+        assert first["inventory"]["state"] == "ready"
+        miss, hit = hosts.inspect(cold), hosts.inspect(warm)
+        assert hit.state == "ready" and miss.state == "absent"
+        now = time()
+        polls = [
+            Poll(cold, miss.observed_at, True, True, None, (miss,)),
+            Poll(warm, hit.observed_at, True, True, None, (hit,)),
+        ]
+        choice = choose_worker((hit.image,), polls, now=now, ttl=60)
+        print("placement", choice)
+        assert choice.worker == warm
+        result = hosts.call(choice.worker, "run")
+        assert result["overlay"] == hosts.experiment
+        assert hosts.call(cold, "warm")["inventory"]["image_id"] == hit.image_id
+        for name in "AB":
+            assert hosts.call(name, "evict")["inventory"]["state"] != "ready"
+            assert hosts.inspect(name).state != "ready"
+        stale = replace(hit, observed_at=now - 61)
+        trace = choose_worker((hit.image,), [replace(polls[1], inventory=(stale,))], now=now, ttl=60)
+        print("stale", trace)
+        assert trace.candidates[0].coverage == ("unknown",)
+        hosts.finished(result)
+
+
+@pytest.mark.parametrize("name", ["A", "B"])
+def test_m1h_live_denial(name):
+    from time import time
+
+    from tests.extension.hosts import pair
+
+    with pair(f"denial-{name}") as hosts:
+        hosts.submit()
+        refusal = hosts.call(name, "deny")
+        assert hosts.cfg["image"] in refusal["diagnostic"]
+        assert refusal["inventory"]["state"] == "absent"
+        hosts.queued()
+        miss = hosts.inspect(name)
+        assert miss.state == "absent"
+        now = time()
+        cold = choose_worker((miss.image,), [Poll(name, now, True, True, None, (miss,))], now=now, ttl=60)
+        print("cold only", cold)
+        assert cold.worker == name
+        result = hosts.call(cold.worker, "run")
+        ready = hosts.inspect(name)
+        assert ready.image == miss.image and ready.state == "ready" and ready.image_id
+        hosts.finished(result)
