@@ -371,3 +371,34 @@ def test_exit_retry_and_reopen_by_experiment(tmp_path, cluster):
 
 if __name__ == "__main__":
     _process(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
+
+
+# M1g uses the same committed requests as M1c. Each case has a fresh private store.
+def test_m1g_stage_and_recheck(tmp_path):
+    from sprout_ext.worker import NotReady, stage
+
+    bundle = pack()
+    target = stage(tmp_path, bundle, bundle.digest)
+    assert target.name == bundle.digest.removeprefix("sha256:")
+    assert stage(tmp_path, bundle, bundle.digest) == target
+    assert (target / "instruction.md").read_bytes() == (SOURCE / "instruction.md").read_bytes()
+    with pytest.raises(NotReady, match="digest"):
+        stage(tmp_path, Bundle(bundle.payload + b" "), bundle.digest)
+    (target / "instruction.md").write_text("changed")
+    with pytest.raises(NotReady, match="mismatch"):
+        stage(tmp_path, bundle, bundle.digest)
+    print("stable_path=yes transport_mismatch=denied changed_local_bytes=denied")
+
+
+def test_m1g_harbor_hash_before_publish(tmp_path, monkeypatch):
+    from sprout_ext import worker
+    from sprout_ext.worker import NotReady, stage
+
+    bundle = pack()
+    monkeypatch.setattr(
+        worker, "Packager", type("WrongHash", (), {"compute_content_hash": lambda _: ("0" * 64, [])})
+    )
+    with pytest.raises(NotReady, match="Harbor content hash mismatch"):
+        stage(tmp_path, bundle, bundle.digest)
+    assert not list(tmp_path.iterdir())
+    print("transport=valid independent_harbor_hash=mismatch published=0")
