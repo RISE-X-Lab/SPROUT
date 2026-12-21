@@ -9,7 +9,7 @@ import json
 import os
 import re
 import time
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Coroutine, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -146,6 +146,23 @@ async def _lock(directory: Path, *key: str) -> AsyncIterator[None]:
         yield
 
 
+async def _finish(operation: Coroutine[Any, Any, Any]) -> None:
+    """Keep resource guards until the command exits, even across repeated caller cancellation."""
+    job = asyncio.create_task(operation)
+    cancelled = None
+    while not job.done():
+        try:
+            # Cancelling asyncio.wait leaves the job running under the command timeout.
+            await asyncio.wait({job})
+        except asyncio.CancelledError as error:
+            cancelled = error
+    if cancelled is not None:
+        if not job.cancelled():
+            job.exception()
+        raise cancelled
+    job.result()
+
+
 def _verify_image(image: Image, record: dict[str, Any]) -> str:
     digests = record.get("RepoDigests")
     if not isinstance(digests, list) or image.reference not in digests:
@@ -261,29 +278,13 @@ class Cache:
         except OSError:
             raise CacheError(image, "cannot run the pull wrapper", _RECHECK) from None
 
-    async def _finish_pull(self, image: Image) -> None:
-        """Keep both guards until the command exits, even across repeated caller cancellation."""
-        pull = asyncio.create_task(self._pull(image))
-        cancelled = None
-        while not pull.done():
-            try:
-                # Cancelling asyncio.wait leaves the pull running under the command timeout.
-                await asyncio.wait({pull})
-            except asyncio.CancelledError as error:
-                cancelled = error
-        if cancelled is not None:
-            if not pull.cancelled():
-                pull.exception()
-            raise cancelled
-        pull.result()
-
     async def prepare(self, image: Image, *, policy: PreparationPolicy) -> Observation:
         """Warm or start through this path. Admission precedes it and trial pins outlive both locks."""
         async with self.image_lock(image):
             item = await self.inspect(image)
             if item.state == "absent":
                 async with policy.pull_slot():
-                    await self._finish_pull(image)
+                    await _finish(self._pull(image))
                 item = await self.inspect(image)
             image_id = item.image_id
             if image_id is None:
@@ -297,7 +298,7 @@ class Cache:
                         raise CacheError(image, current.reason, _REPAIR)
                     await policy.before_extract(image, image_id)
                     try:
-                        await self.pool.prepare(image.reference)
+                        await _finish(self.pool.prepare(image.reference))
                     except (OSError, PodmanError, ValueError, TimeoutError):
                         raise CacheError(image, "base extraction failed", _REPAIR) from None
                     current = await self.inspect(image)

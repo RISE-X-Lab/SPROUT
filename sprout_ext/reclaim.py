@@ -1,0 +1,131 @@
+"""Pressure relief for a cooperating private Extension store. Never discover deletion targets by size."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from pathlib import Path
+
+from sprout_ext.cache import Cache, CacheError, Image, Observation, _finish, _lock, _verify_image
+from sprout_ext.capacity import Capacity, Growth, _identity, _inventory, _Shortage, _try_lock
+from sprout_sandbox.btrfs_store import config_path
+from sprout_sandbox.podman_cli import PodmanError
+
+
+def _unreferenced(cache: Cache, image_id: str) -> bool:
+    store = cache.pool.store
+    for directory in (store.sandboxes, store.snapshots):
+        if directory.is_symlink():
+            return False
+        for path in directory.iterdir():
+            if path.is_symlink():
+                return False
+            if path.is_file() and path.suffix == ".json":
+                sidecar = path
+            elif path.is_dir():
+                sidecar = config_path(path)
+            else:
+                return False
+            record = json.loads(sidecar.read_text())
+            if not isinstance(record, dict) or not re.fullmatch("[a-f0-9]{64}", record.get("digest", "")):
+                return False
+            if record["digest"] == image_id:
+                return False
+    return True
+
+
+async def _pressure(manager: Capacity, plan: Growth) -> set[Path]:
+    async with _lock(manager.cache.locks, "admission"):
+        try:
+            await manager._check(plan)
+        except _Shortage as shortage:
+            return shortage.paths
+        return set()
+
+
+async def _idle(cache: Cache, image: Image, image_id: str) -> Observation | None:
+    item = await cache.inspect(image)
+    if item.image_id != image_id or (item.state != "ready" and item.reason != "missing base"):
+        return None
+    # Do not untag other names or remove a parent used by a stopped container.
+    raw = await cache._command("image", "inspect", "--format", "json", image.reference)
+    record = json.loads(raw)
+    if isinstance(record, list) and len(record) == 1:
+        record = record[0]
+    if (
+        not isinstance(record, dict)
+        or _verify_image(image, record) != image_id
+        or record.get("RepoTags") not in ([], None)
+        or record.get("RepoDigests") != [image.reference]
+    ):
+        return None
+    if (
+        await cache._command("ps", "--all", "--format", "{{.ID}}", "--filter", f"ancestor=sha256:{image_id}")
+    ).strip():
+        return None
+    return item
+
+
+async def _drop_image(cache: Cache, image_id: str) -> None:
+    await cache._command("image", "rm", "--no-prune", image_id)
+
+
+async def reclaim(manager: Capacity, plan: Growth, *, unused: Callable[[Observation], bool]) -> list[str]:
+    """Try one LRU pass. Always reserve again before starting.
+
+    The owner must positively confirm no other references (resume inputs, trials, pending
+    uploads, retained artifacts and other stores) under the same image and base locks.
+    """
+    cache = manager.cache
+    store = cache.pool.store
+    removed: list[str] = []
+    async with _lock(cache.locks, "reclaim"):
+        if not await _pressure(manager, plan):
+            return removed
+        directory = _inventory(cache)
+        if not directory.is_dir() or directory.is_symlink() or store.bases.resolve() != store.bases:
+            return removed
+        candidates = sorted(
+            (path.stat().st_mtime_ns, path)
+            for path in directory.iterdir()
+            if re.fullmatch("[0-9a-f]{64}", path.name) and not path.is_symlink()
+        )
+        for stamp, marker in candidates:
+            image_id = marker.name
+            try:
+                entry = json.loads(marker.read_text())
+                image = Image(**entry["image"])
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+            async with cache.image_lock(image), cache.base_lock(image_id):
+                with (cache.locks / f"{image_id}.pin").open("ab") as pin:
+                    if not _try_lock(pin) or stamp != marker.stat().st_mtime_ns:
+                        continue
+                    base = store.bases / image_id
+                    try:
+                        current = await _idle(cache, image, image_id)
+                        if current is None or not _unreferenced(cache, image_id):
+                            continue
+                        if current.state == "ready":
+                            if entry.get("identity") != _identity(base):
+                                continue
+                        elif config_path(base).exists() or config_path(base).is_symlink():
+                            continue
+                    except (CacheError, PodmanError, OSError, ValueError, TypeError):
+                        continue
+                    pressure = await _pressure(manager, plan)
+                    if not pressure:
+                        break
+                    if current.state == "ready" and store.path in pressure and unused(current) is True:
+                        await _finish(store.discard(base))
+                        removed.append("base:" + image_id)
+                        pressure = await _pressure(manager, plan)
+                    if cache.graph_root in pressure and unused(current) is True:
+                        await _finish(_drop_image(cache, image_id))
+                        removed.append("image:" + image_id)
+                        marker.unlink()
+                        pressure = await _pressure(manager, plan)
+                    if not pressure:
+                        break
+    return removed

@@ -210,7 +210,7 @@ def _worker(root, store, key, barrier):
             async with capacity(cache, roomy).reserve(PLAN) as hold:
                 barrier.wait(timeout=25)
                 ready = await cache.prepare(image(key), policy=hold)
-                assert ready.state == "ready" and hold.pins == [ready]
+                assert ready.state == "ready" and hold.pins == (ready,)
 
         asyncio.run(prepare())
 
@@ -308,3 +308,238 @@ def test_release(graph, tmp_path, mode):
     peak, pulls, exports = trace(tmp_path)
     assert peak == 1 and pulls == (["a", "b"] if mode == "cancel" else ["a", "a"])
     assert len(exports) == (2 if mode == "cancel" else 1)
+
+
+@pytest.mark.parametrize("fault", ["unknown", "low", "monitor", "guard"])
+def test_postgres_capacity(store, cache, tmp_path, root_task, fault):
+    service, sessions, task, bundle = root_task
+    session, token = sessions["A"]
+    meter = Meter(tmp_path)
+    locked = False
+
+    def measure(path):
+        assert not locked
+        return meter(path)
+
+    def count():
+        with store.transaction() as db:
+            return db.execute("SELECT count(*) FROM task_leases").fetchone()[0]
+
+    async def claim(hold, allow):
+        nonlocal locked
+        async with hold.admission(session, task, bundle, lambda *_: allow, ttl=30) as admit:
+            if fault == "monitor" and not allow:
+                meter.store = None
+                await asyncio.wait_for(hold.paused.wait(), 3)
+                allow = True
+            locked = True
+            try:
+                return fixtures.Leases(service, admit).claim(token, "study", task.task_id, "first")
+            finally:
+                locked = False
+
+    async def scenario():
+        manager = capacity(cache, measure, interval=0.2)
+        if fault == "unknown":
+            meter.graph = None
+        if fault in ("unknown", "low"):
+            with pytest.raises(Paused):
+                async with manager.reserve(PLAN) as hold:
+                    await cache.prepare(IMAGE, policy=hold)
+                    meter.store = Volume("store", 59, 20)
+                    await claim(hold, True)
+        else:
+            async with manager.reserve(PLAN) as hold:
+                await cache.prepare(IMAGE, policy=hold)
+                assert await claim(hold, False) is None
+        assert count() == 0 and not list(cache.locks.glob("*.hold"))
+        assert fixtures.reopen(service, sessions["reader"][1], "study")[0].state == "queued"
+        meter.graph = Volume("graph", 100, None)
+        meter.store = Volume("store", 100, 20)
+        async with manager.reserve(PLAN) as hold:
+            await cache.prepare(IMAGE, policy=hold)
+            grant = await claim(hold, True)
+            assert grant.lease.generation == 1 and count() == 1
+            assert hold.eligible and hold.pins
+        print("study/root", task.task_id[:8], fault, "queued leases=0 retry=leased generation=1 leases=1")
+
+    asyncio.run(scenario())
+
+
+def test_lru(graph, tmp_path):
+    from sprout_ext.reclaim import reclaim
+
+    store = graph.pool.store
+    protected = [
+        store.sandboxes / "live",
+        store.snapshots / "retained",
+        tmp_path / "input",
+        tmp_path / "trial",
+        tmp_path / "upload",
+    ]
+    for path in protected:
+        path.mkdir()
+        (path / "data").write_text(path.name)
+    for path in protected[:2]:
+        fixtures.config_path(path).write_text('{"digest":"' + "b" * 64 + '"}')
+
+    def inventory():
+        return {p.name: (p / "data").read_bytes() for p in protected}
+
+    def present():
+        return "".join(k for k in "abcdef" if (store.bases / (k * 64)).is_dir())
+
+    def measure(path):
+        if (store.bases / ("f" * 64)).exists():
+            return Volume("shared", 69, 100)
+        if (tmp_path / "local-f").exists():
+            return Volume("shared", 79, 100)
+        return roomy(path)
+
+    async def scenario():
+        before = inventory()
+        warm = capacity(graph, roomy)
+        manager = capacity(graph, measure)
+        async with warm.reserve(PLAN) as active:
+            await graph.prepare(image("a"), policy=active)
+            for key in "bcdefe":
+                async with warm.reserve(PLAN) as hold:
+                    await graph.prepare(image(key), policy=hold)
+            (tmp_path / "in-use-c").touch()
+            assert present() == "abcdef"
+            with pytest.raises(Paused):
+                async with manager.reserve(PLAN):
+                    pytest.fail("pressure")
+
+            def unused(item):
+                return item.image != image("d")
+
+            assert await reclaim(manager, PLAN, unused=unused) == ["base:" + "f" * 64, "image:" + "f" * 64]
+            assert present() == "abcde" and not fixtures.config_path(store.bases / ("f" * 64)).exists()
+            assert (await graph.inspect(image("f"))).state == "absent"
+            assert inventory() == before
+            async with manager.reserve(PLAN) as retry:
+                assert retry.eligible
+            print("bases=abcdef touch=e pinned=a referenced=b container=c input=d LRU=f")
+            print("free=69 after-base=79 after-image=10000 bases=abcde admitted")
+            print("unchanged", " ".join(inventory()))
+        assert not list(graph.locks.glob("*.hold"))
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("fault", ["identity", "alias", "unverified", "unknown", "pinned"])
+def test_no_reclaim(graph, tmp_path, fault):
+    from sprout_ext.reclaim import reclaim
+
+    async def scenario():
+        warm = capacity(graph, roomy)
+        base = graph.pool.store.bases / ("a" * 64)
+        meter = Meter(tmp_path)
+        meter.graph = Volume("graph", 0, None)
+        manager = capacity(graph, meter)
+        async with warm.reserve(PLAN) as hold:
+            await graph.prepare(image("a"), policy=hold)
+            if fault == "pinned":
+                assert await reclaim(manager, PLAN, unused=lambda _: True) == []
+        if fault == "identity":
+            sidecar = fixtures.config_path(base)
+            sidecar.write_text(sidecar.read_text() + " ")
+        if fault == "alias":
+            local = tmp_path / "local-a"
+            local.write_text(local.read_text().replace('"RepoTags": []', '"RepoTags": ["tag"]'))
+        if fault == "unknown":
+            meter.graph = None
+            with pytest.raises(Paused):
+                await reclaim(manager, PLAN, unused=lambda _: True)
+        elif fault != "pinned":
+            assert (
+                await reclaim(manager, PLAN, unused=lambda _: None if fault == "unverified" else True) == []
+            )
+        assert (await graph.inspect(image("a"))).state == "ready"
+        assert not any(e[1] == "remove" for e in events(tmp_path))
+        print(fault, "kept=base,sidecar,image")
+
+    asyncio.run(scenario())
+
+
+def _pin_process(root, ready, stop):
+    async def use():
+        worker = fixtures._cache(root, "store")
+        async with capacity(worker, roomy).reserve(PLAN) as hold:
+            await worker.prepare(image("a"), policy=hold)
+            ready.set()
+            assert await asyncio.to_thread(stop.wait, 20)
+            raise asyncio.CancelledError
+
+    with (
+        patch("sprout_sandbox.btrfs_store.store_problem", return_value=None),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        asyncio.run(use())
+
+
+def test_cross_process_pin(graph, tmp_path):
+    from sprout_ext.reclaim import reclaim
+
+    ctx = multiprocessing.get_context("spawn")
+    ready, stop = ctx.Event(), ctx.Event()
+    child = ctx.Process(target=_pin_process, args=(tmp_path, ready, stop))
+    base = graph.pool.store.bases / ("a" * 64)
+    meter = Meter(tmp_path)
+    meter.store = Volume("store", 59, 20)
+    manager = capacity(graph, meter)
+    child.start()
+    try:
+        assert ready.wait(15)
+        assert asyncio.run(reclaim(manager, PLAN, unused=lambda _: True)) == []
+        assert base.exists() and list(graph.locks.glob("*.hold"))
+    finally:
+        stop.set()
+        child.join(25)
+        if child.is_alive():
+            child.kill()
+            child.join()
+    assert child.exitcode == 0 and not list(graph.locks.glob("*.hold"))
+    assert asyncio.run(reclaim(manager, PLAN, unused=lambda _: True)) == ["base:" + "a" * 64]
+    assert (asyncio.run(graph.inspect(image("a")))).state == "image-only"
+
+    async def check():
+        with pytest.raises(Paused):
+            async with manager.reserve(PLAN):
+                pytest.fail("still low")
+
+    asyncio.run(check())
+    print("other process pinned=kept cancelled=released base+sidecar=removed graph=kept free=59 still paused")
+
+
+def test_extract_cancellation(graph, tmp_path):
+    async def scenario():
+        start, finish = asyncio.Event(), asyncio.Event()
+        original = graph.pool.prepare
+
+        async def extracting(ref):
+            start.set()
+            await finish.wait()
+            return await original(ref)
+
+        async def run():
+            async with capacity(graph, roomy).reserve(PLAN) as hold:
+                return await graph.prepare(image("a"), policy=hold)
+
+        with patch.object(graph.pool, "prepare", extracting):
+            task = asyncio.create_task(run())
+            await start.wait()
+            task.cancel()
+            await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done() and list(graph.locks.glob("*.hold"))
+            finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert not list(graph.locks.glob("*.hold"))
+        assert (await run()).state == "ready"
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
+    assert trace(tmp_path) == (1, ["a"], [("a", "store")])
