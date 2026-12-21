@@ -469,22 +469,25 @@ class WorkerStudy:
         from contextlib import asynccontextmanager
 
         from sprout_ext.worker import Worker
-        from tests.extension.test_cache import Slots
+        from tests.extension.test_capacity import PLAN, Meter, Volume, capacity
 
         identity = Principal(name, "worker", "study")
 
         @asynccontextmanager
         async def reserve(task):
-            holds = Slots()
-            self.events.append("reserve")
-            try:
-                if barrier is not None:
-                    await asyncio.wait_for(barrier.wait(), timeout=10)
-                yield holds
-            finally:
-                self.events.append(f"release:{len(holds.pins)}")
-                holds.pins.clear()
+            async with manager.reserve(PLAN) as holds:
+                self.events.append("reserve")
+                try:
+                    if barrier is not None:
+                        await asyncio.wait_for(barrier.wait(), timeout=10)
+                    yield holds
+                finally:
+                    self.events.append(f"release:{len(holds.pins)}")
 
+        meter = Meter(self.host.graph_root)
+        # Two simultaneous reservations need 100 data bytes plus the 10-byte floor.
+        meter.store = Volume("store", 110, 20)
+        manager = capacity(self.host, kwargs.pop("meter", meter))
         return Worker(
             self.service,
             identity,
@@ -847,3 +850,50 @@ def test_m1g_trial_error_result(worker_study, store, monkeypatch):
     with pytest.raises(ValueError, match="damaged"):
         s.results()
     print("trial_error=AgentTimeout private_detail=omitted damaged_result=rejected")
+
+
+@pytest.mark.parametrize("fault", ["low", "unknown", "after_pin"])
+def test_m1h_reservation(worker_study, monkeypatch, fault):
+    import asyncio
+    from types import SimpleNamespace
+
+    from sprout_ext.cache import Cache
+    from sprout_ext.capacity import Paused, Volume
+    from tests.extension.test_capacity import Meter
+
+    s = worker_study
+    task = s.submit()
+    meter = Meter(s.host.graph_root)
+    healthy = meter.store
+    if fault == "low":
+        meter.store = Volume("store", 59, 20)
+    if fault == "unknown":
+        meter.store = None
+    worker = s.connect(meter=meter)
+    prepare = Cache.prepare
+    starts = []
+
+    async def drop_space(*args, **kwargs):
+        ready = await prepare(*args, **kwargs)
+        if fault == "after_pin" and s.events == ["reserve"]:
+            meter.store = None
+        return ready
+
+    async def trial(path, **kwargs):
+        starts.append(path)
+        assert len(list(s.host.locks.glob("*.hold"))) == 1
+        return SimpleNamespace(rewards={"reward": 1}, exception_type=None)
+
+    monkeypatch.setattr(Cache, "prepare", drop_space)
+    monkeypatch.setattr("sprout.run", trial)
+    with pytest.raises(Paused) as error:
+        asyncio.run(worker.run_once())
+    assert not starts and s.states() == ["queued"] and s.results() == []
+    assert not list(s.host.locks.glob("*.hold"))
+    assert s.events == (["reserve", "release:1"] if fault == "after_pin" else [])
+    meter.store = healthy
+    result = asyncio.run(worker.run_once())
+    assert result.task_id == task.task_id and result.error is None
+    assert s.states() == ["finished"] and s.results() == [result] and len(starts) == 1
+    assert s.events[-2:] == ["reserve", "release:1"] and not list(s.host.locks.glob("*.hold"))
+    print(f"{fault} pause={error.value} queued=1 starts=0 fresh_hold=1 finished=1 released=1")
