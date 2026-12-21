@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="316" viewBox="0 0 960 316" role="img" aria-labelledby="title desc"><title id="title">Two workers race for one submitted root</title><desc id="desc">Local PostgreSQL demo. A wins and B receives no grant. Either can win.</desc><rect width="100%" height="100%" fill="#f6f8fc" rx="16"/>
+<text x="26" y="40" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="700" fill="#006c61" text-anchor="start">01</text>
+<text x="74" y="40" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" fill="#142e44" text-anchor="start">Two workers race for one submitted root</text>
+<text x="933" y="38" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" fill="#495b71" text-anchor="end">SPROUT   /   M1d</text>
+<rect x="26" y="80" width="232" height="148" rx="11" fill="#fff" stroke="#bac8d4" stroke-width="1.6" />
+<text x="45" y="112" font-family="DejaVu Sans, sans-serif" font-size="21" font-weight="700" fill="#142e44" text-anchor="start">study / root</text>
+<text x="45" y="148" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Task  04ca40de</text>
+<text x="45" y="179" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">State  queued</text>
+<text x="45" y="207" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#495b71" text-anchor="start">PostgreSQL 16.16</text>
+<path d="M259 106 H297" stroke="#006c61" stroke-width="2.7"/><path d="M304 106l-10 -6v12Z" fill="#006c61"/>
+<rect x="306" y="68" width="248" height="77" rx="11" fill="#d9f3ea" stroke="#72bcb1" stroke-width="1.6" />
+<text x="323" y="100" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#006c61" text-anchor="start">Worker A</text>
+<text x="323" y="126" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#142e44" text-anchor="start">Grant  ·  600 s</text>
+<path d="M259 203 H297" stroke="#a83c1c" stroke-width="2.7"/><path d="M304 203l-10 -6v12Z" fill="#a83c1c"/>
+<rect x="306" y="165" width="248" height="77" rx="11" fill="#fdf0e9" stroke="#e6ab93" stroke-width="1.6" />
+<text x="323" y="197" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a83c1c" text-anchor="start">Worker B</text>
+<text x="323" y="223" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#142e44" text-anchor="start">No grant</text>
+<path d="M555 106 H600" stroke="#006c61" stroke-width="2.7"/><path d="M607 106l-10 -6v12Z" fill="#006c61"/>
+<rect x="609" y="68" width="325" height="174" rx="11" fill="#fff" stroke="#bac8d4" stroke-width="1.6" />
+<text x="629" y="103" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#142e44" text-anchor="start">Reader reopens by ID</text>
+<text x="629" y="143" font-family="DejaVu Sans, sans-serif" font-size="21" font-weight="700" fill="#006c61" text-anchor="start">leased   →   finished</text>
+<text x="629" y="178" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">One result receipt</text>
+<text x="629" y="210" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#495b71" text-anchor="start">Generation 1   ·   input verified</text>
+<text x="26" y="285" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#495b71" text-anchor="start">Observed run   /   Two database connections on one machine. Either worker can win.</text>
+</svg>
