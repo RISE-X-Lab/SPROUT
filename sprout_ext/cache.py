@@ -15,6 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from psycopg import Connection
+
+from sprout_ext.client import Task
+from sprout_ext.inputs import Bundle
+from sprout_ext.leases import Admission
+from sprout_ext.service import Session
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_cli import PodmanError, run_command
 from sprout_sandbox.podman_images import CONFIG_KEYS, EXTRACTION_FORMAT, docker_reference
@@ -283,3 +289,50 @@ class Cache:
                         raise CacheError(image, "base verification failed after extraction", _REPAIR)
                 await policy.pin(current)
                 return current
+
+    @asynccontextmanager
+    async def admission(
+        self,
+        session: Session,
+        task: Task,
+        bundle: Bundle,
+        pins: Iterable[Observation],
+        guard: Admission,
+        *,
+        ttl: float,
+    ) -> AsyncIterator[Admission]:
+        """Reinspect held bases before a short M1d operation in the local adapter.
+
+        Supply the verified submission and keep the pins until work stops. The server guard checks
+        current placement, pin ownership, capacity, cancellation and budget for each locked task.
+        """
+        deadline = time.monotonic() + ttl
+        manifest = bundle.manifest
+        held = {pin.image: pin for pin in pins}
+        valid = task.digest == bundle.digest and manifest["run"]["model"] == "openai/scripted"
+        for image in required_images(manifest):
+            pin = held.get(image)
+            if not valid or pin is None or pin.state != "ready":
+                valid = False
+                break
+            current = await self.inspect(image)
+            if current.state != "ready" or current.image_id != pin.image_id:
+                valid = False
+                break
+
+        def admit(db: Connection, worker: Session, locked: Task) -> bool:
+            return (
+                valid
+                and worker == session
+                and worker.principal.experiment == task.experiment == locked.experiment
+                and locked.task_id == task.task_id
+                and locked.digest == task.digest
+                and locked.request_digest == task.request_digest
+                and guard(db, worker, locked) is True
+                and time.monotonic() < deadline
+            )
+
+        try:
+            yield admit
+        finally:
+            valid = False

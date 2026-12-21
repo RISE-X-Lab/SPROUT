@@ -4,8 +4,9 @@ import asyncio
 import json
 import multiprocessing
 import os
+import secrets
 import shutil
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -14,7 +15,10 @@ import pytest
 
 from sprout.harbor.overlay import overlay_for
 from sprout_ext.cache import Cache, CacheError, Image, Observation, Poll, choose_worker, required_images
+from sprout_ext.client import initialize_submissions, reopen, submit
 from sprout_ext.inputs import pack_task, stage_task
+from sprout_ext.leases import LeaseLost, Leases, install
+from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_pool import PodmanPool
 
@@ -24,7 +28,7 @@ ID = "b" * 64
 
 
 @pytest.mark.parametrize("kind", ["declared", "matching", "different", "dockerfile"])
-def test_selected_bases_and_replay(tmp_path, kind):
+def test_selected_bases_and_replay(tmp_path, kind, cache):
     task = shutil.copytree(Path(__file__).parents[1] / "fixtures/harbor/shell-task", tmp_path / "source")
     config = task / "task.toml"
     dockerfile = task / "environment/Dockerfile"
@@ -44,6 +48,10 @@ def test_selected_bases_and_replay(tmp_path, kind):
     manifest = stage_task(bundle.payload, bundle.digest, root)
     assert len(manifest["bases"]) == 2
     assert required_images(manifest) == (IMAGE,)
+    for image in required_images(manifest):
+        assert asyncio.run(cache.inspect(image)).state == "absent"
+        assert asyncio.run(cache.prepare(image, policy=Slots())).image_id == ID
+        assert asyncio.run(cache.inspect(image)).state == "ready"
     overlay = overlay_for(root / "environment", None if kind == "dockerfile" else PIN)
     if kind in {"matching", "dockerfile"}:
         assert overlay.base == PIN
@@ -51,7 +59,7 @@ def test_selected_bases_and_replay(tmp_path, kind):
         assert overlay.runs == ("cat /data",)
     else:
         assert overlay is None
-    print(kind, bundle.digest, "replay", bool(overlay))
+    print(kind, bundle.digest, "ready, replay", bool(overlay))
 
 
 def test_warm_then_oldest_and_lone_cold():
@@ -64,7 +72,8 @@ def test_warm_then_oldest_and_lone_cold():
     assert choose_worker((IMAGE,), [cold], now=14, ttl=5).worker == "A"
     second = Image(PIN.replace("python", "other"), IMAGE.platform)
     assert choose_worker((IMAGE, second), polls, now=14, ttl=5).worker == "A"
-    print("UC2-poll", placement)
+    print([(c.poll.worker, c.poll.polled_at, c.coverage) for c in placement.candidates])
+    print("selected", placement.worker, "cold alone", cold.worker)
 
 
 def test_hard_constraints_and_stale_success():
@@ -182,6 +191,7 @@ def test_untrusted_base(cache, tmp_path, change):
         sidecar.write_text(json.dumps(data))
     item = asyncio.run(cache.inspect(IMAGE))
     assert item.state == "image-only" and item.reason
+    print(change, item.state, item.reason)
 
 
 def test_account_graph_and_inspect_failure(cache, tmp_path):
@@ -295,3 +305,144 @@ def test_reservation_required(cache, tmp_path):
     with pytest.raises(TypeError):
         asyncio.run(cache.prepare(IMAGE))
     assert not (tmp_path / "commands").exists()
+
+
+@pytest.fixture
+def root_task(store, tmp_path):
+    initialize_submissions(store)
+    with store.transaction() as db:
+        install(db)
+    keys = {
+        Principal(name, role, "study"): secrets.token_urlsafe(32)
+        for name, role in (("A", "worker"), ("B", "worker"), ("writer", "submitter"), ("reader", "reader"))
+    }
+    commands = tmp_path / "commands"
+
+    class TracedService(Service):
+        @contextmanager
+        def authorized(self, *args, **kwargs):
+            before = commands.read_bytes() if commands.exists() else b""
+            with super().authorized(*args, **kwargs) as auth:
+                yield auth
+                assert (commands.read_bytes() if commands.exists() else b"") == before
+
+    service = TracedService(store, keys)
+    sessions = {p.subject: service.login(secret) for p, secret in keys.items()}
+    source = Path(__file__).parents[1] / "fixtures/harbor/shell-task"
+    bundle = pack_task(source, model="openai/scripted", platform=IMAGE.platform, resolve=lambda *_: PIN)
+    task = submit(service, sessions["writer"][1], "study", "root", bundle)
+    return service, sessions, task, bundle
+
+
+def test_postgres_pickup(cache, root_task, tmp_path):
+    service, sessions, task, bundle = root_task
+    session, token = sessions["A"]
+    slots = Slots()
+    allowed = {"capacity": True, "budget": True, "placement": True}
+
+    def guard(db, worker, current):
+        return all(allowed.values()) and bool(slots.pins)
+
+    def state():
+        return reopen(service, sessions["reader"][1], "study")[0].state
+
+    async def scenario():
+        images = required_images(bundle.manifest)
+        cold = await cache.inspect(IMAGE)
+        assert cold.state == "absent"
+        poll = Poll("A", cold.observed_at, True, True, None, (cold,))
+        assert choose_worker(images, [poll], now=cold.observed_at, ttl=30).worker == "A"
+        ready = await cache.prepare(IMAGE, policy=slots)
+        assert ready.state == "ready"
+        local = tmp_path / "local"
+        local.unlink()
+        async with cache.admission(session, task, bundle, slots.pins, guard, ttl=30) as admit:
+            assert Leases(service, admit).claim(token, "study", task.task_id, "cold") is None
+        assert state() == "queued"
+        print(
+            "study/root",
+            task.task_id[:8],
+            bundle.digest[:15],
+            "A cold selected, evicted before claim, queued",
+        )
+        slots.pins.clear()
+        await cache.prepare(IMAGE, policy=slots)
+        async with cache.admission(session, task, bundle, slots.pins, guard, ttl=30) as admit:
+            server = Leases(service, admit)
+            grant = server.claim(token, "study", task.task_id, "retry")
+            assert grant.lease.generation == 1 and state() == "leased"
+            replay = server.claim(token, "study", task.task_id, "retry")
+            assert replay.lease == grant.lease and replay.expires_at == grant.expires_at
+            assert replay.server_time >= grant.server_time and replay.sequence == grant.sequence
+            allowed["capacity"] = False
+            with pytest.raises(LeaseLost):
+                server.renew(token, grant.lease, 1)
+            allowed["capacity"] = True
+        assert server.claim(token, "study", task.task_id, "retry") is None
+        print("retry ready, leased generation=1, replay=same, capacity lost, renewal refused")
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "capacity",
+        "budget",
+        "placement",
+        "cancelled",
+        "auth",
+        "worker",
+        "epoch",
+        "digest",
+        "task",
+        "experiment",
+        "expired",
+        "unpinned",
+        "changed",
+    ],
+)
+def test_postgres_refusal(cache, root_task, store, tmp_path, fault):
+    service, sessions, task, bundle = root_task
+    session, token = sessions["A"]
+    slots = Slots()
+    asyncio.run(cache.prepare(IMAGE, policy=slots))
+    expected = task
+    if fault == "cancelled":
+        with store.transaction() as db:
+            db.execute("UPDATE submitted_tasks SET state='cancelled' WHERE task_id=%s", (task.task_id,))
+    elif fault == "epoch":
+        session = replace(session, epoch=session.epoch + 1)
+    elif fault == "worker":
+        token = sessions["B"][1]
+    elif fault == "digest":
+        expected = replace(task, digest="different")
+    elif fault == "task":
+        expected = replace(task, task_id="other")
+    elif fault == "experiment":
+        expected = replace(task, experiment="other")
+    elif fault == "unpinned":
+        slots.pins.clear()
+    elif fault == "changed":
+        path = tmp_path / "local"
+        path.write_text(path.read_text().replace(ID, "c" * 64))
+
+    def guard(db, worker, current):
+        return fault not in {"capacity", "budget", "placement"}
+
+    async def attempt():
+        ttl = 0 if fault == "expired" else 30
+        async with cache.admission(session, expected, bundle, slots.pins, guard, ttl=ttl) as admit:
+            server = Leases(service, admit)
+            if fault == "auth":
+                with pytest.raises(Unauthorized):
+                    server.claim("invalid", "study", task.task_id, "claim")
+                with pytest.raises(Forbidden):
+                    server.claim(sessions["reader"][1], "study", task.task_id, "claim")
+            else:
+                assert server.claim(token, "study", task.task_id, "claim") is None
+
+    asyncio.run(attempt())
+    with store.transaction() as db:
+        assert db.execute("SELECT count(*) FROM task_leases").fetchone() == (0,)
+    print("study/root", task.task_id[:8], fault, "leases=0")
