@@ -371,3 +371,479 @@ def test_exit_retry_and_reopen_by_experiment(tmp_path, cluster):
 
 if __name__ == "__main__":
     _process(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
+
+
+# M1g uses the same committed requests as M1c. Each case has a fresh private store.
+def test_m1g_stage_and_recheck(tmp_path):
+    from sprout_ext.worker import NotReady, stage
+
+    bundle = pack()
+    target = stage(tmp_path, bundle, bundle.digest)
+    assert target.name == bundle.digest.removeprefix("sha256:")
+    assert stage(tmp_path, bundle, bundle.digest) == target
+    assert (target / "instruction.md").read_bytes() == (SOURCE / "instruction.md").read_bytes()
+    with pytest.raises(NotReady, match="digest"):
+        stage(tmp_path, Bundle(bundle.payload + b" "), bundle.digest)
+    (target / "instruction.md").write_text("changed")
+    with pytest.raises(NotReady, match="mismatch"):
+        stage(tmp_path, bundle, bundle.digest)
+    print("stable_path=yes transport_mismatch=denied changed_local_bytes=denied")
+
+
+def test_m1g_harbor_hash_before_publish(tmp_path, monkeypatch):
+    from sprout_ext import worker
+    from sprout_ext.worker import NotReady, stage
+
+    bundle = pack()
+    monkeypatch.setattr(
+        worker, "Packager", type("WrongHash", (), {"compute_content_hash": lambda _: ("0" * 64, [])})
+    )
+    with pytest.raises(NotReady, match="Harbor content hash mismatch"):
+        stage(tmp_path, bundle, bundle.digest)
+    assert not list(tmp_path.iterdir())
+    print("transport=valid independent_harbor_hash=mismatch published=0")
+
+
+@pytest.fixture
+def worker_host(tmp_path, fake_podman, fake_btrfs_store, monkeypatch):
+    """Supply the account, pinned inspect record and read-only flag absent from the core fakes."""
+    import os
+
+    from sprout_ext.cache import Cache
+    from sprout_sandbox.podman_pool import PodmanPool
+    from tests.extension.test_cache import ID, PIN
+
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    record = {"Id": ID, "Os": "linux", "Architecture": "amd64", "RepoDigests": [PIN], "Config": {}}
+    (tmp_path / "registry").write_text(json.dumps([record]))
+    wrapper = tools / "mirror"
+    wrapper.write_text("""#!/bin/sh
+set -eu
+root="$FAKE_TOOLS_DIR"
+case "$1" in
+    info) echo "true $root" ;;
+    image)
+        if ! test -e "$root/local"; then echo 'image not known' >&2; exit 125; fi
+        cat "$root/local" ;;
+    pull)
+        if test -e "$root/deny"; then echo 'denied: private-value' >&2; exit 125; fi
+        cp "$root/registry" "$root/local" ;;
+    *) exec podman "$@" ;;
+esac
+""")
+    btrfs = tools / "btrfs"
+    btrfs.write_text(f"""#!/bin/sh
+if test "$1 $2" = "property get"; then echo ro=true; exit 0; fi
+exec "{shutil.which("btrfs")}" "$@"
+""")
+    for path in (wrapper, btrfs):
+        path.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    return Cache(
+        PodmanPool(fake_btrfs_store, podman_bin=str(wrapper)), os.geteuid(), tmp_path, tmp_path / "locks"
+    )
+
+
+class WorkerStudy:
+    def __init__(self, store, host, root, keys=None):
+        from sprout_ext.worker import initialize_worker
+
+        initialize_worker(store)
+        self.keys = keys or {
+            p: secrets.token_urlsafe(32)
+            for p in (WRITER, READER, Principal("B", "worker", "study"), Principal("C", "worker", "study"))
+        }
+        self.service = Service(store, self.keys)
+        self.host = host
+        self.root = root
+        self.events = []
+        self.reader = self.service.login(self.keys[READER])[1] if READER in self.keys else None
+
+    def submit(self, key="root", bundle=None):
+        token = self.service.login(self.keys[WRITER])[1]
+        return submit(self.service, token, "study", key, bundle or pack(message=None))
+
+    def connect(self, name="B", *, barrier=None, **kwargs):
+        import asyncio
+        from contextlib import asynccontextmanager
+
+        from sprout_ext.worker import Worker
+        from tests.extension.test_cache import Slots
+
+        identity = Principal(name, "worker", "study")
+
+        @asynccontextmanager
+        async def reserve(task):
+            holds = Slots()
+            self.events.append("reserve")
+            try:
+                if barrier is not None:
+                    await asyncio.wait_for(barrier.wait(), timeout=10)
+                yield holds
+            finally:
+                self.events.append(f"release:{len(holds.pins)}")
+                holds.pins.clear()
+
+        return Worker(
+            self.service,
+            identity,
+            self.keys[identity],
+            root=self.root / name,
+            cache=self.host,
+            platform="linux/amd64",
+            reserve=reserve,
+            guard=kwargs.pop("guard", lambda *_: True),
+            can_stage=kwargs.pop("can_stage", lambda *_: True),
+            scripted_url=kwargs.pop("scripted_url", "http://127.0.0.1:1/v1"),
+            **kwargs,
+        )
+
+    def states(self):
+        return [t.state for t in reopen(self.service, self.reader, "study")]
+
+    def results(self):
+        from sprout_ext.worker import read_results
+
+        return read_results(self.service, self.reader, "study")
+
+
+@pytest.fixture
+def worker_study(store, worker_host, tmp_path):
+    return WorkerStudy(store, worker_host, tmp_path)
+
+
+def test_m1g_preparation_denied(worker_study):
+    import asyncio
+
+    from sprout_ext.cache import CacheError
+
+    s = worker_study
+    s.submit()
+    (s.root / "deny").touch()
+    with pytest.raises(CacheError, match="registry access denied") as error:
+        asyncio.run(s.connect().run_once())
+    assert "private-value" not in str(error.value)
+    assert "Restore pull access" in str(error.value)
+    assert s.states() == ["queued"] and s.events == ["reserve", "release:0"] and not s.results()
+    print("registry=denied remedy=restore_access queued=1 slots_released=1 results=0")
+
+
+def _scripted_trial(monkeypatch):
+    from harbor.agents.installed.openhands_sdk import OpenHandsSDK
+
+    from sprout.harbor import PodmanEnvironment
+
+    real_exec = PodmanEnvironment.exec
+
+    async def skip_install(self, environment):
+        pass
+
+    async def ask_script(self, instruction, environment, context):
+        env = environment._merge_env(None)
+        url = env["LLM_BASE_URL"].replace("host.containers.internal", "127.0.0.1")
+        async with httpx.AsyncClient(trust_env=False) as http:
+            response = await http.post(
+                url + "/chat/completions",
+                headers={"Authorization": "Bearer " + env["LLM_API_KEY"]},
+                json={"model": "openai/scripted", "messages": [{"role": "user", "content": instruction}]},
+            )
+            assert response.json()["choices"][0]["message"]["content"] == "Done."
+
+    async def verifier(self, command, *args, **kwargs):
+        if "/tests/test.sh" in command:
+            self.trial_paths.reward_text_path.write_text("1\n")
+        return await real_exec(self, command, *args, **kwargs)
+
+    async def no_download(self, source_dir, target_dir):
+        pass
+
+    monkeypatch.setattr("sprout.harbor.agent._host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(OpenHandsSDK, "install", skip_install)
+    monkeypatch.setattr(OpenHandsSDK, "run", ask_script)
+    monkeypatch.setattr(PodmanEnvironment, "exec", verifier)
+    monkeypatch.setattr(PodmanEnvironment, "download_dir", no_download)
+
+
+def _submit_child(socket_dir, source, credential):
+    store = Store(socket_dir)
+    try:
+        service = Service(store, {WRITER: credential})
+        task = submit(service, service.login(credential)[1], "study", "root", pack(source, message=None))
+        assert task.state == "queued"
+    finally:
+        store.close()
+
+
+def _run_child(socket_dir, root, keys):
+    import asyncio
+    import os
+
+    from sprout_ext.cache import Cache
+    from sprout_sandbox.podman_pool import PodmanPool
+    from tests.harbor.model import last_reply
+    from tests.support.http import chat_server
+
+    store = Store(socket_dir)
+    try:
+        pool = PodmanPool(root / "store", podman_bin=str(root / "tools/mirror"))
+        host = Cache(pool, os.geteuid(), root, root / "locks")
+        study = WorkerStudy(store, host, root, keys)
+        with pytest.MonkeyPatch.context() as patch, chat_server([last_reply()]) as script:
+            _scripted_trial(patch)
+            worker = study.connect(scripted_url=script.url + "/v1")
+            result = asyncio.run(worker.run_once())
+            assert result and result.error is None, result
+            assert result.rewards == {"reward": 1}
+            assert len(script.requests) == 1
+            assert "answer.txt" in script.requests[0]["messages"][0]["content"]
+        assert study.events == ["reserve", "release:1"]
+        assert (root / "B/trials" / result.trial_name / "result.json").is_file()
+    finally:
+        store.close()
+
+
+def test_m1g_scripted_root(worker_study, store, cluster):
+    import multiprocessing
+
+    s = worker_study
+    source = shutil.copytree(SOURCE, s.root / "published")
+    spawn = multiprocessing.get_context("spawn")
+    publisher = spawn.Process(target=_submit_child, args=(cluster.directory, source, s.keys[WRITER]))
+    publisher.start()
+    publisher.join(timeout=30)
+    assert publisher.exitcode == 0
+    [task] = reopen(s.service, s.reader, "study")
+    assert task.state == "queued"
+    shutil.rmtree(source)
+    store.close()
+    worker = Principal("B", "worker", "study")
+    child = spawn.Process(target=_run_child, args=(cluster.directory, s.root, {worker: s.keys[worker]}))
+    child.start()
+    child.join(timeout=90)
+    assert child.exitcode == 0
+    cluster.stop()
+    cluster.start()
+    fresh = Store(cluster.directory)
+    try:
+        service = Service(fresh, {READER: s.keys[READER]})
+        reader = service.login(s.keys[READER])[1]
+        from sprout_ext.worker import read_results
+
+        [state] = reopen(service, reader, "study")
+        [result] = read_results(service, reader, "study")
+        assert state.task_id == result.task_id == task.task_id
+        assert state.state == "finished" and result.rewards == {"reward": 1} and result.error is None
+        assert result.trial_name == "root-" + result.attempt
+        print(f"study/root task={task.task_id[:8]} bundle={task.digest[:15]} submit_exit=0 source=removed")
+        print("worker=B pins=1 sprout.run=1 scripted_requests=1 worker_exit=0")
+        print(f"postgres=restarted reopen={state.state} attempt={result.attempt[:8]} reward=1 receipts=1")
+    finally:
+        fresh.close()
+
+
+def test_m1g_corrupt_transport(worker_study, store):
+    import asyncio
+
+    from sprout_ext.worker import NotReady
+
+    s = worker_study
+    task = s.submit()
+    with store.transaction() as db:
+        db.execute("UPDATE input_bundles SET payload=%s WHERE digest=%s", (b"changed", task.digest))
+    with pytest.raises(NotReady, match="stored bundle digest mismatch"):
+        asyncio.run(s.connect().run_once())
+    assert s.events == [] and s.states() == ["queued"] and not (s.root / "B").exists()
+    print("stored_digest=mismatch queued=1 reservations=0 trials=0")
+
+
+def test_m1g_no_grant(worker_study):
+    import asyncio
+
+    s = worker_study
+    s.submit()
+    assert asyncio.run(s.connect(can_stage=lambda *_: False).run_once()) is None
+    assert s.events == [] and not (s.root / "B").exists()
+    assert asyncio.run(s.connect(guard=lambda *_: False).run_once()) is None
+    assert s.events == ["reserve", "release:1"] and s.states() == ["queued"]
+    assert not (s.root / "B/trials").exists()
+    print("read_denied=unstaged admission_denied=queued released_pins=1 trials=0")
+
+
+def test_m1g_revoked_before_start(worker_study, monkeypatch):
+    import asyncio
+
+    from sprout_ext.leases import Leases
+
+    s = worker_study
+    s.submit()
+    claim = Leases.claim
+
+    def revoke(self, bearer, *args):
+        grant = claim(self, bearer, *args)
+        assert grant is not None
+        with httpx.Client(
+            transport=httpx.WSGITransport(app=s.service), base_url="https://store.test"
+        ) as http:
+            assert (
+                http.delete("/v1/session", headers={"Authorization": "Bearer " + bearer}).status_code == 200
+            )
+        return grant
+
+    monkeypatch.setattr(Leases, "claim", revoke)
+    monkeypatch.setattr("sprout.run", lambda *a, **kw: pytest.fail("unauthorized start"))
+    with pytest.raises(Unauthorized):
+        asyncio.run(s.connect().run_once())
+    assert s.events == ["reserve", "release:1"] and s.states() == ["leased"] and s.results() == []
+    print("revoked=after_claim start=denied trials=0 released_pins=1 results=0")
+
+
+def test_m1g_disabled_dispatch(worker_study):
+    import asyncio
+
+    from sprout_ext.worker import NotReady
+
+    s = worker_study
+    for key, fields in (
+        ("provider", {"model": "unavailable"}),
+        ("platform", {"platform": "linux/arm64"}),
+        ("agent", {"agent": "foreign:Agent"}),
+        ("kwargs", {"options": {"agent_kwargs": {}}}),
+    ):
+        bundle = pack_task(
+            SOURCE,
+            resolve=lambda *_: "docker.io/library/python@sha256:" + "a" * 64,
+            **{"model": "openai/scripted", "platform": "linux/amd64", **fields},
+        )
+        task = s.submit(key, bundle)
+        with pytest.raises(NotReady):
+            asyncio.run(s.connect().run_once(task.task_id))
+    with pytest.raises(ValueError, match="local scripted"):
+        s.connect(scripted_url="https://provider.invalid/v1")
+    assert s.events == [] and s.states() == ["queued"] * 4
+    print("provider=denied platform=denied agent_import=denied options=denied url=denied holds=0")
+
+
+def test_m1g_competition(worker_study, monkeypatch):
+    import asyncio
+
+    import sprout
+
+    s = worker_study
+    task = s.submit()
+    started = []
+
+    async def simulate():
+        both = asyncio.Barrier(2)
+
+        async def run(path, **kwargs):
+            started.append(kwargs["trial_name"])
+            return sprout.TrialRun(started[0], path, "root", {"reward": 0})
+
+        monkeypatch.setattr(sprout, "run", run)
+        workers = [s.connect(name, barrier=both) for name in ("B", "C")]
+        outcomes = await asyncio.gather(*(w.run_once(task.task_id) for w in workers))
+        assert outcomes.count(None) == 1
+        assert all(not w._slot.locked() for w in workers)
+
+    asyncio.run(simulate())
+    assert s.events.count("release:1") == 2
+    [result] = s.results()
+    assert started == [result.trial_name] and result.rewards == {"reward": 0}
+    print("polls=2 reservations=2 released=2 starts=1 receipts=1 reward=0")
+
+
+def test_m1g_execution_failure(worker_study, monkeypatch):
+    import asyncio
+
+    s = worker_study
+    s.submit()
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("private diagnostic")
+
+    monkeypatch.setattr("sprout.run", fail)
+    worker = s.connect()
+    failed = asyncio.run(worker.run_once())
+    assert failed.error == "RuntimeError" and failed.rewards is None
+    assert "private diagnostic" not in repr(failed)
+    assert s.results() == [failed] and s.states() == ["finished"]
+    assert asyncio.run(worker.run_once()) is None
+    with pytest.raises(Forbidden):
+        from sprout_ext.worker import read_results
+
+        read_results(s.service, worker._token, "study")
+    print("sealed=finished outcome=RuntimeError rewards=absent retries=0 worker_read=denied")
+
+
+def test_m1g_unsealed_result(worker_study, monkeypatch):
+    import asyncio
+
+    import sprout
+    from sprout_ext.leases import LeaseLost, Leases
+
+    s = worker_study
+    s.submit()
+
+    async def run(path, **kwargs):
+        return sprout.TrialRun(kwargs["trial_name"], path, "root", {"reward": 1})
+
+    def reject(*args):
+        raise LeaseLost
+
+    monkeypatch.setattr(sprout, "run", run)
+    monkeypatch.setattr(Leases, "finish", reject)
+    with pytest.raises(LeaseLost):
+        asyncio.run(s.connect().run_once())
+    assert s.results() == [] and s.states() == ["leased"] and s.events[-1] == "release:1"
+    print("finish=denied state=leased visible_results=0 released_pins=1")
+
+
+def test_m1g_lost_heartbeat(worker_study, store, monkeypatch):
+    import asyncio
+
+    s = worker_study
+    s.submit()
+
+    async def run(*args, **kwargs):
+        try:
+            with store.transaction() as db:
+                db.execute("UPDATE sessions SET expires_at=0 WHERE subject='B'")
+            await asyncio.Event().wait()
+        finally:
+            s.events.append("stopped")
+
+    monkeypatch.setattr("sprout.run", run)
+    monkeypatch.setattr("sprout_ext.worker.HEARTBEAT_SECONDS", 0.5)
+
+    async def drive():
+        with pytest.raises(Unauthorized):
+            await asyncio.wait_for(s.connect().run_once(), timeout=10)
+
+    asyncio.run(drive())
+    assert s.events == ["reserve", "stopped", "release:1"]
+    assert s.results() == [] and s.states() == ["leased"]
+    print("session=expired renewal=denied order=stop,release results=0")
+
+
+def test_m1g_trial_error_result(worker_study, store, monkeypatch):
+    import asyncio
+
+    import sprout
+
+    s = worker_study
+    s.submit()
+
+    async def run(path, **kwargs):
+        return sprout.TrialRun(kwargs["trial_name"], path, "root", None, "AgentTimeout", "private")
+
+    monkeypatch.setattr(sprout, "run", run)
+    result = asyncio.run(s.connect().run_once())
+    assert result.error == "AgentTimeout" and result.rewards is None
+    assert s.results() == [result] and s.states() == ["finished"]
+    with store.transaction() as db:
+        assert b"private" not in db.execute("SELECT payload FROM scripted_results").fetchone()[0]
+        db.execute("UPDATE scripted_results SET payload=%s", (b"changed",))
+    with pytest.raises(ValueError, match="damaged"):
+        s.results()
+    print("trial_error=AgentTimeout private_detail=omitted damaged_result=rejected")
