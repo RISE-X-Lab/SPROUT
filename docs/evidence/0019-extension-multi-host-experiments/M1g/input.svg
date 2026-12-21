@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="421" viewBox="0 0 1000 421" role="img" aria-labelledby="t d"><title id="t">What the worker verifies before starting</title><desc id="d">Trusted identity and request from the store. Local bytes checked against the execution manifest. Base pinned in the worker cache.</desc><rect width="100%" height="100%" rx="18" fill="#f4f7fb"/>
+<text x="26" y="37" font-size="16" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#006453">M1g    /    03</text>
+<text x="975" y="37" font-size="15" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="end" fill="#415670">SPROUT     •     STUDY / ROOT</text>
+<text x="26" y="80" font-size="28" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#172d46">What the worker verifies before starting</text>
+<rect x="26" y="110" width="290" height="207" fill="white" stroke="#b8c9d9" stroke-width="1.6" rx="12" />
+<text x="43" y="148" font-size="20" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#006453">Store request</text>
+<text x="43" y="188" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">Experiment   study</text>
+<text x="43" y="222" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">Key   root</text>
+<text x="43" y="256" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">Task   18246704</text>
+<text x="43" y="290" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">Bundle   1ddca9f9</text>
+<path d="M320 215h23" stroke="#415670" stroke-width="2"/><path d="M350 215l-9 -6v12Z" fill="#415670"/>
+<rect x="354" y="110" width="290" height="207" fill="white" stroke="#b8c9d9" stroke-width="1.6" rx="12" />
+<text x="371" y="148" font-size="20" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#006453">Execution tree</text>
+<text x="371" y="188" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">Harbor shell-task</text>
+<text x="371" y="222" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">linux/amd64</text>
+<text x="371" y="256" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">openai/scripted</text>
+<text x="371" y="290" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">Agent   openhands</text>
+<path d="M648 215h23" stroke="#415670" stroke-width="2"/><path d="M678 215l-9 -6v12Z" fill="#415670"/>
+<rect x="682" y="110" width="290" height="207" fill="#dbf4ea" stroke="#72bdab" stroke-width="1.6" rx="12" />
+<text x="699" y="148" font-size="20" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#006453">Worker-local state</text>
+<text x="699" y="188" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">inputs/&lt;full digest&gt;</text>
+<text x="699" y="222" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">1 prepared base</text>
+<text x="699" y="256" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">1 use pin</text>
+<text x="699" y="290" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#172d46">trials/root-&lt;attempt&gt;</text>
+<text x="26" y="358" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#415670">Synthetic pin   /   docker.io/library/python@sha256:aaaa…   ·   no registry traffic</text>
+<text x="26" y="393" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#415670">Task ID and bundle SHA-256 show eight hex digits. The worker checks full values and the Harbor hash.</text>
+</svg>
