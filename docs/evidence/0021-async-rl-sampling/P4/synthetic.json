@@ -1,0 +1,224 @@
+{
+  "weights": {
+    "v100": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "v101": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "v103": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "events": [
+    {
+      "run_id": "demo",
+      "step": 3,
+      "status": "ok",
+      "response": {
+        "id": "q3-1",
+        "policy_version": "v100",
+        "choices": [
+          {
+            "message": {
+              "content": " A"
+            },
+            "token_ids": [
+              40,
+              41
+            ],
+            "logprobs": {
+              "content": [
+                {
+                  "bytes": [
+                    32
+                  ],
+                  "logprob": -0.1
+                },
+                {
+                  "bytes": [
+                    65
+                  ],
+                  "logprob": -0.2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "run_id": "demo",
+      "step": 4,
+      "status": "upstream_503",
+      "response": {
+        "id": "q4-1",
+        "policy_version": "v101"
+      }
+    },
+    {
+      "run_id": "demo",
+      "step": 4,
+      "status": "ok",
+      "response": {
+        "id": "q4-2",
+        "policy_version": "v101",
+        "choices": [
+          {
+            "message": {
+              "content": " A"
+            },
+            "token_ids": [
+              40,
+              41
+            ],
+            "logprobs": {
+              "content": [
+                {
+                  "bytes": [
+                    32
+                  ],
+                  "logprob": -0.1
+                },
+                {
+                  "bytes": [
+                    65
+                  ],
+                  "logprob": -0.2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "run_id": "demo",
+      "step": 5,
+      "status": "inserted",
+      "response": {
+        "choices": [
+          {
+            "message": {
+              "content": " 好"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "run_id": "demo",
+      "step": 8,
+      "status": "ok",
+      "response": {
+        "id": "q8-1",
+        "policy_version": "v103",
+        "choices": [
+          {
+            "message": {
+              "content": " A"
+            },
+            "token_ids": [
+              40,
+              41
+            ],
+            "logprobs": {
+              "content": [
+                {
+                  "bytes": [
+                    32
+                  ],
+                  "logprob": -0.1
+                },
+                {
+                  "bytes": [
+                    65
+                  ],
+                  "logprob": -0.2
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "engine": {
+    "q3-1": {
+      "run_id": "demo",
+      "step": 3,
+      "occurrence": 1,
+      "status": "ok",
+      "weights_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tokens": [
+        {
+          "offset": 0,
+          "id": 40,
+          "bytes": [
+            32
+          ],
+          "logprob": -0.1
+        },
+        {
+          "offset": 1,
+          "id": 41,
+          "bytes": [
+            65
+          ],
+          "logprob": -0.2
+        }
+      ]
+    },
+    "q4-1": {
+      "run_id": "demo",
+      "step": 4,
+      "occurrence": 1,
+      "status": "upstream_503",
+      "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "q4-2": {
+      "run_id": "demo",
+      "step": 4,
+      "occurrence": 2,
+      "status": "ok",
+      "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "tokens": [
+        {
+          "offset": 0,
+          "id": 40,
+          "bytes": [
+            32
+          ],
+          "logprob": -0.1
+        },
+        {
+          "offset": 1,
+          "id": 41,
+          "bytes": [
+            65
+          ],
+          "logprob": -0.2
+        }
+      ]
+    },
+    "q8-1": {
+      "run_id": "demo",
+      "step": 8,
+      "occurrence": 1,
+      "status": "ok",
+      "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "tokens": [
+        {
+          "offset": 0,
+          "id": 40,
+          "bytes": [
+            32
+          ],
+          "logprob": -0.1
+        },
+        {
+          "offset": 1,
+          "id": 41,
+          "bytes": [
+            65
+          ],
+          "logprob": -0.2
+        }
+      ]
+    }
+  }
+}

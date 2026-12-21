@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 624" width="720" height="624">
+  <rect x="0" y="0" width="720" height="624" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1" />
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="20" y="22" font-size="13" font-weight="700" fill="#1f2937">Vertical Pipeline: PostgreSQL Run Store → Verify Gate → RL Training Consumer</text>
+    <rect x="20" y="36" width="680" height="216" rx="10" fill="#1f2937" fill-opacity="0.04" stroke="#1f2937" stroke-width="1.5" />
+    <text x="34" y="56" font-size="12" font-weight="700" fill="#1f2937">STAGE 1 · PostgreSQL Central Run Store (what is stored in DB)</text>
+    <rect x="34" y="66" width="652" height="22" rx="4" fill="#1f2937" fill-opacity="0.09" stroke="none" />
+    <text x="42" y="81" font-size="9.5" font-weight="700" fill="#1f2937">step / occ</text>
+    <text x="114" y="81" font-size="9.5" font-weight="700" fill="#1f2937">origin</text>
+    <text x="182" y="81" font-size="9.5" font-weight="700" fill="#1f2937">status</text>
+    <text x="250" y="81" font-size="9.5" font-weight="700" fill="#1f2937">policy / scorer</text>
+    <text x="374" y="81" font-size="9.5" font-weight="700" fill="#1f2937">token_ids &amp; logprobs</text>
+    <text x="546" y="81" font-size="9.5" font-weight="700" fill="#1f2937">role in DB</text>
+    <rect x="34" y="90" width="652" height="22" rx="3" fill="#15803d" fill-opacity="0.07" stroke="none" />
+    <text x="42" y="105" font-size="9.5" fill="#1f2937">step 3 · #1</text>
+    <text x="114" y="105" font-size="9.5" fill="#15803d">generated</text>
+    <text x="182" y="105" font-size="9.5" fill="#15803d">ok</text>
+    <text x="250" y="105" font-size="9.5" fill="#1f2937">policy = v100</text>
+    <text x="374" y="105" font-size="9.5" fill="#4b5563">[40, 41] · [-0.1, -0.2]</text>
+    <text x="546" y="105" font-size="9.5" fill="#15803d">→ training turn</text>
+    <rect x="34" y="114" width="652" height="22" rx="3" fill="#b91c1c" fill-opacity="0.09" stroke="#b91c1c" stroke-width="0.9" stroke-dasharray="4 2" />
+    <text x="42" y="129" font-size="9.5" font-weight="600" fill="#b91c1c">step 4 · #1</text>
+    <text x="114" y="129" font-size="9.5" fill="#b91c1c">generated</text>
+    <text x="182" y="129" font-size="9.5" font-weight="600" fill="#b91c1c">503 fail</text>
+    <text x="250" y="129" font-size="9.5" fill="#b91c1c">policy = v101</text>
+    <text x="374" y="129" font-size="9.5" fill="#b91c1c">NULL (no positions)</text>
+    <text x="546" y="129" font-size="9.5" font-weight="600" fill="#b91c1c">kept for audit/billing</text>
+    <rect x="34" y="138" width="652" height="22" rx="3" fill="#15803d" fill-opacity="0.07" stroke="none" />
+    <text x="42" y="153" font-size="9.5" fill="#1f2937">step 4 · #2</text>
+    <text x="114" y="153" font-size="9.5" fill="#15803d">generated</text>
+    <text x="182" y="153" font-size="9.5" fill="#15803d">retry ok</text>
+    <text x="250" y="153" font-size="9.5" fill="#1f2937">policy = v101</text>
+    <text x="374" y="153" font-size="9.5" fill="#4b5563">[40, 41] · [-0.1, -0.2]</text>
+    <text x="546" y="153" font-size="9.5" fill="#15803d">→ training turn</text>
+    <rect x="34" y="162" width="652" height="22" rx="3" fill="#b45309" fill-opacity="0.11" stroke="#b45309" stroke-width="0.8" />
+    <text x="42" y="177" font-size="9.5" font-weight="600" fill="#b45309">step 5 · #1</text>
+    <text x="114" y="177" font-size="9.5" font-weight="600" fill="#b45309">inserted</text>
+    <text x="182" y="177" font-size="9.5" fill="#b45309">inserted</text>
+    <text x="250" y="177" font-size="9.5" fill="#b45309">policy=NULL (opt:v103)</text>
+    <text x="374" y="177" font-size="9.5" fill="#4b5563">[40, 99] · opt [-0.4,-0.9]</text>
+    <text x="546" y="177" font-size="9.5" font-weight="600" fill="#b45309">→ context (mask=0)</text>
+    <rect x="34" y="186" width="652" height="22" rx="3" fill="#15803d" fill-opacity="0.07" stroke="none" />
+    <text x="42" y="201" font-size="9.5" fill="#1f2937">step 8 · #1</text>
+    <text x="114" y="201" font-size="9.5" fill="#15803d">generated</text>
+    <text x="182" y="201" font-size="9.5" fill="#15803d">ok</text>
+    <text x="250" y="201" font-size="9.5" fill="#1f2937">policy = v103</text>
+    <text x="374" y="201" font-size="9.5" fill="#4b5563">[40, 41] · [-0.1, -0.2]</text>
+    <text x="546" y="201" font-size="9.5" fill="#15803d">→ training turn</text>
+    <rect x="34" y="216" width="322" height="26" rx="5" fill="#1f2937" fill-opacity="0.06" stroke="#1f2937" stroke-width="0.9" stroke-opacity="0.4" />
+    <text x="44" y="233" font-size="9.5" fill="#1f2937">deliveries: delivery_id=d1 · rev=r1 · reward=1.0 · READY</text>
+    <rect x="364" y="216" width="322" height="26" rx="5" fill="#1f2937" fill-opacity="0.06" stroke="#1f2937" stroke-width="0.9" stroke-opacity="0.4" />
+    <text x="374" y="233" font-size="9.5" fill="#1f2937">cost_ledger: bills gen + 503 retry + opt prefill ($0 insert)</text>
+    <line x1="360" y1="252" x2="360" y2="280" stroke="#1f2937" stroke-width="1.8" />
+    <polygon points="360,282 355,274 365,274" fill="#1f2937" />
+    <rect x="20" y="284" width="680" height="62" rx="10" fill="#1f2937" fill-opacity="0.06" stroke="#1f2937" stroke-width="1.5" />
+    <text x="34" y="305" font-size="12" font-weight="700" fill="#1f2937">STAGE 2 · Verify &amp; Project (PR #27 Gate + Export to RL Stream)</text>
+    <text x="34" y="324" font-size="10" fill="#4b5563">① Verify weights_sha256 &amp; token/byte/logprob alignment (reject missing/conflict/length/span@0)</text>
+    <text x="34" y="339" font-size="10" fill="#4b5563">② Exclude failed Step 4 #1 (503) from token stream   ③ Flatten remaining turns into aligned token arrays</text>
+    <line x1="360" y1="346" x2="360" y2="374" stroke="#15803d" stroke-width="1.8" />
+    <polygon points="360,376 355,368 365,368" fill="#15803d" />
+    <text x="370" y="366" font-size="10" font-weight="600" fill="#15803d">poll + ACK (delivery_id = d1, rev = r1)</text>
+    <rect x="20" y="378" width="680" height="236" rx="10" fill="#15803d" fill-opacity="0.04" stroke="#15803d" stroke-width="1.6" />
+    <text x="34" y="399" font-size="12" font-weight="700" fill="#15803d">STAGE 3 · RL Training Consumer Payload (per-token aligned across turns)</text>
+    <text x="34" y="426" font-size="10" font-weight="700" fill="#1f2937">Turn span</text>
+    <text x="34" y="454" font-size="10" font-weight="700" fill="#1f2937">token_id (text)</text>
+    <text x="34" y="482" font-size="10" font-weight="700" fill="#1f2937">policy_version</text>
+    <text x="34" y="510" font-size="10" font-weight="700" fill="#1f2937">logprob</text>
+    <text x="34" y="538" font-size="10" font-weight="700" fill="#1f2937">loss_mask (def)</text>
+    <text x="34" y="566" font-size="10" font-weight="700" fill="#4b5563">loss_mask (opt*)</text>
+    <rect x="156" y="410" width="128" height="23" rx="4" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.1" />
+    <text x="220.0" y="425" font-size="9.5" font-weight="700" fill="#15803d" text-anchor="middle">Step 3 · generated</text>
+    <rect x="288" y="410" width="128" height="23" rx="4" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.1" />
+    <text x="352.0" y="425" font-size="9.5" font-weight="700" fill="#15803d" text-anchor="middle">Step 4 #2 · retry</text>
+    <rect x="420" y="410" width="128" height="23" rx="4" fill="#b45309" fill-opacity="0.16" stroke="#b45309" stroke-width="1.1" />
+    <text x="484.0" y="425" font-size="9.5" font-weight="700" fill="#b45309" text-anchor="middle">Step 5 · inserted</text>
+    <rect x="552" y="410" width="128" height="23" rx="4" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.1" />
+    <text x="616.0" y="425" font-size="9.5" font-weight="700" fill="#15803d" text-anchor="middle">Step 8 · generated</text>
+    <rect x="156" y="438" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.07" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="187.0" y="453" font-size="9.5" fill="#1f2937" text-anchor="middle">40 (' ')</text>
+    <rect x="222" y="438" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.07" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="253.0" y="453" font-size="9.5" fill="#1f2937" text-anchor="middle">41 ('A')</text>
+    <rect x="288" y="438" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.07" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="319.0" y="453" font-size="9.5" fill="#1f2937" text-anchor="middle">40 (' ')</text>
+    <rect x="354" y="438" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.07" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="385.0" y="453" font-size="9.5" fill="#1f2937" text-anchor="middle">41 ('A')</text>
+    <rect x="420" y="438" width="62" height="23" rx="3" fill="#b45309" fill-opacity="0.07" stroke="#b45309" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="451.0" y="453" font-size="9.5" fill="#1f2937" text-anchor="middle">40 (' ')</text>
+    <rect x="486" y="438" width="62" height="23" rx="3" fill="#b45309" fill-opacity="0.07" stroke="#b45309" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="517.0" y="453" font-size="9.5" fill="#1f2937" text-anchor="middle">99 ('好')</text>
+    <rect x="552" y="438" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.07" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="583.0" y="453" font-size="9.5" fill="#1f2937" text-anchor="middle">40 (' ')</text>
+    <rect x="618" y="438" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.07" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="649.0" y="453" font-size="9.5" fill="#1f2937" text-anchor="middle">41 ('A')</text>
+    <rect x="156" y="466" width="128" height="23" rx="3" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="220.0" y="481" font-size="9.5" font-weight="600" fill="#1f2937" text-anchor="middle">v100  |  v100</text>
+    <rect x="288" y="466" width="128" height="23" rx="3" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="352.0" y="481" font-size="9.5" font-weight="600" fill="#1f2937" text-anchor="middle">v101  |  v101</text>
+    <rect x="420" y="466" width="128" height="23" rx="3" fill="#b45309" fill-opacity="0.08" stroke="#b45309" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="484.0" y="481" font-size="9.5" font-weight="600" fill="#b45309" text-anchor="middle">null (opt scorer: v103)</text>
+    <rect x="552" y="466" width="128" height="23" rx="3" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="0.8" stroke-opacity="0.5" />
+    <text x="616.0" y="481" font-size="9.5" font-weight="600" fill="#1f2937" text-anchor="middle">v103  |  v103</text>
+    <rect x="156" y="494" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.06" stroke="#15803d" stroke-width="0.7" stroke-opacity="0.45" />
+    <text x="187.0" y="509" font-size="9.5" fill="#4b5563" text-anchor="middle">-0.1</text>
+    <rect x="222" y="494" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.06" stroke="#15803d" stroke-width="0.7" stroke-opacity="0.45" />
+    <text x="253.0" y="509" font-size="9.5" fill="#4b5563" text-anchor="middle">-0.2</text>
+    <rect x="288" y="494" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.06" stroke="#15803d" stroke-width="0.7" stroke-opacity="0.45" />
+    <text x="319.0" y="509" font-size="9.5" fill="#4b5563" text-anchor="middle">-0.1</text>
+    <rect x="354" y="494" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.06" stroke="#15803d" stroke-width="0.7" stroke-opacity="0.45" />
+    <text x="385.0" y="509" font-size="9.5" fill="#4b5563" text-anchor="middle">-0.2</text>
+    <rect x="420" y="494" width="62" height="23" rx="3" fill="#b45309" fill-opacity="0.06" stroke="#b45309" stroke-width="0.7" stroke-opacity="0.45" />
+    <text x="451.0" y="509" font-size="9.5" fill="#4b5563" text-anchor="middle">— / -0.4</text>
+    <rect x="486" y="494" width="62" height="23" rx="3" fill="#b45309" fill-opacity="0.06" stroke="#b45309" stroke-width="0.7" stroke-opacity="0.45" />
+    <text x="517.0" y="509" font-size="9.5" fill="#4b5563" text-anchor="middle">— / -0.9</text>
+    <rect x="552" y="494" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.06" stroke="#15803d" stroke-width="0.7" stroke-opacity="0.45" />
+    <text x="583.0" y="509" font-size="9.5" fill="#4b5563" text-anchor="middle">-0.1</text>
+    <rect x="618" y="494" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.06" stroke="#15803d" stroke-width="0.7" stroke-opacity="0.45" />
+    <text x="649.0" y="509" font-size="9.5" fill="#4b5563" text-anchor="middle">-0.2</text>
+    <rect x="156" y="522" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.0" />
+    <text x="187.0" y="537" font-size="10.5" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="222" y="522" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.0" />
+    <text x="253.0" y="537" font-size="10.5" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="288" y="522" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.0" />
+    <text x="319.0" y="537" font-size="10.5" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="354" y="522" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.0" />
+    <text x="385.0" y="537" font-size="10.5" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="420" y="522" width="62" height="23" rx="3" fill="#b45309" fill-opacity="0.16" stroke="#b45309" stroke-width="1.0" />
+    <text x="451.0" y="537" font-size="10.5" font-weight="700" fill="#b45309" text-anchor="middle">0</text>
+    <rect x="486" y="522" width="62" height="23" rx="3" fill="#b45309" fill-opacity="0.16" stroke="#b45309" stroke-width="1.0" />
+    <text x="517.0" y="537" font-size="10.5" font-weight="700" fill="#b45309" text-anchor="middle">0</text>
+    <rect x="552" y="522" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.0" />
+    <text x="583.0" y="537" font-size="10.5" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="618" y="522" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.16" stroke="#15803d" stroke-width="1.0" />
+    <text x="649.0" y="537" font-size="10.5" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="156" y="550" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.09" stroke="#15803d" stroke-width="0.9" />
+    <text x="187.0" y="565" font-size="10" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="222" y="550" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.09" stroke="#15803d" stroke-width="0.9" />
+    <text x="253.0" y="565" font-size="10" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="288" y="550" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.09" stroke="#15803d" stroke-width="0.9" />
+    <text x="319.0" y="565" font-size="10" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="354" y="550" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.09" stroke="#15803d" stroke-width="0.9" />
+    <text x="385.0" y="565" font-size="10" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="420" y="550" width="62" height="23" rx="3" fill="#b45309" fill-opacity="0.09" stroke="#b45309" stroke-width="0.9" stroke-dasharray="3 2" />
+    <text x="451.0" y="565" font-size="10" font-weight="700" fill="#b45309" text-anchor="middle">1*</text>
+    <rect x="486" y="550" width="62" height="23" rx="3" fill="#b45309" fill-opacity="0.09" stroke="#b45309" stroke-width="0.9" stroke-dasharray="3 2" />
+    <text x="517.0" y="565" font-size="10" font-weight="700" fill="#b45309" text-anchor="middle">1*</text>
+    <rect x="552" y="550" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.09" stroke="#15803d" stroke-width="0.9" />
+    <text x="583.0" y="565" font-size="10" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <rect x="618" y="550" width="62" height="23" rx="3" fill="#15803d" fill-opacity="0.09" stroke="#15803d" stroke-width="0.9" />
+    <text x="649.0" y="565" font-size="10" font-weight="700" fill="#15803d" text-anchor="middle">1</text>
+    <text x="34" y="592" font-size="9.5" fill="#1f2937">Envelope: delivery_id=d1 (idempotent ACK) · reward=1.0 (distinguishes 0.0 vs null) · policy lag decided by Trainer</text>
+    <text x="34" y="606" font-size="9.2" fill="#4b5563">*opt-in unmask applies ONLY if prefill logprobs passed alignment AND Trainer explicitly enables inserted loss</text>
+  </g>
+</svg>

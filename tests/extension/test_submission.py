@@ -1,20 +1,23 @@
-"""Local UC-1 / C1 submission and recovery tests."""
+"""Local PostgreSQL C1 and C11 submission and recovery tests."""
 
+import hashlib
 import json
 import secrets
 import shutil
-import sqlite3
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from threading import Barrier
 
 import httpx
 import pytest
 
 from sprout_ext.client import (
     Client,
+    RootOptions,
     SubmissionApp,
     SubmissionConflict,
     initialize_submissions,
@@ -51,17 +54,81 @@ def accounts(store):
     return service, {p: service.login(secret)[1] for p, secret in credentials.items()}
 
 
-def test_concurrent_retries_commit_one_task(accounts):
-    service, tokens = accounts
+def test_concurrent_retries_commit_one_task(store, cluster):
+    barrier = Barrier(4)
+    connections = set()
+
+    class RacingService(Service):
+        @contextmanager
+        def authorized(self, token, *, role, experiment):
+            with super().authorized(token, role=role, experiment=experiment) as auth:
+                if role == "submitter":
+                    connections.add(auth[0].info.backend_pid)
+                    barrier.wait(timeout=5)
+                yield auth
+
+    initialize_submissions(store)
+    credentials = {p: secrets.token_urlsafe(32) for p in (WRITER, READER)}
+    service = RacingService(store, credentials)
+    writer = service.login(credentials[WRITER])[1]
+    reader = service.login(credentials[READER])[1]
     bundle = pack()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        tasks = list(pool.map(lambda _: submit(service, tokens[WRITER], "study", "k", bundle), range(8)))
+        jobs = [pool.submit(submit, service, writer, "study", "k", bundle) for _ in range(4)]
+        tasks = [job.result(timeout=15) for job in jobs]
+    assert len(connections) == 4
     assert len(set(tasks)) == 1
     assert tasks[0].state == "queued"
     assert tasks[0].digest == bundle.digest
-    with pytest.raises(SubmissionConflict):
-        submit(service, tokens[WRITER], "study", "k", pack(message=b"changed"))
-    assert reopen(service, tokens[READER], "study") == tasks[:1]
+    assert reopen(service, reader, "study") == tasks[:1]
+    second = submit(Service(store, credentials), writer, "study", "second", bundle)
+    cluster.stop()
+    store.close()
+    cluster.start()
+    restarted = Store(cluster.directory)
+    try:
+        recovered = Service(restarted, credentials)
+        assert submit(recovered, writer, "study", "k", bundle) == tasks[0]
+        assert reopen(recovered, reader, "study") == [tasks[0], second]
+        print("connections=4 ids=", [t.task_id for t in tasks], tasks[0].request_digest)
+        print("after_restart=", tasks[0].task_id, second.task_id)
+    finally:
+        restarted.close()
+
+
+def test_complete_request_replay(accounts, store):
+    service, tokens = accounts
+    transport = httpx.WSGITransport(app=SubmissionApp(service))
+    bundle = pack()
+    options = RootOptions(search="s1", generated_logprobs=True)
+    with httpx.Client(transport=transport, base_url="https://store.test") as http:
+        client = Client(http, tokens[WRITER])
+        task = client.submit("study", "k", bundle, options=options)
+        assert client.submit("study", "k", bundle, options=options) == task
+        for changed in (RootOptions("s2", True), RootOptions("s1"), RootOptions("s1", True, True)):
+            with pytest.raises(SubmissionConflict):
+                client.submit("study", "k", bundle, options=changed)
+        with pytest.raises(SubmissionConflict):
+            client.submit("study", "k", pack(message=b"changed"), options=options)
+    with store.transaction() as db:
+        assert db.execute("SELECT count(*) FROM input_bundles").fetchone() == (1,)
+        [(body, digest, payload)] = db.execute(
+            """SELECT request_body, request_digest, payload
+               FROM submitted_tasks JOIN input_bundles USING(digest)"""
+        ).fetchall()
+    assert payload == bundle.payload
+    assert json.loads(body) == {
+        "experiment": "study",
+        "subject": "author",
+        "key": "k",
+        "digest": bundle.digest,
+        "parent": None,
+        "search": "s1",
+        "generated_logprobs": True,
+        "prefill": False,
+    }
+    assert digest == task.request_digest == "sha256:" + hashlib.sha256(body).hexdigest()
+    print("conflicts=4", task)
 
 
 def test_key_scope_and_input_binding(accounts):
@@ -71,6 +138,7 @@ def test_key_scope_and_input_binding(accounts):
         submit(service, tokens[p], p.experiment, "k", bundle) for p in (WRITER, OTHER, SECOND)
     ]
     assert len({first.task_id, other.task_id, second.task_id}) == 3
+    assert len({first.request_digest, other.request_digest, second.request_digest}) == 3
     assert reopen(service, tokens[READER], "study") == [first, other]
     with service.authorized(tokens[READER], role="reader", experiment="study") as (db, _):
         assert db.execute("SELECT count(*) FROM input_bundles").fetchone() == (1,)
@@ -121,6 +189,10 @@ def test_http_permissions_integrity_and_conflict(accounts):
         bad = http.post("/v1/submit", headers=headers, json=body)
         assert bad.status_code == 400
         assert bad.headers["Cache-Control"] == "no-store"
+        body.update(payload=bundle.payload.decode())
+        for invalid in ({"prefill": "false"}, {"unknown": True}, {"search": ""}):
+            response = http.post("/v1/submit", headers=headers, json={**body, "options": invalid})
+            assert response.status_code == 400
         assert reader.reopen("study") == []
         task = writer.submit("study", "k", bundle)
         with pytest.raises(SubmissionConflict):
@@ -150,17 +222,27 @@ def test_read_detects_storage_damage(accounts, store):
     service, tokens = accounts
     task = submit(service, tokens[WRITER], "study", "k", pack())
     with store.transaction() as db:
-        db.execute("UPDATE input_bundles SET payload=? WHERE digest=?", (b"damaged", task.digest))
+        db.execute("UPDATE input_bundles SET payload=%s WHERE digest=%s", (b"damaged", task.digest))
     with service.authorized(tokens[READER], role="reader", experiment="study") as (db, _):
         with pytest.raises(ValueError, match="stored bundle digest mismatch"):
             read_input(db, task.experiment, task.task_id)
 
 
-def test_session_expires_during_verification(store):
+def test_session_expires_before_commit(store):
     initialize_submissions(store)
     credential = secrets.token_urlsafe(32)
-    times = iter([100, 101, 111])
-    service = Service(store, {WRITER: credential}, ttl_seconds=10, clock=lambda: next(times))
+    now = 100
+
+    class ExpiringService(Service):
+        @contextmanager
+        def authorized(self, token, *, role, experiment):
+            nonlocal now
+            with super().authorized(token, role=role, experiment=experiment) as auth:
+                yield auth
+                if auth[0].execute("SELECT 1 FROM submitted_tasks").fetchone():
+                    now = 111
+
+    service = ExpiringService(store, {WRITER: credential}, ttl_seconds=10, clock=lambda: now)
     token = service.login(credential)[1]
     with pytest.raises(Unauthorized):
         submit(service, token, "study", "k", pack())
@@ -169,18 +251,35 @@ def test_session_expires_during_verification(store):
         assert db.execute("SELECT count(*) FROM input_bundles").fetchone() == (0,)
 
 
-def test_failed_publication_rolls_back_bundle(accounts, store):
+def test_precommit_disconnect_rolls_back_bundle(accounts, store):
     service, tokens = accounts
     with store.transaction() as db:
         db.execute("""
-            CREATE TEMP TRIGGER fail_task BEFORE INSERT ON submitted_tasks
-            BEGIN SELECT RAISE(ABORT, 'injected failure'); END
+            CREATE FUNCTION disconnect_writer() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                PERFORM pg_terminate_backend(pg_backend_pid());
+                RETURN NEW;
+            END $$
         """)
-    with pytest.raises(sqlite3.IntegrityError, match="injected failure"):
-        submit(service, tokens[WRITER], "study", "k", pack())
-    assert reopen(service, tokens[READER], "study") == []
-    with store.transaction() as db:
-        assert db.execute("SELECT count(*) FROM input_bundles").fetchone() == (0,)
+        db.execute("""
+            CREATE TRIGGER interrupt AFTER INSERT ON submitted_tasks
+            FOR EACH ROW EXECUTE FUNCTION disconnect_writer()
+        """)
+    transport = httpx.WSGITransport(app=SubmissionApp(service))
+    with httpx.Client(transport=transport, base_url="https://store.test") as http:
+        writer = Client(http, tokens[WRITER])
+        bundle = pack()
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            writer.submit("study", "k", bundle)
+        assert error.value.response.status_code == 503
+        assert reopen(service, tokens[READER], "study") == []
+        with store.transaction() as db:
+            assert db.execute("SELECT count(*) FROM input_bundles").fetchone() == (0,)
+            db.execute("DROP TRIGGER interrupt ON submitted_tasks")
+        task = writer.submit("study", "k", bundle)
+        assert writer.submit("study", "k", bundle) == task
+        assert reopen(service, tokens[READER], "study") == [task]
+        print("before_commit=503 tasks=0 bundles=0 replay=", task)
 
 
 def test_lost_response_and_changed_file(accounts, tmp_path):
@@ -204,12 +303,13 @@ def test_lost_response_and_changed_file(accounts, tmp_path):
             client.submit("study", "k", pack(source))
         assert client.submit("study", "k", frozen) == committed
         assert reopen(service, tokens[READER], "study") == [committed]
+        print("lost_reply recovered=", committed)
 
 
-def _process(root: Path, mode: str):
+def _process(root: Path, mode: str, socket_dir: Path):
     """Each interpreter also starts a fresh local WSGI service against the same durable database."""
     principal = READER if mode == "read" else WRITER
-    owner = Store(root / "store.sqlite")
+    owner = Store(socket_dir)
     try:
         initialize_submissions(owner)
         credential = sys.stdin.read()
@@ -242,10 +342,10 @@ def _process(root: Path, mode: str):
         owner.close()
 
 
-def test_exit_retry_and_reopen_by_experiment(tmp_path):
+def test_exit_retry_and_reopen_by_experiment(tmp_path, cluster):
     def run(mode, credential):
         process = subprocess.run(
-            [sys.executable, __file__, str(tmp_path), mode],
+            [sys.executable, __file__, str(tmp_path), mode, str(cluster.directory)],
             input=credential,
             text=True,
             capture_output=True,
@@ -260,6 +360,8 @@ def test_exit_retry_and_reopen_by_experiment(tmp_path):
     assert submitted["experiment"] == "study"
     assert submitted["state"] == "queued"
     assert submitted["source"] != submitted["execution"]
+    cluster.stop()
+    cluster.start()
     assert run("retry", writer) == submitted
     shutil.rmtree(source)
     assert run("read", secrets.token_urlsafe(32)) == submitted
@@ -268,4 +370,4 @@ def test_exit_retry_and_reopen_by_experiment(tmp_path):
 
 
 if __name__ == "__main__":
-    _process(Path(sys.argv[1]), sys.argv[2])
+    _process(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))

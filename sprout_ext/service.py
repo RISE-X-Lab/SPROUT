@@ -11,14 +11,14 @@ import hashlib
 import hmac
 import json
 import secrets
-import sqlite3
-import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from http import HTTPStatus
 from typing import Literal
 from wsgiref.types import StartResponse, WSGIEnvironment
+
+from psycopg import Connection, OperationalError
 
 from sprout_ext.store import Store
 
@@ -68,7 +68,7 @@ class Service:
         enrollments: Mapping[Principal, str],
         *,
         ttl_seconds: int = 3600,
-        clock: Callable[[], float] = time.time,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._store = store
         self._clock = clock
@@ -83,15 +83,13 @@ class Service:
             if key in self._keys.values():
                 raise ValueError("each enrollment requires a distinct token")
             self._keys[identity] = key
-        with store.transaction() as db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS sessions (
-                    subject TEXT NOT NULL, role TEXT NOT NULL, experiment TEXT NOT NULL,
-                    epoch INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-                    token_hash BLOB UNIQUE, verifier BLOB,
-                    PRIMARY KEY (subject, role, experiment)
-                )
-            """)
+
+    def _now(self, db: Connection) -> float:
+        if self._clock is not None:
+            return self._clock()
+        row = db.execute("SELECT EXTRACT(EPOCH FROM clock_timestamp())").fetchone()
+        assert row is not None
+        return float(row[0])
 
     def login(self, credential: str) -> tuple[Session, str]:
         """Authenticate an enrollment and rotate its session in one transaction."""
@@ -103,29 +101,34 @@ class Service:
         fingerprint = _digest(token)
         verifier = hmac.digest(key, fingerprint, "sha256")
         with self._store.transaction() as db:
-            expiry = int(self._clock()) + self._ttl
-            (epoch,) = db.execute(
+            expiry = int(self._now(db)) + self._ttl
+            row = db.execute(
                 """
-                INSERT INTO sessions VALUES (?, ?, ?, 1, ?, ?, ?)
+                INSERT INTO sessions VALUES (%s, %s, %s, 1, %s, %s, %s)
                 ON CONFLICT(subject, role, experiment) DO UPDATE SET
-                    epoch = epoch + 1, expires_at = excluded.expires_at,
+                    epoch = sessions.epoch + 1, expires_at = excluded.expires_at,
                     token_hash = excluded.token_hash, verifier = excluded.verifier
                 RETURNING epoch
             """,
                 (identity.subject, identity.role, identity.experiment, expiry, fingerprint, verifier),
             ).fetchone()
-        return Session(identity, epoch, expiry), token
+            assert row is not None
+            if self._now(db) >= expiry:
+                raise Unauthorized
+        return Session(identity, row[0], expiry), token
 
-    def _authenticate(self, db: sqlite3.Connection, token: str) -> Session:
+    def _authenticate(self, db: Connection, token: str, *, revoke: bool = False) -> Session:
         fingerprint = _digest(token)
+        if revoke:
+            db.execute("SELECT 1 FROM sessions WHERE token_hash = %s FOR UPDATE", (fingerprint,))
         row = db.execute(
             """
             SELECT subject, role, experiment, epoch, expires_at, verifier
-            FROM sessions WHERE token_hash = ?
+            FROM sessions WHERE token_hash = %s FOR SHARE
         """,
             (fingerprint,),
         ).fetchone()
-        if row is None or row[4] <= self._clock():
+        if row is None or row[4] <= self._now(db):
             raise Unauthorized
         subject, role, experiment, epoch, expiry, verifier = row
         identity = Principal(subject, role, experiment)
@@ -135,15 +138,15 @@ class Service:
         return Session(identity, epoch, expiry)
 
     @contextmanager
-    def authorized(
-        self, token: str, *, role: Role, experiment: str
-    ) -> Iterator[tuple[sqlite3.Connection, Session]]:
+    def authorized(self, token: str, *, role: Role, experiment: str) -> Iterator[tuple[Connection, Session]]:
         """Bind authorization and the protected database operation to the same transaction."""
         with self._store.transaction() as db:
             session = self._authenticate(db, token)
             if session.principal.role != role or session.principal.experiment != experiment:
                 raise Forbidden
             yield db, session
+            if self._authenticate(db, token) != session:
+                raise Unauthorized
 
     def _request(self, method: str, header: str) -> tuple[HTTPStatus, dict[str, object]]:
         scheme, _, token = header.partition(" ")
@@ -153,10 +156,11 @@ class Service:
             session, issued = self.login(token)
             return HTTPStatus.CREATED, {**asdict(session), "token": issued}
         with self._store.transaction() as db:
-            session = self._authenticate(db, token)
+            session = self._authenticate(db, token, revoke=method == "DELETE")
             if method == "DELETE":
                 db.execute(
-                    "UPDATE sessions SET token_hash=NULL, verifier=NULL WHERE token_hash=?", (_digest(token),)
+                    "UPDATE sessions SET token_hash=NULL, verifier=NULL WHERE token_hash=%s",
+                    (_digest(token),),
                 )
                 return HTTPStatus.OK, {"revoked": True}
             return HTTPStatus.OK, asdict(session)
@@ -176,6 +180,8 @@ class Service:
         else:
             try:
                 status, data = self._request(method, environ.get("HTTP_AUTHORIZATION", ""))
+            except OperationalError:
+                status = HTTPStatus.SERVICE_UNAVAILABLE
             except Unauthorized:
                 headers.append(("WWW-Authenticate", "Bearer"))
                 status = HTTPStatus.UNAUTHORIZED
