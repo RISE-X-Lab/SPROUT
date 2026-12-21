@@ -1,0 +1,247 @@
+"""Space and pull admission for cooperating Extension processes on a managed Linux host."""
+
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import json
+import math
+import os
+import re
+import subprocess
+import tempfile
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import ExitStack, asynccontextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import BinaryIO
+
+from sprout_ext.cache import Cache, Image, Observation, _lock
+
+
+class Paused(RuntimeError):
+    """Admission must wait for a new measurement."""
+
+
+@dataclass(frozen=True)
+class Space:
+    data: int
+    metadata: int
+
+    def __post_init__(self) -> None:
+        if any(type(n) is not int or n < 0 for n in (self.data, self.metadata)):
+            raise ValueError("expected nonnegative byte counts")
+
+    def __add__(self, other: Space) -> Space:
+        return Space(self.data + other.data, self.metadata + other.metadata)
+
+
+@dataclass(frozen=True)
+class Growth:
+    pull: Space
+    extract: Space
+    sandbox: Space
+    upload: Space
+
+
+@dataclass(frozen=True)
+class Volume:
+    """Free bytes. Only non-btrfs filesystems omit a separate metadata pool."""
+
+    key: str
+    data: int
+    metadata: int | None
+
+
+def measure_linux(path: Path) -> Volume | None:
+    """Count allocated btrfs pools conservatively. Mixed or ambiguous profiles stay unknown."""
+
+    def read(*args: str) -> str:
+        return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=5)
+
+    mount = read("findmnt", "-n", "-o", "FSTYPE,UUID", "--target", str(path)).split()
+    stat = os.statvfs(path)
+    free = stat.f_bavail * stat.f_frsize
+    if len(mount) not in (1, 2):
+        return None
+    if mount[0] != "btrfs":
+        return Volume(f"dev:{path.stat().st_dev}", free, None)
+    if len(mount) != 2:
+        return None
+    pools: dict[str, int] = {}
+    for line in read("btrfs", "filesystem", "df", "-b", str(path)).splitlines():
+        if line.startswith(("Data", "Metadata")):
+            match = re.fullmatch(r"(Data|Metadata), [^:]+: total=(\d+), used=(\d+)", line)
+            if not match or match[1] in pools:
+                return None
+            pools[match[1]] = int(match[2]) - int(match[3])
+    if pools.keys() != {"Data", "Metadata"}:
+        return None
+    return Volume("btrfs:" + mount[1], min(free, pools["Data"]), pools["Metadata"])
+
+
+def _try_lock(file: BinaryIO, mode: int = fcntl.LOCK_EX) -> bool:
+    try:
+        fcntl.flock(file, mode | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def _outstanding(directory: Path) -> dict[str, Space]:
+    total: dict[str, Space] = {}
+    for path in directory.glob("*.hold"):
+        try:
+            file = path.open("rb")
+        except FileNotFoundError:
+            continue
+        with file:
+            if _try_lock(file):
+                path.unlink(missing_ok=True)
+                continue
+            for key, pair in json.load(file).items():
+                total[key] = total.get(key, Space(0, 0)) + Space(**pair)
+    return total
+
+
+@dataclass(frozen=True)
+class Capacity:
+    cache: Cache
+    uploads: Path
+    floor: Space
+    pulls: int
+    measure: Callable[[Path], Volume | None] = measure_linux
+    interval: float = 30
+
+    def __post_init__(self) -> None:
+        if self.pulls < 1 or not math.isfinite(self.interval) or self.interval <= 0:
+            raise ValueError("expected positive pull count and interval")
+
+    def _sample(self, plan: Growth) -> tuple[dict[str, Space], dict[str, Volume]]:
+        needs: dict[str, Space] = {}
+        free: dict[str, Volume] = {}
+        store = self.cache.pool.store.path
+        for path, estimate in (
+            (self.cache.graph_root, plan.pull),
+            (store, plan.extract + plan.sandbox),
+            (self.uploads, plan.upload),
+        ):
+            sample = self.measure(path)
+            if not sample or not sample.key or (path == store and sample.metadata is None):
+                raise Paused("unknown filesystem or metadata")
+            key = sample.key
+            needs[key] = needs.get(key, Space(0, 0)) + estimate
+            old = free.get(key)
+            if old:
+                if (old.metadata is None) != (sample.metadata is None):
+                    raise Paused("inconsistent filesystem")
+                sample = Volume(
+                    key,
+                    min(old.data, sample.data),
+                    None if old.metadata is None else min(old.metadata, sample.metadata or 0),
+                )
+            free[key] = sample
+        return needs, free
+
+    async def _check(self, plan: Growth, existing: dict[str, Space] | None = None) -> dict[str, Space]:
+        """Caller owns the host admission lock. A live recheck already appears in outstanding holds."""
+        try:
+            needs, free = await asyncio.to_thread(self._sample, plan)
+            if existing is not None and existing != needs:
+                raise Paused("filesystem changed")
+            held = _outstanding(self.cache.locks)
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            raise Paused("unknown space or reservation") from None
+        for key, amount in needs.items():
+            required = held.get(key, Space(0, 0)) + self.floor
+            if existing is None:
+                required += amount
+            sample = free[key]
+            if sample.data < required.data:
+                raise Paused(f"{key} data {sample.data} < {required.data}")
+            if sample.metadata is not None and sample.metadata < required.metadata:
+                raise Paused(f"{key} metadata {sample.metadata} < {required.metadata}")
+        return needs
+
+    @asynccontextmanager
+    async def reserve(self, plan: Growth) -> AsyncIterator[Reservation]:
+        """Reserve the whole plan before warm-up or claim. Keep the context through cleanup."""
+        directory = self.cache.locks
+        with ExitStack() as stack:
+            async with _lock(directory, "admission"):
+                limits = directory / "pull-limit"
+                if not limits.exists():
+                    limits.write_text(str(self.pulls))
+                if limits.read_text() != str(self.pulls):
+                    raise Paused("inconsistent host pull limit")
+                needs = await self._check(plan)
+                file = stack.enter_context(tempfile.NamedTemporaryFile(dir=directory, suffix=".hold"))
+                fcntl.flock(file, fcntl.LOCK_EX)
+                file.write(json.dumps({key: asdict(amount) for key, amount in needs.items()}).encode())
+                file.flush()
+                hold = Reservation(self, plan, needs, stack)
+            monitor = asyncio.create_task(hold._monitor())
+            try:
+                yield hold
+            finally:
+                hold.paused.set()
+                monitor.cancel()
+
+
+class Reservation:
+    def __init__(self, manager: Capacity, plan: Growth, needs: dict[str, Space], stack: ExitStack):
+        self.manager = manager
+        self.plan = plan
+        self.reserved = needs
+        self._stack = stack
+        self.paused = asyncio.Event()
+        self._checked = time.monotonic()
+        self.pins: list[Observation] = []
+
+    @property
+    def eligible(self) -> bool:
+        """Memory-only predicate for the locked server guard."""
+        return not self.paused.is_set() and time.monotonic() - self._checked < 2 * self.manager.interval
+
+    async def check(self) -> None:
+        if self.paused.is_set():
+            raise Paused("reservation inactive")
+        try:
+            async with _lock(self.manager.cache.locks, "admission"):
+                await self.manager._check(self.plan, self.reserved)
+                self._checked = time.monotonic()
+        except (Paused, OSError):
+            self.paused.set()
+            raise
+
+    async def _monitor(self) -> None:
+        while not self.paused.is_set():
+            await asyncio.sleep(self.manager.interval)
+            try:
+                await self.check()
+            except (Paused, OSError):
+                return
+
+    @asynccontextmanager
+    async def pull_slot(self) -> AsyncIterator[None]:
+        while True:
+            for index in range(self.manager.pulls):
+                with (self.manager.cache.locks / f"pull-{index}").open("ab") as file:
+                    if _try_lock(file):
+                        await self.check()
+                        yield
+                        return
+            await asyncio.sleep(0.025)
+
+    async def before_extract(self, image: Image, image_id: str) -> None:
+        await self.check()
+
+    async def pin(self, ready: Observation) -> None:
+        await self.check()
+        if ready.state != "ready" or not ready.image_id:
+            raise Paused("unverified base")
+        file = self._stack.enter_context((self.manager.cache.locks / f"{ready.image_id}.pin").open("ab"))
+        if not _try_lock(file, fcntl.LOCK_SH):
+            raise Paused("eviction in progress")
+        self.pins.append(ready)
