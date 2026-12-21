@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="664" viewBox="0 0 920 664" role="img"><title>From submission to a guarded lease</title><desc>study/root    •    task 6b8f0acb    •    worker A    •    PostgreSQL 16.16    •    monitor case</desc>
+<rect x="0" y="0" width="920" height="664" fill="#f1f5fa" rx="12"/>
+<text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-2     •     M1f                                        LOCAL EVIDENCE     /     02</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">From submission to a guarded lease</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">study/root    •    task 6b8f0acb    •    worker A    •    PostgreSQL 16.16    •    monitor case</text>
+<rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="142" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">1    Submit</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">M1c stores a queued task in PostgreSQL</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Private Unix socket. The task requests openai/scripted.</text>
+<path d="M 143 226 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="238" width="6" height="84" fill="#a64516" rx="3"/>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">2    Prepare locally</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Reserve growth, prepare the base and keep its pin</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The monitor loses store readings before the first claim.</text>
+<path d="M 143 322 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="334" width="6" height="84" fill="#a64516" rx="3"/>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">3    Locked task</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">M1d sees a paused reservation and refuses</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The task stays queued. The lease table contains zero rows.</text>
+<path d="M 143 418 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">4    Restore space</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">A fresh reservation permits generation 1</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">One lease row. No storage commands inside the claim.</text>
+<path d="M 143 514 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="526" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="526" width="6" height="84" fill="#435874" rx="3"/>
+<text x="55" y="561" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">5    Future work</text>
+<text x="302" y="560" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Run trial    →    deliver sample    →    train</text>
+<text x="302" y="588" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">M1f stops at the lease. No trial or training data is produced.</text>
+<text x="34" y="644" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Task ID shown as eight hex digits. The database is real. The graph, store and pressure are fixtures.</text>
+</svg>
