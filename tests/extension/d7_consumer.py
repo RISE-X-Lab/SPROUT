@@ -26,12 +26,12 @@ def accept(db, item, choice):
         if inserted and choice["outcome"] == "consumed":
             db.execute("INSERT INTO queue VALUES (%s)", (key,))
     rows = db.execute(
-        "SELECT envelope,decision,pending FROM decisions WHERE delivery=%s OR identity=%s",
-        (key, Jsonb(identity)),
+        "SELECT envelope = %s, decision, pending FROM decisions WHERE delivery=%s OR identity=%s",
+        (Jsonb(item), key, Jsonb(identity)),
     ).fetchall()
     if not rows:
         return None
-    if len(rows) != 1 or rows[0][0] != item:
+    if len(rows) != 1 or not rows[0][0]:
         raise SystemExit(3)
     _, saved, pending = rows[0]
     return {"delivery": key, "decision": saved} if pending else None
