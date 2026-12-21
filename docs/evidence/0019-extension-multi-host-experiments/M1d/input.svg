@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="335" viewBox="0 0 960 335" role="img" aria-labelledby="title desc"><title id="title">Inputs that identify the winning write</title><desc id="desc">Synthetic task bytes, immutable request, session epoch and attempt credentials.</desc><rect width="100%" height="100%" fill="#f6f8fc" rx="16"/>
+<text x="26" y="40" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="700" fill="#006c61" text-anchor="start">03</text>
+<text x="74" y="40" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" fill="#142e44" text-anchor="start">Inputs that identify the winning write</text>
+<text x="933" y="38" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" fill="#495b71" text-anchor="end">SPROUT   /   M1d</text>
+<rect x="26" y="67" width="280" height="204" rx="11" fill="#fff" stroke="#bac8d4" stroke-width="1.6" />
+<text x="44" y="105" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#142e44" text-anchor="start">Harbor fixture</text>
+<text x="44" y="143" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">shell-task</text>
+<text x="44" y="177" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">linux/amd64</text>
+<text x="44" y="211" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">openai/scripted</text>
+<text x="44" y="245" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Message   first</text>
+<path d="M308 169 H331" stroke="#006c61" stroke-width="2.7"/><path d="M338 169l-10 -6v12Z" fill="#006c61"/>
+<rect x="340" y="67" width="280" height="204" rx="11" fill="#fff" stroke="#bac8d4" stroke-width="1.6" />
+<text x="358" y="105" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#142e44" text-anchor="start">Submitted root</text>
+<text x="358" y="143" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Experiment   study</text>
+<text x="358" y="177" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Key   root</text>
+<text x="358" y="211" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Task   04ca40de</text>
+<text x="358" y="245" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">SHA-256   0a17f7a7</text>
+<path d="M622 169 H645" stroke="#006c61" stroke-width="2.7"/><path d="M652 169l-10 -6v12Z" fill="#006c61"/>
+<rect x="654" y="67" width="280" height="204" rx="11" fill="#d9f3ea" stroke="#72bcb1" stroke-width="1.6" />
+<text x="672" y="105" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#006c61" text-anchor="start">Lease authority</text>
+<text x="672" y="143" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Worker   A</text>
+<text x="672" y="177" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Session epoch   1</text>
+<text x="672" y="211" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Generation   1</text>
+<text x="672" y="245" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#142e44" text-anchor="start">Attempt + token hash</text>
+<text x="26" y="309" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#495b71" text-anchor="start">Task ID and bundle hash show eight hex digits. No credentials or raw payloads appear here.</text>
+</svg>

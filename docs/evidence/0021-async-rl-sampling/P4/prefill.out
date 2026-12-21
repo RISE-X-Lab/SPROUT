@@ -1,0 +1,18 @@
+{"issues": [], "occurrence": 1, "policy_version": "v100", "positions": [0, 1], "request": "135b2916aa036093", "run": "2a97516c354b6884", "status": "ok", "step": 3, "weights_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"issues": [], "occurrence": 1, "policy_version": "v101", "request": "bac5cf4c2e8789f7", "run": "2a97516c354b6884", "status": "upstream_503", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": [], "occurrence": 2, "policy_version": "v101", "positions": [0, 1], "request": "72ebf5b386e16d16", "run": "2a97516c354b6884", "status": "ok", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": [], "occurrence": 1, "prompt_positions": [1, 2], "request": "e70bc93a56dcbae4", "run": "2a97516c354b6884", "scorer_version": "v103", "status": "inserted", "step": 5, "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+{"issues": [], "occurrence": 1, "policy_version": "v103", "positions": [0, 1], "request": "48af9f7827854fc2", "run": "2a97516c354b6884", "status": "ok", "step": 8, "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+none exit 0
+{"issues": [], "occurrence": 1, "policy_version": "v100", "positions": [0, 1], "request": "135b2916aa036093", "run": "2a97516c354b6884", "status": "ok", "step": 3, "weights_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"issues": [], "occurrence": 1, "policy_version": "v101", "request": "bac5cf4c2e8789f7", "run": "2a97516c354b6884", "status": "upstream_503", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": [], "occurrence": 2, "policy_version": "v101", "positions": [0, 1], "request": "72ebf5b386e16d16", "run": "2a97516c354b6884", "status": "ok", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": ["span@0"], "occurrence": 1, "request": "e70bc93a56dcbae4", "run": "2a97516c354b6884", "scorer_version": "v103", "status": "inserted", "step": 5, "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+{"issues": [], "occurrence": 1, "policy_version": "v103", "positions": [0, 1], "request": "48af9f7827854fc2", "run": "2a97516c354b6884", "status": "ok", "step": 8, "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+cross-boundary exit 1
+{"issues": [], "occurrence": 1, "policy_version": "v100", "positions": [0, 1], "request": "135b2916aa036093", "run": "2a97516c354b6884", "status": "ok", "step": 3, "weights_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"issues": [], "occurrence": 1, "policy_version": "v101", "request": "bac5cf4c2e8789f7", "run": "2a97516c354b6884", "status": "upstream_503", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": [], "occurrence": 2, "policy_version": "v101", "positions": [0, 1], "request": "72ebf5b386e16d16", "run": "2a97516c354b6884", "status": "ok", "step": 4, "weights_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+{"issues": ["missing_version"], "occurrence": 1, "prompt_positions": [1, 2], "request": "e70bc93a56dcbae4", "run": "2a97516c354b6884", "scorer_version": "unknown", "status": "inserted", "step": 5}
+{"issues": [], "occurrence": 1, "policy_version": "v103", "positions": [0, 1], "request": "48af9f7827854fc2", "run": "2a97516c354b6884", "status": "ok", "step": 8, "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
+absent-version exit 1

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="386" viewBox="0 0 768 386" role="img" aria-labelledby="title desc"><title id="title">Signing in to the Extension</title><desc id="desc">A researcher signs in as worker-b. An expired token and an unavailable database require different responses.</desc>
+<rect width="768" height="386" fill="#FFFFFF"/>
+<rect x="16" y="14" width="74" height="35" rx="10" fill="#142F47" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="28" y="37" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="white">PG1 / 1</text>
+<text x="104" y="40" font-family="DejaVu Sans, sans-serif" font-size="23" font-weight="700" fill="#142F47">Signing in to the Extension</text>
+<rect x="16" y="68" width="209" height="103" rx="10" fill="#EDF3FA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="30" y="96" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#142F47">Researcher</text>
+<text x="30" y="124" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">study / worker-b</text>
+<text x="30" y="149" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Enrollment key</text>
+<path d="M232 118h23m-7 -7 7 7-7 7" fill="none" stroke="#435C70" stroke-width="2.5"/>
+<rect x="262" y="68" width="237" height="103" rx="10" fill="#EDF3FA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="276" y="96" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#142F47">POST /v1/session</text>
+<text x="276" y="124" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">201 Created</text>
+<text x="276" y="149" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Returns a token</text>
+<path d="M506 118h23m-7 -7 7 7-7 7" fill="none" stroke="#435C70" stroke-width="2.5"/>
+<rect x="536" y="68" width="216" height="103" rx="10" fill="#E2F6EF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="550" y="96" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#08675E">GET /v1/session</text>
+<text x="550" y="124" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Token → 200 OK</text>
+<text x="550" y="149" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">worker · epoch 1</text>
+<text x="20" y="204" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#142F47">When can the service refuse a request?</text>
+<rect x="16" y="221" width="359" height="103" rx="10" fill="#FFF0E0" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="30" y="249" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#933E1B">401 · Expired token</text>
+<text x="30" y="277" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Sign in again. A protected write</text>
+<text x="30" y="302" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">that expires before commit rolls back.</text>
+<rect x="391" y="221" width="361" height="103" rx="10" fill="#FFF0E0" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="405" y="249" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#933E1B">503 · PostgreSQL offline</text>
+<text x="405" y="277" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Login stops. Wait for recovery, then</text>
+<text x="405" y="302" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">check the existing token with GET.</text>
+<text x="20" y="359" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435C70">Cases 1–3   /   In-process HTTP client  ·  real Service  ·  private PostgreSQL socket</text>
+</svg>

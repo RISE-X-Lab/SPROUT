@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="550" viewBox="0 0 800 550" role="img" aria-labelledby="title desc">
+<title id="title">Where submission ends and training would begin</title><desc id="desc">A transaction stores verified bytes and one queued task. Worker execution, sample delivery and training are future work.</desc>
+<rect x="1" y="1" width="798" height="548" rx="14" fill="#ffffff" stroke="#cbd8e3" />
+<text x="28" y="33" fill="#006959" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="start">M1c    /    02     •     POSTGRESQL REPLAY</text>
+<text x="772" y="33" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="end">LOCAL RUN</text>
+<text x="28" y="72" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" text-anchor="start">Where submission ends and training would begin</text>
+<rect x="28" y="94" width="744" height="143" rx="10" fill="#e8f7f3" stroke="#a0d7c8" />
+<text x="47" y="121" fill="#006959" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="start">OBSERVED    /    ONE POSTGRESQL TRANSACTION</text>
+<rect x="46" y="138" width="277" height="81" rx="10" fill="#ffffff" stroke="#abd9ce" />
+<text x="62" y="166" fill="#006959" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="700" text-anchor="start">input_bundles</text>
+<text x="62" y="195" fill="#102e43" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="400" text-anchor="start">bytes  ·  0a17f7a7</text>
+<path d="M323 178 L433 178" stroke="#006959" stroke-width="2" />
+<rect x="335" y="164" width="85" height="28" rx="10" fill="#e8f7f3" stroke="none" />
+<text x="377" y="183" fill="#006959" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="middle">digest</text>
+<rect x="433" y="138" width="319" height="81" rx="10" fill="#ffffff" stroke="#abd9ce" />
+<text x="449" y="166" fill="#006959" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="700" text-anchor="start">submitted_tasks</text>
+<text x="449" y="195" fill="#102e43" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="400" text-anchor="start">c6a5788c  ·  queued</text>
+<path d="M592 238 L592 259" stroke="#006959" stroke-width="2" />
+<path d="M-8 -5 L0 0 L-8 5" transform="translate(592 259) rotate(90)" fill="none" stroke="#006959" stroke-width="2"/>
+<rect x="28" y="261" width="744" height="64" rx="10" fill="#102e43" stroke="none" />
+<text x="48" y="288" fill="#ffffff" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Committed task</text>
+<text x="48" y="310" fill="#ceebf1" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Retry or reopen</text>
+<text x="749" y="300" fill="#ffffff" font-family="DejaVu Sans Mono, monospace" font-size="17" font-weight="700" text-anchor="end">request digest  5ecb9dcd</text>
+<path d="M29 356 L771 356" stroke="#cbd8e3" stroke-width="2" stroke-dasharray="5 4"/>
+<rect x="201" y="340" width="398" height="32" rx="10" fill="#ffffff" stroke="none" />
+<text x="400" y="361" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="700" text-anchor="middle">TARGET ONLY   /   NOT IMPLEMENTED HERE</text>
+<rect x="28" y="389" width="222" height="106" rx="10" fill="#f5f7fa" stroke="#8193a2" stroke-dasharray="6 5"/>
+<text x="45" y="419" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Worker</text>
+<text x="45" y="447" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Claim and run</text>
+<text x="45" y="470" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">the task</text>
+<path d="M252 441 L283 441" stroke="#425c70" stroke-width="2" stroke-dasharray="5 4"/>
+<path d="M-8 -5 L0 0 L-8 5" transform="translate(283 441) rotate(0)" fill="none" stroke="#425c70" stroke-width="2"/>
+<rect x="288" y="389" width="222" height="106" rx="10" fill="#f5f7fa" stroke="#8193a2" stroke-dasharray="6 5"/>
+<text x="305" y="419" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Delivery</text>
+<text x="305" y="447" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Verify the result</text>
+<text x="305" y="470" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">and send a sample</text>
+<path d="M512 441 L543 441" stroke="#425c70" stroke-width="2" stroke-dasharray="5 4"/>
+<path d="M-8 -5 L0 0 L-8 5" transform="translate(543 441) rotate(0)" fill="none" stroke="#425c70" stroke-width="2"/>
+<rect x="548" y="389" width="222" height="106" rx="10" fill="#f5f7fa" stroke="#8193a2" stroke-dasharray="6 5"/>
+<text x="565" y="419" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Trainer</text>
+<text x="565" y="447" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Consume once</text>
+<text x="565" y="470" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">and update weights</text>
+<text x="28" y="526" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Quick Demo prefixes  •  No result, delivery ID or training sample was created.</text>
+</svg>

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="505" viewBox="0 0 800 505" role="img" aria-labelledby="title desc">
+<title id="title">What makes two requests identical?</title><desc id="desc">The package digest covers the input bytes. A second digest covers the scoped key, bundle digest, null parent, search label and output flags.</desc>
+<rect x="1" y="1" width="798" height="503" rx="14" fill="#ffffff" stroke="#cbd8e3" />
+<text x="28" y="33" fill="#006959" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="start">M1c    /    03     •     POSTGRESQL REPLAY</text>
+<text x="772" y="33" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="end">LOCAL RUN</text>
+<text x="28" y="72" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" text-anchor="start">What makes two requests identical?</text>
+<rect x="28" y="96" width="326" height="285" rx="10" fill="#eff4ff" stroke="#c2d7fa" />
+<rect x="399" y="96" width="373" height="285" rx="10" fill="#ebf8f5" stroke="#abdbd0" />
+<text x="46" y="126" fill="#2456aa" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="start">01   /   FROZEN BUNDLE</text>
+<text x="417" y="126" fill="#006959" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="start">02   /   CANONICAL REQUEST</text>
+<text x="46" y="157" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" text-anchor="start">Harbor fixture</text>
+<text x="46" y="180" fill="#2456aa" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="start">shell-task</text>
+<text x="46" y="213" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" text-anchor="start">Model and platform</text>
+<text x="46" y="236" fill="#2456aa" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="start">openai/scripted · linux/amd64</text>
+<text x="46" y="269" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" text-anchor="start">Message and pinned image</text>
+<text x="46" y="292" fill="#2456aa" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="start">first · synthetic digest</text>
+<rect x="45" y="318" width="292" height="45" rx="10" fill="#2456aa" stroke="none" />
+<text x="60" y="346" fill="#ffffff" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="700" text-anchor="start">digest  0a17f7a7</text>
+<path d="M355 240 L395 240" stroke="#006959" stroke-width="2" />
+<path d="M-8 -5 L0 0 L-8 5" transform="translate(395 240) rotate(0)" fill="none" stroke="#006959" stroke-width="2"/>
+<text x="417" y="157" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" text-anchor="start">Experiment, subject and key</text>
+<text x="417" y="180" fill="#006959" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="start">study / author / k</text>
+<text x="417" y="213" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" text-anchor="start">Bundle digest, parent and search</text>
+<text x="417" y="236" fill="#006959" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="start">0a17f7a7 / null / s1</text>
+<text x="417" y="269" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="400" text-anchor="start">generated_logprobs and prefill</text>
+<text x="417" y="292" fill="#006959" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="start">false / false</text>
+<rect x="416" y="318" width="339" height="45" rx="10" fill="#006959" stroke="none" />
+<text x="433" y="346" fill="#ffffff" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="700" text-anchor="start">request_digest  5ecb9dcd</text>
+<rect x="28" y="400" width="744" height="76" rx="10" fill="#fff2e8" stroke="none" />
+<text x="46" y="429" fill="#994018" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Same bytes, different request</text>
+<text x="46" y="454" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Turn generated_logprobs on under key k. The service rejects the change with 409.</text>
+</svg>

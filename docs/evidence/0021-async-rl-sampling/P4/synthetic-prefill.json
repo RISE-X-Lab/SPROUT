@@ -1,0 +1,79 @@
+{
+  "prefill": {
+    "prefix": "Q",
+    "suffix": "!",
+    "response": {
+      "id": "score-1",
+      "policy_version": "v103",
+      "prompt_token_ids": [
+        1,
+        40,
+        99,
+        2
+      ],
+      "prompt_logprobs": [
+        null,
+        {
+          "bytes": [
+            32
+          ],
+          "logprob": -0.4
+        },
+        {
+          "bytes": [
+            229,
+            165,
+            189
+          ],
+          "logprob": -0.9
+        },
+        null
+      ]
+    }
+  },
+  "engine": {
+    "score-1": {
+      "run_id": "demo",
+      "step": 5,
+      "occurrence": 1,
+      "status": "prefill",
+      "weights_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "tokenizer": "t1",
+      "template": "chat1",
+      "tokens": [
+        {
+          "offset": 0,
+          "id": 1,
+          "bytes": [
+            81
+          ]
+        },
+        {
+          "offset": 1,
+          "id": 40,
+          "bytes": [
+            32
+          ],
+          "logprob": -0.4
+        },
+        {
+          "offset": 2,
+          "id": 99,
+          "bytes": [
+            229,
+            165,
+            189
+          ],
+          "logprob": -0.9
+        },
+        {
+          "offset": 5,
+          "id": 2,
+          "bytes": [
+            33
+          ]
+        }
+      ]
+    }
+  }
+}
