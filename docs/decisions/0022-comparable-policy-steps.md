@@ -1,11 +1,11 @@
 # ADR-0022: Let trainers reject stale rollouts using comparable policy steps
 
-Status: Proposed · Stage: ready · Date: 2026-12-19
+Status: Accepted · Date: 2026-12-20
 
 <!-- audience: human | budget: 400 words | no file:line refs -->
 ## For the reviewer
 
-**Change.** Approval would supersede ADR-0021 to let trainers reject stale rollouts before queueing them.
+**Change.** ADR-0022 supersedes ADR-0021 to let trainers reject stale rollouts before queueing. Unchanged decisions and C1–C22 carry forward.
 
 **What changes vs. today**
 
@@ -15,22 +15,22 @@ Status: Proposed · Stage: ready · Date: 2026-12-19
 
 **Decisions**
 
-PM confirmed UC-8, including rejection when age cannot be measured. At step 110, a rollout from steps 100, 101 and 103 lags by 10. Limits of 8 and 9 reject it. A limit of 10 passes the age check.
+Mengyang Liu approved all six recommendations on 2026-12-20.
 
 - D1 [DECIDE] Extend UC-8? (EM)
-  Options: steps only / steps, summaries and receipts / defer · Recommended: all three · Revert cost: support existing receipts · Gives up: smaller scope.
-- D2 [CONFIRM] Mengyang Liu said 「我觉得差不多，可能有一点就是说 policy version应该是可比的，就是说我在训练端拿到一个rollout 我需要能控制说这个rollout 如果太stale了我就不要了」. The request concerns trainer control. The details below remain proposals.
+  Options: steps only / steps, summaries and receipts / defer · Recommended: all three · Revert cost: support existing receipts · Gives up: smaller scope · Decided: Include steps, summaries and receipts.
+- D2 [CONFIRM] Mengyang Liu said 「我觉得差不多，可能有一点就是说 policy version应该是可比的，就是说我在训练端拿到一个rollout 我需要能控制说这个rollout 如果太stale了我就不要了」.
 - D3 [DECIDE] How should trainers compare weights? (Cindy, PM, EM)
-  Options: verified sequence and integer step / labels alone · Recommended: bind steps to actual loads. Never parse labels · Revert cost: revisit provenance · Gives up: coverage without evidence.
+  Options: verified sequence and integer step / labels alone · Recommended: bind steps to actual loads. Never parse labels · Revert cost: revisit provenance · Gives up: coverage without evidence · Decided: Use verified steps within one training sequence.
 - D4 [DECIDE] Who summarizes the selected tokens? (PM)
-  Options: Extension / each trainer · Recommended: freeze a summary of contributing generated tokens, including inherited positions. Exclude failures and all insertions · Revert cost: version summaries · Gives up: reuse across masks.
+  Options: Extension / each trainer · Recommended: freeze a summary of contributing generated tokens, including inherited positions. Exclude failures and all insertions · Revert cost: version summaries · Gives up: reuse across masks · Decided: Extension freezes the summary for selected generated tokens.
 - D5 [DECIDE] Show incomplete bounds? (EM)
-  Options: diagnostic bounds / hide them / separate sequences · Recommended: show reasons. Measure age only for complete, nonempty, same-sequence inputs without future steps · Revert cost: revise readers · Gives up: simpler displays.
+  Options: diagnostic bounds / hide them / separate sequences · Recommended: show reasons. Measure age only for complete, nonempty, same-sequence inputs without future steps · Revert cost: revise readers · Gives up: simpler displays · Decided: Show partial bounds for diagnosis only. Use the oldest eligible step for age.
 - D6 [DECIDE] How should trainers close rejected deliveries? (Cindy, PM, EM)
-  Options: two receipts / stale receipt only / local discard · Recommended: two receipts, one for proven staleness and one for unknown or incomparable versions. Holding sends none · Revert cost: retain terminal history · Gives up: stateless discard.
+  Options: two receipts / stale receipt only / local discard · Recommended: two receipts, one for proven staleness and one for unknown or incomparable versions. Holding sends none · Revert cost: retain terminal history · Gives up: stateless discard · Decided: Use `dropped_stale` and `dropped_incomparable`. Holds stay outstanding.
 - D7 [DECIDE] Assumption: can checkpoint records and consumer commits support this contract? (EM)
-  Options: prototype first / assume support · Recommended: verify both first · Revert cost: revise identities and queues · Gives up: earlier commitment.
-- D8 [FYI] No server prefiltering, engine changes, automatic scoring or training loop. No execution or spending authorized.
+  Options: prototype first / assume support · Recommended: verify both first · Revert cost: revise identities and queues · Gives up: earlier commitment · Decided: Prototype both checks first.
+- D8 [FYI] No server prefiltering, engine changes, automatic scoring or training loop. No additional spending authorized.
 
 ---
 <!-- audience: agent | role: evidence | verified-at: 52fc990dfe3464beae04a9dddde1a9f004956340 -->
@@ -38,9 +38,9 @@ PM confirmed UC-8, including rejection when age cannot be measured. At step 110,
 
 ### Request and product input
 
-- E1 → D2: SPROUT group message `c55148ed-5a72-430b-8642-36fc2405a45e` by Mengyang Liu is quoted in D2. It is the only user requirement. The user has not approved the proposed contract.
-- E2 → D3: Cindy suggested integer `policy_step`, separate `scorer_step`, summary fields, stale acknowledgments and optional prefiltering in group message `b3bfce5f-8338-4345-b384-9fd0726c7489`. PM clarified that all inserted tokens are excluded, even when enabled for loss. EM proposes leaving server filtering for a separate decision.
-- E3 → D4: Product Manager, SPROUT group message `804a5924-cc15-4728-8132-368ac2a71fea`, verbatim product input follows. PM confirmed these boundaries. The implementation and remaining choices are open.
+- E1 → D2: SPROUT group message `c55148ed-5a72-430b-8642-36fc2405a45e` by Mengyang Liu is quoted in D2. It states the original requirement. E24 records approval of the resulting contract.
+- E2 → D3: Cindy suggested integer `policy_step`, separate `scorer_step`, summary fields, stale acknowledgments and optional prefiltering in group message `b3bfce5f-8338-4345-b384-9fd0726c7489`. PM clarified that all inserted tokens are excluded, even when enabled for loss. Server filtering remains outside this decision.
+- E3 → D4: Product Manager, SPROUT group message `804a5924-cc15-4728-8132-368ac2a71fea`, verbatim product input follows. PM confirmed these boundaries.
 
 > @Cindy @Engineering Manager **UC-8 可比较版本与 stale 丢弃边界，产品侧确认合理。** 补充以下约束：
 >
@@ -54,7 +54,7 @@ PM confirmed UC-8, including rejection when age cannot be measured. At step 110,
 
 ### What the existing records establish
 
-- E4 → D1: [Accepted ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L18-L36) governs until superseded. Retain all unchanged decisions and [C1 through C22](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L272-L316) by reference. C12 records actual versions. D7 leaves lag to the trainer. C10 and C11 cover durable consumption. This proposal adds ordering evidence and distinguishes a terminal discard from training.
+- E4 → D1: ADR-0022 supersedes [ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L18-L36) for the UC-8 delivery contract. It retains all unchanged decisions and [C1 through C22](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L272-L316) by reference. ADR-0021 C12 records actual versions. ADR-0021 D7 leaves lag to the trainer. C10 and C11 cover durable consumption. ADR-0022 adds ordering evidence and distinguishes a terminal discard from training.
 - E5 → D1: At the draft baseline [Extension 81bcc64](https://github.com/RISE-X-Lab/SPROUT/tree/81bcc6480f3334a5937fc3e1c2a22c806893273a), `sprout_ext/service.py:164-175` handles `/v1/session` and rejects other paths. `src/sprout/_run/export.py:121-158` loads the inclusive parent prefix and projects raw events. The local step locates a turn. It does not measure training progress. There is no trainer delivery route in that service.
   At [Extension 52fc990d](https://github.com/RISE-X-Lab/SPROUT/blob/52fc990dfe3464beae04a9dddde1a9f004956340/sprout_ext/service.py#L137-L179), the same session route and [SQLite store](https://github.com/RISE-X-Lab/SPROUT/blob/52fc990dfe3464beae04a9dddde1a9f004956340/sprout_ext/store.py#L18-L63) remain. Role and experiment checks alone cannot bind a reader to a search and consumer. The [gateway](https://github.com/RISE-X-Lab/SPROUT/blob/52fc990dfe3464beae04a9dddde1a9f004956340/src/sprout/gateway/server.py#L458-L481) writes the reply before recording the raw event. A disconnect can interrupt that sequence. Use ADR-0021's metered capture before relay and preserve the [core export](https://github.com/RISE-X-Lab/SPROUT/blob/52fc990dfe3464beae04a9dddde1a9f004956340/src/sprout/_run/export.py#L121-L160). The offline comparator below is also present at this revision.
 - E6 → D3: The [P4 offline comparator](https://github.com/RISE-X-Lab/SPROUT/blob/87083917b2b202c8a944dc61b5e2a78fca86b834/tests/extension/engine_probe.py#L20-L31) checks a label against a weight digest and returns `unknown` on failure. [Lines 114–153](https://github.com/RISE-X-Lab/SPROUT/blob/87083917b2b202c8a944dc61b5e2a78fca86b834/tests/extension/engine_probe.py#L114-L153) track occurrence, request and scorer separately. The [synthetic 503 example](https://github.com/RISE-X-Lab/SPROUT/blob/87083917b2b202c8a944dc61b5e2a78fca86b834/docs/evidence/0021-async-rl-sampling/P4/verification.md#L14-L38) has `v101` on both attempts and generated positions only on success. Neither the digest nor the label supplies a verified training step.
@@ -63,17 +63,17 @@ PM confirmed UC-8, including rejection when age cannot be measured. At step 110,
 
 ### EM assessment
 
-1. **Include for review (D1).** A trainer needs the distance to the oldest contributing weights. A label can identify weights without establishing distance. A local discard alone leaves outstanding delivery unresolved.
+1. **Rationale (D1).** A trainer needs the distance to the oldest contributing weights. A label can identify weights without establishing distance. A local discard alone leaves outstanding delivery unresolved.
 2. **Boundaries (D1, D8).** Limit the addition to Extension provenance, a mask-specific summary, and per-consumer disposition. Preserve the core export, PostgreSQL choice, C21 and C22 gates, reward fidelity and spending controls. Exclude a new scheduler, a training loop, server thresholds, automatic scoring and engine modifications.
 3. **Contract change (D3, D6).** Extend the Extension record and acknowledgment described in [ADR-0021's replay rules](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md#L223). Keep generic consumption distinct from a drop. Never reinterpret an old acknowledgment or rewrite an outstanding payload. Legacy labels alone yield no numeric step.
-4. **Simplicity (D4–D7).** Reuse the per-call evidence, frozen delivery mask and PostgreSQL transaction boundary. No second queue or backend is proposed. Per-call fields alone are a smaller first slice. They leave every consumer to reconstruct lineage, mask and retry rules, and cannot close a dropped delivery.
+4. **Simplicity (D4–D7).** Reuse the per-call evidence, frozen delivery mask and PostgreSQL transaction boundary. No second queue or backend is required. Per-call fields alone are a smaller first slice. They leave every consumer to reconstruct lineage, mask and retry rules, and cannot close a dropped delivery.
 5. **Incremental effort (D1).** The Engineer retains EM's 4 to 8 engineering days after the ADR-0021 prerequisites. E21–E23 detail the eight slices and when to re-estimate.
 
-### Engineer proposal for UC-8
+### Engineering basis for UC-8
 
-- E9 → D1: The Engineer's 2026-12-19 handoff and *UC-8 review of comparable policy steps* (SPEC.md, SHA-256 `b70fdfd60944f0d73371424993ef7324cc982a312cc64aa4e32a51cbb57e99d0`) address [the draft at a4b5315](https://github.com/RISE-X-Lab/SPROUT/blob/a4b5315aeb2c71f6e4a8823e836293ef62738335/docs/decisions/0022-comparable-policy-steps.md). The incremental review of 63a86f0 covers E11, C32 and E22 (SPEC.md, SHA-256 `00e87c62a18571c6f963627e2ef55a0c0313cc07004ae494969c2ac90879759b`). The behavior, options, effort and checks below are proposals. No new endpoint or runtime result is claimed.
+- E9 → D1: The Engineer's 2026-12-19 handoff and *UC-8 review of comparable policy steps* (SPEC.md, SHA-256 `b70fdfd60944f0d73371424993ef7324cc982a312cc64aa4e32a51cbb57e99d0`) address [the draft at a4b5315](https://github.com/RISE-X-Lab/SPROUT/blob/a4b5315aeb2c71f6e4a8823e836293ef62738335/docs/decisions/0022-comparable-policy-steps.md). The incremental review of 63a86f0 covers E11, C32 and E22 (SPEC.md, SHA-256 `00e87c62a18571c6f963627e2ef55a0c0313cc07004ae494969c2ac90879759b`). The decisions establish required behavior. Effort remains an estimate and the verification plan is unexecuted. No new endpoint or runtime result is claimed.
 
-| Researcher action | Before | Proposed behavior |
+| Researcher action | Before | Required behavior |
 | --- | --- | --- |
 | B1 · Sample across weight updates | A turn index locates an event. A version label alone gives no distance in training steps. | Inspect the actual training steps, the oldest and newest contributing steps and reasons comparison is unsafe. Count inherited generation once under the effective mask. Keep scorer steps separate. |
 | B2 · Reconnect after a discard | The inspected service exposes no trainer delivery or drop receipt. | Persist the decision before acknowledging. A lost request permits the same delivery to replay. A lost reply after server commit causes no redelivery. A's discard leaves B's consumption, the trajectory, reward and costs intact. |
@@ -88,7 +88,7 @@ PM confirmed UC-8, including rejection when age cannot be measured. At step 110,
 > - 隔离、防反转与计费规则与 `dropped_stale` 保持一致：终态拒收仅对该消费者和该次交付生效；一旦提交不可被后续相反的 `consume` 回执反转；不退费、不触发新推理或新交付。
 
   PM marked one assumption: no usage data shows whether trainers reject such samples or hold them for a person. Both remain available.
-- E11 → D6: EM proposes `ACK(dropped_incomparable)` with a reason of missing, conflicting or different sequence. It carries no lag and is counted apart from `dropped_stale`. It follows every commit, replay, isolation and cost rule in E18–E20. The Engineer reviewed and adopted it. Use one ACK handler. Require `missing`, `conflicting` or `different_sequence` for `dropped_incomparable` and omit lag. Count each terminal disposition once. One `dropped` outcome with a reason field could encode the same decisions. It needs the same validation, replay comparison and separate counts, so it saves nothing. PM did not rule on empty selections. They get no age verdict and no drop receipt in this version.
+- E11 → D6: EM specified `ACK(dropped_incomparable)` with a reason of missing, conflicting or different sequence. It carries no lag and is counted apart from `dropped_stale`. It follows every commit, replay, isolation and cost rule in E18–E20. The Engineer reviewed and adopted it. Use one ACK handler. Require `missing`, `conflicting` or `different_sequence` for `dropped_incomparable` and omit lag. Count each terminal disposition once. One `dropped` outcome with a reason field could encode the same decisions. It needs the same validation, replay comparison and separate counts, so it saves nothing. PM did not rule on empty selections. They get no age verdict and no drop receipt in this version.
 
 ### Options and tradeoffs
 
@@ -109,9 +109,9 @@ Engineer assessment, lines 21–32. The owner column identifies the source of ea
 - E13 → D3: Use the authoritative response body first. C22 gates a single authenticated header. Never infer a step from a label, client header, requested model, turn, submission time or arrival order. Accept nonnegative integers, including zero and repeats. Reject booleans, floats and strings. Missing evidence, collisions, ambiguous loads and conflicting mappings yield `policy_step=null` with reasons. Quarantine conflicts. A known label can lack a step. Preserve `unknown` for an absent version.
 - E14 → D4: Require ADR-0021 eligibility first. Check history, cancellation, requested scores, context, tokenizer, template, token order, byte boundaries and half-open spans. Block gaps, duplicates or ambiguous alignment. For aligned positions, a missing step instead affects comparability. Preserve failed calls and holds. A successful retry can use new weights. Prefill has its own call, revision, scorer version, digest, sequence and nullable `scorer_step`.
 - E15 → D4: Follow the inclusive parent prefix and child suffix. Count each original run, generating call and token offset once. Select successful `generated` positions with loss enabled. Exclude failures, context, masked tokens and all insertions, even scored ones enabled for loss. A masked unknown does not set `has_unknown_policy`. Freeze the payload, positions, mask, score revision and summary by delivery ID. Rescoring leaves them unchanged. A local mask change requires recomputation and a saved selection. Masking step 100 in the PM example leaves 101 and 103, so limit 9 passes on age.
-- E16 → D5: The Engineer proposes the following meanings for `min_policy_step`, `max_policy_step` and `has_unknown_policy`. Partial bounds are diagnostic only.
+- E16 → D5: The contract uses the Engineer's definitions for `min_policy_step`, `max_policy_step` and `has_unknown_policy`. Partial bounds are diagnostic only.
 
-| Selected generated evidence | Proposed summary and reason | What the trainer can infer |
+| Selected generated evidence | Summary and reason | What the trainer can infer |
 | --- | --- | --- |
 | One verified sequence, all known | Integer min and max, sequence, unknown false, nonempty | Check trainer sequence and maximum before subtraction. Repetition or skipped step numbers alone do not imply missing evidence. |
 | Same known sequence plus missing evidence | `[100,null,103]` gives 100 and 103, unknown true, incomplete | Diagnostic only. The missing value could be older or ahead. |
@@ -155,6 +155,10 @@ Engineer assessment, lines 21–32. The owner column identifies the source of ea
 | 8 | Independent C31 reproduction, evidence review and corrections | 7 and authorized live cases | 0.5–1 |
 
 - E23 → D7: Exclude base delivery, migration, engine work, setup, approval waits and missing capabilities. Revisit D7 and re-estimate if binding requires engine or core changes, the consumer cannot commit atomically or live replay contradicts the contract. Source inspection cannot validate this schedule.
+
+### Acceptance
+
+- E24 → D1: On 2026-12-20 (Los Angeles), Mengyang Liu approved all six recommendations (D1, D3, D4, D5, D6 and D7) in the [reviewed version](https://github.com/RISE-X-Lab/SPROUT/blob/77d5672d7ab3f9dea689d62e538dd67ec6c985c4/docs/decisions/0022-comparable-policy-steps.md#L18-L33). EM verified SPROUT group message `6f76639a-00a3-4ae7-9c81-36eb6120d048`, sequence 1125. Mengyang Liu wrote 「合入 #28 和 #29，批准 ADR-0022 全按推荐推进。」 D7 requires checking checkpoint evidence and atomic consumer commits first. Approval grants no additional inference budget. C31 still requires separate authorization.
 
 <!-- audience: agent | role: constraints -->
 ## Constraints (each becomes a test)
