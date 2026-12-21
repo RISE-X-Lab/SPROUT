@@ -41,12 +41,13 @@ def _inventory(cache: Cache) -> Path:
     return cache.locks / hashlib.sha256(json.dumps(scope).encode()).hexdigest()
 
 
+def _file_identity(path: Path) -> list[int]:
+    stat = path.lstat()
+    return [stat.st_dev, stat.st_ino, stat.st_ctime_ns]
+
+
 def _identity(base: Path) -> list[list[int]]:
-    result = []
-    for path in (base, config_path(base)):
-        stat = path.lstat()
-        result.append([stat.st_dev, stat.st_ino, stat.st_ctime_ns])
-    return result
+    return [_file_identity(base), _file_identity(config_path(base))]
 
 
 @dataclass(frozen=True)

@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from sprout_ext.cache import Cache, CacheError, Image, Observation, _finish, _lock, _verify_image
-from sprout_ext.capacity import Capacity, Growth, _identity, _inventory, _Shortage, _try_lock
+from sprout_ext.capacity import Capacity, Growth, _file_identity, _identity, _inventory, _Shortage, _try_lock
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_cli import PodmanError
+from sprout_sandbox.podman_images import read_config
 
 
 def _unreferenced(cache: Cache, image_id: str) -> bool:
@@ -46,6 +48,13 @@ async def _pressure(manager: Capacity, plan: Growth) -> set[Path]:
 
 async def _idle(cache: Cache, image: Image, image_id: str) -> Observation | None:
     item = await cache.inspect(image)
+    if (
+        await cache._command("ps", "--all", "--format", "{{.ID}}", "--filter", f"ancestor=sha256:{image_id}")
+    ).strip():
+        return None
+    if item.state == "absent":
+        # Keep the pinned ID for the owner's reference check, without claiming the image exists.
+        return replace(item, image_id=image_id)
     if item.image_id != image_id or (item.state != "ready" and item.reason != "missing base"):
         return None
     # Do not untag other names or remove a parent used by a stopped container.
@@ -59,10 +68,6 @@ async def _idle(cache: Cache, image: Image, image_id: str) -> Observation | None
         or record.get("RepoTags") not in ([], None)
         or record.get("RepoDigests") != [image.reference]
     ):
-        return None
-    if (
-        await cache._command("ps", "--all", "--format", "{{.ID}}", "--filter", f"ancestor=sha256:{image_id}")
-    ).strip():
         return None
     return item
 
@@ -107,25 +112,45 @@ async def reclaim(manager: Capacity, plan: Growth, *, unused: Callable[[Observat
                         current = await _idle(cache, image, image_id)
                         if current is None or not _unreferenced(cache, image_id):
                             continue
-                        if current.state == "ready":
+                        sidecar = config_path(base)
+                        if base.is_symlink() or sidecar.is_symlink():
+                            continue
+                        has_image = current.state != "absent"
+                        has_store = base.exists() or sidecar.exists()
+                        if base.exists():
                             if entry.get("identity") != _identity(base):
                                 continue
-                        elif config_path(base).exists() or config_path(base).is_symlink():
-                            continue
+                            if not has_image:
+                                # The verified pair is unchanged. Recheck digest, format and read-only state.
+                                saved = {"Config": read_config(base), "RepoDigests": [image.reference]}
+                                if await cache._base_problem(image_id, saved):
+                                    continue
+                        elif has_store:
+                            # discard() can stop between subvolume deletion and sidecar unlink.
+                            identity = entry.get("identity")
+                            if (
+                                not isinstance(identity, list)
+                                or len(identity) != 2
+                                or identity[1] != _file_identity(sidecar)
+                            ):
+                                continue
                     except (CacheError, PodmanError, OSError, ValueError, TypeError):
                         continue
                     pressure = await _pressure(manager, plan)
                     if not pressure:
                         break
-                    if current.state == "ready" and store.path in pressure and unused(current) is True:
+                    if has_store and store.path in pressure and unused(current) is True:
                         await _finish(store.discard(base))
+                        has_store = False
                         removed.append("base:" + image_id)
                         pressure = await _pressure(manager, plan)
-                    if cache.graph_root in pressure and unused(current) is True:
+                    if has_image and cache.graph_root in pressure and unused(current) is True:
                         await _finish(_drop_image(cache, image_id))
                         removed.append("image:" + image_id)
-                        marker.unlink()
+                        has_image = False
                         pressure = await _pressure(manager, plan)
+                    if not has_image and not has_store:
+                        marker.unlink()
                     if not pressure:
                         break
     return removed
