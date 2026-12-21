@@ -1,6 +1,6 @@
 # Reproduce
 
-Run from the SPROUT repository root on Linux as a non-root user. The recorded commands used Python 3.12.3, pytest 9.2.0, psycopg 3.3.10, psycopg-pool 3.3.4 and PostgreSQL 16.16 on x86_64. Probe revision `65ed000c6c4b01ba9ec4fe3e5acbf21f3b6dae2e` contains all test code. Baseline `454f6afef1b570ebdf2730951c5cbc1dbd5b06d6` contains P4, P5 and PG1 only.
+Run from the SPROUT repository root on Linux as a non-root user. The recorded commands used Python 3.12.3, pytest 9.2.0, psycopg 3.3.10, psycopg-pool 3.3.4 and PostgreSQL 16.16 on x86_64. Probe revision `4b22ccc104850682fc18d86b9159fb12ad7cdb16` includes the F1 correction. Cases 01–28 retain their original timings from `65ed000c6c4b01ba9ec4fe3e5acbf21f3b6dae2e`. All 28 were rerun and matched apart from elapsed time. Baseline `454f6afef1b570ebdf2730951c5cbc1dbd5b06d6` contains P4, P5 and PG1 only.
 
 Use an isolated Python environment with the development and Extension dependencies. For example, with PostgreSQL 16 server tools already available:
 
@@ -14,7 +14,9 @@ initdb --version && pg_ctl --version
 
 The recorded run reused a private copy of the installed dependencies. Each consumer case initializes its own temporary cluster with no TCP listener using the existing Extension fixture. A skip does not establish recovery. No shared database, service, model or credentials are required. Each command starts a fresh case. Expect exit 0 and one pass. Times vary. The child exit codes in the output are deliberate fault observations.
 
-[Inputs](input-layout.svg) come from the two test files. Cases 1–16 join synthetic attempts, serving records and checkpoint records. Cases 17–28 send a synthetic envelope and a supplied trainer choice to a separate process. A fresh connection reads the trainer tables and the test peer's receipt table after the process exits. The last decision tuple field means an acknowledgment (ACK) is pending. A 503 is a simulated failed attempt. None denotes a missing value. The output contains only test IDs.
+[Inputs](input-layout.svg) come from the two test files. Cases 1–16 join synthetic attempts, serving records and checkpoint records. Cases 17–31 send a synthetic envelope and a supplied trainer choice to a separate process. A fresh connection reads the trainer tables and the test peer's receipt table after the process exits. The last decision tuple field means an acknowledgment (ACK) is pending. A 503 is a simulated failed attempt. None denotes a missing value. The output contains only test IDs.
+
+[F1](https://github.com/RISE-X-Lab/SPROUT/pull/30#issuecomment-7903590621) reproduced at `b2fc2150d91311af9847320585519f9ceb40ec64`. The boolean replay returned the pending ACK and exited 0 even though PostgreSQL reported unequal envelopes. Case 25 also removes the reward. Cases 29–31 isolate the first mask value while keeping reward 0 and all identities unchanged. Each checks the stored envelope against the original using JSONB equality and independently reads the decision, queue and peer receipts. This checks JSON values, not bytewise serialization.
 
 ## 01 Retry and scoring
 
@@ -644,3 +646,69 @@ exit=0
 ```
 
 **Judge**  Check child exit 3 and no ACK. The original missing reason and True flag must remain with no queue entry or peer receipt.
+
+## 29 Original mask
+
+**Question**  Does the exact mask [1,1,1] recover the saved rejection when a restarted consumer proposes a keep?
+
+**Expected**  The child exits 0 and repeats D1's original dropped_incomparable ACK with reason missing.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_d7_consumer.py::test_mask_replay[exact]'
+```
+```text
+replay={"mask": [1, 1, 1], "reward": 0}
+exit=0 ACK {"delivery": "D1", "decision": {"reason": "missing", "outcome": "dropped_incomparable"}}
+unchanged decisions=[('D1', {'reason': 'missing', 'outcome': 'dropped_incomparable'}, True)] queue=[] receipts=[]
+.
+1 passed in 0.88s
+exit=0
+```
+
+**Judge**  Check the original ACK and child exit 0. The independent read must show D1 still pending with reason missing, an empty queue and no peer receipt.
+
+## 30 Zero mask bit
+
+**Question**  Does changing only the first mask value to numeric zero block the pending ACK?
+
+**Expected**  The child exits 3 with no ACK for [0,1,1].
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_d7_consumer.py::test_mask_replay[zero]'
+```
+```text
+replay={"mask": [0, 1, 1], "reward": 0}
+conflict exit=3 no ACK
+unchanged decisions=[('D1', {'reason': 'missing', 'outcome': 'dropped_incomparable'}, True)] queue=[] receipts=[]
+.
+1 passed in 0.88s
+exit=0
+```
+
+**Judge**  Check conflict exit 3 and no ACK. The independent read must show D1 still pending with reason missing, an empty queue and no peer receipt.
+
+## 31 Boolean mask bit
+
+**Question**  Does JSON true in place of numeric 1 cause a conflict with reward still present and equal to zero?
+
+**Expected**  The child exits 3 with no ACK for [true,1,1]. Returning the saved ACK reproduces F1.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_d7_consumer.py::test_mask_replay[boolean]'
+```
+```text
+replay={"mask": [true, 1, 1], "reward": 0}
+conflict exit=3 no ACK
+unchanged decisions=[('D1', {'reason': 'missing', 'outcome': 'dropped_incomparable'}, True)] queue=[] receipts=[]
+.
+1 passed in 0.87s
+exit=0
+```
+
+**Judge**  Check conflict exit 3 and no ACK. The independent read must show D1 still pending with reason missing, an empty queue and no peer receipt.
