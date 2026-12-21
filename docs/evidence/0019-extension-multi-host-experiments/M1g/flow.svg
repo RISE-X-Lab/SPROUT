@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="395" viewBox="0 0 1000 395" role="img" aria-labelledby="t d"><title id="t">A result becomes visible only after the lease seals it</title><desc id="d">The script runs locally. Readers see a matching digest. Delivery and training are pending.</desc><rect width="100%" height="100%" rx="18" fill="#f4f7fb"/>
+<text x="26" y="37" font-size="16" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#006453">M1g    /    02</text>
+<text x="975" y="37" font-size="15" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="end" fill="#415670">SPROUT     •     STUDY / ROOT</text>
+<text x="26" y="80" font-size="28" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#172d46">A result becomes visible only after the lease seals it</text>
+<rect x="26" y="107" width="168" height="117" fill="white" stroke="#b8c9d9" stroke-width="1.6" rx="12" />
+<text x="110" y="142" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="middle" fill="#006453">PostgreSQL</text>
+<text x="110" y="171" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">Poll a queued</text>
+<text x="110" y="200" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">task</text>
+<path d="M197 167h14" stroke="#415670" stroke-width="2"/><path d="M218 167l-9 -6v12Z" fill="#415670"/>
+<rect x="221" y="107" width="168" height="117" fill="white" stroke="#b8c9d9" stroke-width="1.6" rx="12" />
+<text x="305" y="142" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="middle" fill="#006453">Worker B</text>
+<text x="305" y="171" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">Verify bytes</text>
+<text x="305" y="200" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">and pin base</text>
+<path d="M392 167h14" stroke="#415670" stroke-width="2"/><path d="M413 167l-9 -6v12Z" fill="#415670"/>
+<rect x="416" y="107" width="168" height="117" fill="white" stroke="#b8c9d9" stroke-width="1.6" rx="12" />
+<text x="500" y="142" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="middle" fill="#006453">Lease</text>
+<text x="500" y="171" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">Claim and</text>
+<text x="500" y="200" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">check again</text>
+<path d="M587 167h14" stroke="#415670" stroke-width="2"/><path d="M608 167l-9 -6v12Z" fill="#415670"/>
+<rect x="611" y="107" width="168" height="117" fill="white" stroke="#b8c9d9" stroke-width="1.6" rx="12" />
+<text x="695" y="142" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="middle" fill="#006453">sprout.run</text>
+<text x="695" y="171" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">Harbor Trial</text>
+<text x="695" y="200" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">scripted reply</text>
+<path d="M782 167h14" stroke="#415670" stroke-width="2"/><path d="M803 167l-9 -6v12Z" fill="#415670"/>
+<rect x="806" y="107" width="168" height="117" fill="#dbf4ea" stroke="#72bdab" stroke-width="1.6" rx="12" />
+<text x="890" y="142" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="middle" fill="#006453">PostgreSQL</text>
+<text x="890" y="171" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">Store result</text>
+<text x="890" y="200" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">seal digest</text>
+<rect x="26" y="249" width="354" height="90" fill="#fff0dd" stroke="#e6b67f" stroke-width="1.6" rx="12" />
+<text x="43" y="282" font-size="19" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="start" fill="#884207">Rejected finish</text>
+<text x="43" y="314" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#884207">0 visible results   ·   still leased</text>
+<rect x="408" y="249" width="197" height="90" fill="#dbf4ea" stroke="#72bdab" stroke-width="1.6" rx="12" />
+<text x="506" y="282" font-size="19" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="middle" fill="#006453">read_results</text>
+<text x="506" y="314" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#172d46">1 sealed receipt</text>
+<path d="M608 295h27" stroke="#415670" stroke-width="2"/><path d="M642 295l-9 -6v12Z" fill="#415670"/>
+<rect x="646" y="249" width="329" height="90" fill="#e9edf5" stroke="#7788a2" stroke-width="1.6" rx="12" stroke-dasharray="7 5"/>
+<text x="810" y="282" font-size="18" font-family="DejaVu Sans,sans-serif" font-weight="700" text-anchor="middle" fill="#415670">Future   /   sample delivery</text>
+<text x="810" y="314" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="middle" fill="#415670">External trainer</text>
+<text x="27" y="373" font-size="17" font-family="DejaVu Sans,sans-serif" font-weight="400" text-anchor="start" fill="#415670">The bottom row shows separate outcomes. A stored payload alone cannot reach a reader.</text>
+</svg>
