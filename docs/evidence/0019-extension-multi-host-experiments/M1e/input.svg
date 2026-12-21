@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="568" viewBox="0 0 920 568" role="img"><title>Inputs to the cache and claim checks</title><desc>Fixture inputs for the overlay, cancellation and PostgreSQL cases.</desc>
+<rect x="0" y="0" width="920" height="568" fill="#f1f5fa" rx="12"/>
+<text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-2     •     M1e                                        LOCAL EVIDENCE     /     03</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">Inputs to the cache and claim checks</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Fixture inputs for the overlay, cancellation and PostgreSQL cases.</text>
+<rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="142" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Harbor task</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">task.toml plus environment/Dockerfile</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Declared image or FROM. Matching overlays retain COPY and RUN.</text>
+<rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="238" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Execution manifest</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">run.platform = linux/amd64    /    bases[].image</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">docker.io/library/python@sha256:aaaa…    •    synthetic repository pin</text>
+<rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Worker inventory</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">mirror-wrapper   /   image ID bbbb…   /   ro=true</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">F1 records wrapper PIDs for stores store and two in one graph.</text>
+<rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Server evidence</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">study    /    worker A    /    session epoch    /    task</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Bind the task and request digests. Check budget, capacity and pins.</text>
+<text x="34" y="548" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Image digests and IDs use 64 repeated hex digits. No credentials appear in these records.</text>
+</svg>
