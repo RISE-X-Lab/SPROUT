@@ -1,0 +1,217 @@
+Environment (Ubuntu 24.04.4 LTS, worker A)
+Linux 7.0.0-44-generic x86_64
+Python 3.12.3
+harbor                    0.22.0
+hatchling                 1.33.0
+httpx                     0.28.1
+mypy                      2.5.0
+pip                       24.0
+pytest                    9.2.0
+PyYAML                    6.0.5
+ruff                      0.17.8
+types-PyYAML              6.0.12.20261217
+ShellCheck - shell script analysis tool
+version: 0.12.0
+d62f6aec76d5591047dafafbc4066bd52ae24ec5
+
+2026-12-18T22:41:29-08:00
+d62f6aec76d5591047dafafbc4066bd52ae24ec5
+$ python3 -m pytest -q -rs -m "not slow" tests/extension/test_consumer_replay.py
+........                                                                 [100%]
+8 passed in 0.33s
+exit 0
+2026-12-18T22:41:30-08:00
+
+2026-12-18T22:41:32-08:00
+d62f6aec76d5591047dafafbc4066bd52ae24ec5
+$ python3 -m pytest -v -s -rs tests/extension/test_consumer_replay.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- <task>/env/bin/python3
+cachedir: .pytest_cache
+rootdir: <task>/repo
+configfile: pyproject.toml
+plugins: platformdirs-4.16.0, anyio-4.16.0, huggingface_hub-2.8.0
+collecting ... collected 8 items
+
+tests/extension/test_consumer_replay.py::test_recover_unacknowledged_and_unread[before-commit] PASSED
+tests/extension/test_consumer_replay.py::test_recover_unacknowledged_and_unread[after-commit] PASSED
+tests/extension/test_consumer_replay.py::test_lost_ack_preserves_verifier_outcome[nonzero] PASSED
+tests/extension/test_consumer_replay.py::test_lost_ack_preserves_verifier_outcome[zero] PASSED
+tests/extension/test_consumer_replay.py::test_lost_ack_preserves_verifier_outcome[absent] PASSED
+tests/extension/test_consumer_replay.py::test_rescore_while_unacknowledged PASSED
+tests/extension/test_consumer_replay.py::test_reject_changed_replays_without_ack PASSED
+tests/extension/test_consumer_replay.py::test_distinct_requests_and_consumers_can_each_consume_the_same_result PASSED
+
+============================== 8 passed in 0.32s ===============================
+exit 0
+2026-12-18T22:41:33-08:00
+
+Ubuntu Noble ShellCheck
+2026-12-18T22:41:55-08:00
+d62f6aec76d5591047dafafbc4066bd52ae24ec5
+ShellCheck - shell script analysis tool
+version: 0.9.0
+$ ./gate/run.sh
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 48 source files
+gate: pass  gate/checks/type_hints.py
+exit 0
+2026-12-18T22:41:56-08:00
+
+ShellCheck 0.12.0 diagnostic (same output at 81bcc64)
+2026-12-18T22:41:33-08:00
+d62f6aec76d5591047dafafbc4066bd52ae24ec5
+$ ./gate/run.sh
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+
+In ops/btrfs_store.sh line 59:
+if ! findmnt -no OPTIONS "$mount_point" | tr , '\n' | grep -qx user_subvol_rm_allowed; then
+                                                      ^-----------------------------^ SC2337 (warning): In pipefail mode, the exit code of grep -q/-m/-L is subject to a race. Use a non-pipe input like '< <(cmd)' or '<<<' instead.
+
+
+In ops/setup_podman.sh line 117:
+        "$BUNDLE/usr/local/bin/podman" --version 2>/dev/null | grep -q " ${VERSION#v}\$"
+                                                               ^-----------------------^ SC2337 (warning): In pipefail mode, the exit code of grep -q/-m/-L is subject to a race. Use a non-pipe input like '< <(cmd)' or '<<<' instead.
+
+
+In ops/setup_podman.sh line 266:
+    rm -rf "$PREFIX/root"
+           ^------------^ SC2115 (warning): Use "${var:?}" to ensure this never expands to /root .
+
+For more information:
+  https://www.shellcheck.net/wiki/SC2115 -- Use "${var:?}" to ensure this nev...
+  https://www.shellcheck.net/wiki/SC2337 -- In pipefail mode, the exit code o...
+gate: FAIL  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 48 source files
+gate: pass  gate/checks/type_hints.py
+exit 1
+2026-12-18T22:41:35-08:00
+
+Harbor summary (individual checks omitted)
+2026-12-18T22:41:37-08:00
+d62f6aec76d5591047dafafbc4066bd52ae24ec5
+$ python3 ops/contracts/ci_check.py --slot harbor
+
+== harbor ==
+  ok      harbor == 0.22.0
+100 checks, 0 failures, 0 skipped
+exit 0
+2026-12-18T22:41:37-08:00
+
+Clean clone, same virtual environment
+$ python3 -m pytest -q -rs tests/extension/test_consumer_replay.py
+2026-12-18T22:45:14-08:00
+## HEAD (no branch)
+d62f6aec76d5591047dafafbc4066bd52ae24ec5
+........                                                                 [100%]
+8 passed in 0.35s
+exit 0
+2026-12-18T22:45:15-08:00
+
+Full suite (repeated skip reasons grouped, local path and setup hint omitted)
+2026-12-18T22:41:36-08:00
+d62f6aec76d5591047dafafbc4066bd52ae24ec5
+$ python3 -m pytest -q
+sss..................................................................... [  8%]
+.................ss..................................................... [ 16%]
+........................................................................ [ 24%]
+........................................................................ [ 32%]
+........................................................................ [ 40%]
+...sssssssssssssssss.................................................... [ 48%]
+.........sssssssss...................................................... [ 57%]
+........................................................................ [ 65%]
+........................................................................ [ 73%]
+........................................................................ [ 81%]
+.....................................ssssssssssssssssssssss............. [ 89%]
+............................................s.s.s.s.s.s.s.s.s.s.s.s.s.s. [ 97%]
+s.s...............                                                       [100%]
+=============================== warnings summary ===============================
+tests/api/test_resume_errors.py: 12 warnings
+tests/harbor/test_mini_swe_agent.py: 33 warnings
+tests/harbor/test_openhands.py: 31 warnings
+  <task>/env/lib/python3.12/site-packages/harbor/trial/trial.py:848: DeprecationWarning: Task.checksum will be deprecated soon. Use TrialLock.task.digest from the trial lock when you need the task content hash.
+    task_checksum=self.task.checksum,
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [69] needs a btrfs store at $SPROUT_PODMAN_STORE: store does not exist
+  [1] tests/api/test_api_live.py:95
+  [1] tests/api/test_api_live.py:173
+  [1] tests/api/test_api_live.py:244
+  [1] tests/cli/test_export.py:787
+  [1] tests/cli/test_export.py:852
+  [1] tests/harbor/test_live.py:213
+  [1] tests/harbor/test_live.py:223
+  [1] tests/harbor/test_live.py:237
+  [1] tests/harbor/test_live.py:247
+  [1] tests/harbor/test_live.py:255
+  [1] tests/harbor/test_live.py:263
+  [2] tests/harbor/test_live.py:271
+  [1] tests/harbor/test_live.py:283
+  [1] tests/harbor/test_live.py:302
+  [1] tests/harbor/test_live.py:313
+  [1] tests/harbor/test_live.py:322
+  [1] tests/harbor/test_live.py:336
+  [1] tests/harbor/test_live.py:377
+  [1] tests/harbor/test_live.py:393
+  [1] tests/harbor/test_live.py:442
+  [1] tests/harbor/test_live.py:480
+  [1] tests/harbor/test_mini_swe_agent.py:1389
+  [1] tests/harbor/test_mini_swe_agent.py:1441
+  [1] tests/harbor/test_mini_swe_agent.py:1493
+  [1] tests/harbor/test_mini_swe_agent.py:1544
+  [1] tests/harbor/test_mini_swe_agent.py:1631
+  [1] tests/harbor/test_mini_swe_agent.py:1693
+  [1] tests/harbor/test_mini_swe_agent.py:1743
+  [1] tests/harbor/test_mini_swe_agent.py:1786
+  [1] tests/harbor/test_mini_swe_agent.py:1821
+  [1] tests/sprout_sandbox/test_podman_live.py:200
+  [1] tests/sprout_sandbox/test_podman_live.py:210
+  [1] tests/sprout_sandbox/test_podman_live.py:218
+  [1] tests/sprout_sandbox/test_podman_live.py:230
+  [1] tests/sprout_sandbox/test_podman_live.py:241
+  [1] tests/sprout_sandbox/test_podman_live.py:267
+  [1] tests/sprout_sandbox/test_podman_live.py:281
+  [1] tests/sprout_sandbox/test_podman_live.py:291
+  [1] tests/sprout_sandbox/test_podman_live.py:308
+  [1] tests/sprout_sandbox/test_podman_live.py:323
+  [1] tests/sprout_sandbox/test_podman_live.py:342
+  [1] tests/sprout_sandbox/test_podman_live.py:350
+  [1] tests/sprout_sandbox/test_podman_live.py:368
+  [1] tests/sprout_sandbox/test_podman_live.py:381
+  [1] tests/sprout_sandbox/test_podman_live.py:391
+  [1] tests/sprout_sandbox/test_podman_live.py:401
+  [1] tests/sprout_sandbox/test_podman_live.py:418
+  [1] tests/sprout_sandbox/test_podman_live.py:430
+  [1] tests/sprout_sandbox/test_podman_live.py:447
+  [1] tests/sprout_sandbox/test_podman_live.py:462
+  [1] tests/sprout_sandbox/test_podman_live.py:481
+  [1] tests/sprout_sandbox/test_podman_live.py:492
+  [1] tests/support/test_fakes.py:130
+  [1] tests/support/test_fakes.py:134
+  [1] tests/support/test_fakes.py:147
+  [1] tests/support/test_fakes.py:158
+  [1] tests/support/test_fakes.py:170
+  [1] tests/support/test_fakes.py:190
+  [1] tests/support/test_fakes.py:201
+  [1] tests/support/test_fakes.py:210
+  [1] tests/support/test_fakes.py:222
+  [1] tests/support/test_fakes.py:234
+  [1] tests/support/test_fakes.py:243
+  [1] tests/support/test_fakes.py:253
+  [1] tests/support/test_fakes.py:267
+  [1] tests/support/test_fakes.py:275
+  [1] tests/support/test_fakes.py:284
+  [1] tests/support/test_fakes.py:293
+813 passed, 69 skipped, 76 warnings in 341.36s (0:05:41)
+exit 0
+2026-12-18T22:47:18-08:00

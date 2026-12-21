@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="447" viewBox="0 0 768 447" role="img" aria-labelledby="title desc"><title id="title">Where the Run Store checks end</title><desc id="desc">Sessions are implemented. Separate request and lease tests use temporary SQL tables. No training data is delivered.</desc>
+<rect width="768" height="447" fill="#FFFFFF"/>
+<rect x="16" y="14" width="74" height="35" rx="10" fill="#142F47" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="28" y="37" font-family="DejaVu Sans, sans-serif" font-size="14" font-weight="700" fill="white">PG1 / 2</text>
+<text x="104" y="40" font-family="DejaVu Sans, sans-serif" font-size="23" font-weight="700" fill="#142F47">Where the Run Store checks end</text>
+<rect x="16" y="65" width="736" height="76" rx="10" fill="#E2F6EF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="33" y="94" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#08675E">Implemented   /   PostgreSQL sessions</text>
+<text x="33" y="121" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Service checks the session inside the Store transaction before commit.</text>
+<text x="19" y="175" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#142F47">Cases 4–5   /   Test SQL on the same transaction interface</text>
+<rect x="16" y="191" width="216" height="103" rx="10" fill="#EDF3FA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="30" y="219" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#142F47">Four requests</text>
+<text x="30" y="247" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">race · digest d2</text>
+<text x="30" y="272" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">IDs 3, 3, 3, 3</text>
+<path d="M239 243h23m-7 -7 7 7-7 7" fill="none" stroke="#435C70" stroke-width="2.5"/>
+<rect x="269" y="191" width="218" height="103" rx="10" fill="#EDF3FA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="283" y="219" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#142F47">After restart</text>
+<text x="283" y="247" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">One race row</text>
+<text x="283" y="272" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">Same ID 3 and d2</text>
+<rect x="510" y="191" width="242" height="103" rx="10" fill="#EDF3FA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="524" y="219" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#142F47">Separate lease test</text>
+<text x="524" y="247" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">a / 1 → expiry → b / 2</text>
+<text x="524" y="272" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#142F47">0 stale renewals</text>
+<rect x="16" y="317" width="736" height="113" rx="10" fill="#FAFBFD" stroke="#435C70" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="33" y="347" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#435C70">Future work   /   No path to a trainer in PG1</text>
+<text x="33" y="382" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435C70">Verify results</text>
+<text x="33" y="408" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435C70">Publish samples</text>
+<text x="283" y="382" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435C70">Deliver samples</text>
+<text x="283" y="408" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435C70">Track delivery IDs</text>
+<text x="533" y="382" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435C70">Trainer</text>
+<text x="533" y="408" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435C70">Commit and confirm</text>
+<path d="M231 386h23m-7 -7 7 7-7 7" fill="none" stroke="#435C70" stroke-width="2.5"/>
+<path d="M481 386h23m-7 -7 7 7-7 7" fill="none" stroke="#435C70" stroke-width="2.5"/>
+</svg>

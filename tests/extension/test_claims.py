@@ -1,270 +1,392 @@
-"""Local UC-1 checks using the single-owner SQLite service and synthetic workers."""
+"""M1d local checks with M1c submissions and a private PostgreSQL cluster per case."""
 
 import secrets
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 from threading import Barrier, Event
 
+import psycopg
 import pytest
 
-from sprout_ext.leases import LeaseLost, Leases, Watchdog, install, status
+from sprout_ext.client import initialize_submissions, read_input, reopen, submit
+from sprout_ext.inputs import pack_task
+from sprout_ext.leases import LeaseLost, Leases, Watchdog, hold_expired, install
 from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
 from sprout_ext.store import Store
 
+SOURCE = Path(__file__).parents[1] / "fixtures/harbor/shell-task"
 
-class Clock:
-    now = 1000.0
 
-    def __call__(self):
-        return self.now
+class Study:
+    def __init__(self, store):
+        initialize_submissions(store)
+        with store.transaction() as db:
+            install(db)
+            db.execute("CREATE TABLE output (body TEXT)")
+        self.keys = {
+            Principal(name, role, "study"): secrets.token_urlsafe(32)
+            for name, role in (
+                ("A", "worker"),
+                ("B", "worker"),
+                ("writer", "submitter"),
+                ("reader", "reader"),
+            )
+        }
+        self.service = Service(store, self.keys)
+        self.tokens = {p.subject: self.service.login(k)[1] for p, k in self.keys.items()}
+        self.bundle = pack_task(
+            SOURCE,
+            model="openai/scripted",
+            platform="linux/amd64",
+            message=b"first",
+            resolve=lambda *_: "docker.io/library/python@sha256:" + "a" * 64,
+        )
+        self.task = self.submit("root").task_id
+        self.budget = True
+        self.leases = Leases(self.service, self.admit)
+
+    def admit(self, db, session, task):
+        return (
+            self.budget
+            and task.digest == self.bundle.digest
+            and session.principal.experiment == task.experiment
+        )
+
+    def submit(self, key):
+        return submit(self.service, self.tokens["writer"], "study", key, self.bundle)
+
+    def states(self):
+        return [t.state for t in reopen(self.service, self.tokens["reader"], "study")]
+
+    def claim(self):
+        return self.leases.claim(self.tokens["A"], "study", self.task, "pull")
 
 
 @pytest.fixture
-def clock():
-    return Clock()
+def study(store):
+    return Study(store)
 
 
-@pytest.fixture
-def keys():
-    return {
-        Principal(name, role, "exp"): secrets.token_urlsafe(32)
-        for name, role in (("A", "worker"), ("B", "worker"), ("reader", "reader"))
-    }
+def race(store, study, calls):
+    barrier = Barrier(len(calls))
+    connections = set()
+
+    class Concurrent(Service):
+        @contextmanager
+        def authorized(self, token, *, role, experiment):
+            with super().authorized(token, role=role, experiment=experiment) as auth:
+                connections.add(auth[0].info.backend_pid)
+                barrier.wait(timeout=5)
+                yield auth
+
+    server = Leases(Concurrent(store, study.keys), study.admit)
+
+    def run(call):
+        try:
+            return call(server)
+        except LeaseLost:
+            return "rejected"
+
+    with ThreadPoolExecutor(len(calls)) as pool:
+        results = list(pool.map(run, calls))
+    assert len(connections) == len(calls)
+    return results
 
 
-@pytest.fixture
-def service(store, keys, clock):
-    with store.transaction() as db:
-        install(db)
-        db.execute("CREATE TABLE output (body TEXT)")
-    return Service(store, keys, clock=clock)
+def test_claim_race(store, study):
+    assert study.states() == ["queued"]
 
+    def pull(name):
+        return lambda server: server.claim(study.tokens[name], "study", study.task, "pull")
 
-def login(service, keys, name):
-    return service.login(next(key for p, key in keys.items() if p.subject == name))[1]
-
-
-def admit(db, session, task):
-    assert db.in_transaction and session.principal.experiment == "exp"
-    return task in {"root", "other"}
-
-
-@pytest.fixture
-def leases(service, clock):
-    return Leases(service, admit, clock=clock)
-
-
-def test_one_claim_and_one_result(store, db_path, leases, service, keys, clock):
-    tokens = {name: login(service, keys, name) for name in ("A", "B")}
-    barrier = Barrier(2)
-
-    def race(name):
-        barrier.wait(timeout=5)
-        return leases.claim(tokens[name], "exp", "root", "pull")
-
-    with ThreadPoolExecutor(2) as pool:
-        grants = dict(zip(tokens, pool.map(race, tokens), strict=True))
-    (winner,) = [name for name, grant in grants.items() if grant is not None]
-    grant = grants[winner]
-    bearer = tokens[winner]
+    grants = race(store, study, [pull("A"), pull("B")])
+    assert grants.count(None) == 1
+    winner = "AB"[1 - grants.index(None)]
+    grant = grants["AB".index(winner)]
+    assert grant.expires_at - grant.server_time == 600
+    assert study.states() == ["leased"]
     lease = grant.lease
-    assert grant.expires_at == 1600
-    print("exp/root", winner, "generation", lease.generation, "interval", grant.server_time, grant.expires_at)
-    with store.transaction() as db:
-        assert db.execute(
-            "SELECT subject, generation, claimed_at, expires_at FROM task_leases"
-        ).fetchall() == [(winner, 1, 1000, 1600)]
+    assert lease.generation == 1 and lease.token not in repr(grant)
+    bearer = study.tokens[winner]
+    with study.leases.writing(bearer, lease) as db:
+        assert read_input(db, "study", study.task).payload == study.bundle.payload
+    assert study.leases.finish(bearer, lease, "result-1") == lease.attempt
+    assert study.states() == ["finished"]
+    print(f"study/root task={study.task[:8]} digest={study.bundle.digest[:15]} connections=2")
+    print(f"winner={winner} grants=1 generation=1 seconds=600 input=verified")
+    print("reopen=queued,leased,finished receipts=1")
+
+
+def test_reply_recovery(study, store, cluster):
+    bearer = study.tokens["A"]
+    first = study.claim()
     store.close()
-    reopened = Store(db_path)
+    cluster.stop()
+    cluster.start()
+    restarted = Store(cluster.directory)
     try:
-        resumed = Leases(Service(reopened, keys, clock=clock), admit, clock=clock)
-        clock.now += 30
-        replay = resumed.claim(bearer, "exp", "root", "pull")
-        assert replay.lease == lease and replay.expires_at == 1600
-        assert resumed.renew(bearer, lease).expires_at == 1630
-        clock.now = 1601
-        receipt = resumed.finish(bearer, lease, "result-1")
-        assert resumed.finish(bearer, lease, "result-1") == receipt == lease.attempt
-        with pytest.raises(LeaseLost):
-            resumed.finish(bearer, lease, "result-2")
-        with pytest.raises(LeaseLost):
-            resumed.renew(bearer, lease)
-        assert resumed.claim(bearer, "exp", "root", "again") is None
-        with reopened.transaction() as db:
-            assert db.execute("SELECT result_digest FROM task_leases").fetchall() == [("result-1",)]
+        server = Leases(Service(restarted, study.keys), study.admit)
+        replay = server.claim(bearer, "study", study.task, "pull")
+        assert first.lease == replay.lease and first.expires_at == replay.expires_at
+        lease = first.lease
+
+        def renew(server):
+            return server.renew(bearer, lease, 1)
+
+        left, right = race(restarted, study, [renew, renew])
+        retry = renew(server)
+        assert left.sequence == right.sequence == retry.sequence == 1
+        assert left.expires_at == right.expires_at == retry.expires_at > first.expires_at
+        assert server.renew(bearer, lease, 2).sequence == 2
+        with pytest.raises(ValueError):
+            renew(server)
+        print("restart=postgres claim=same renewal_connections=2 sequence=1 retries=stable older=denied")
     finally:
-        reopened.close()
-    assert lease.token not in repr(grant)
-    assert lease.token.encode() not in db_path.read_bytes()
+        restarted.close()
 
 
-def test_preflight_and_scope(leases, service, keys):
-    bearer = login(service, keys, "A")
-    assert leases.claim(bearer, "exp", "ineligible", "pull") is None
-    with pytest.raises(Forbidden):
-        leases.claim(login(service, keys, "reader"), "exp", "root", "pull")
-    with pytest.raises(Forbidden):
-        leases.claim(bearer, "elsewhere", "root", "pull")
-    assert leases.claim(bearer, "exp", "root", "pull")
-    with pytest.raises(ValueError, match="changed task"):
-        leases.claim(bearer, "exp", "other", "pull")
+def test_independent_finishes(study, store, socket_dir):
+    bearer = study.tokens["A"]
+    lease = study.claim().lease
+
+    def finish(digest):
+        return lambda server: server.finish(bearer, lease, digest)
+
+    results = race(store, study, [finish("left"), finish("right")])
+    assert results.count("rejected") == results.count(lease.attempt) == 1
+    winner = ["left", "right"][results.index(lease.attempt)]
+    store.close()
+    restarted = Store(socket_dir)
+    try:
+        service = Service(restarted, study.keys)
+        server = Leases(service, study.admit)
+        assert server.finish(bearer, lease, winner) == lease.attempt
+        assert reopen(service, study.tokens["reader"], "study")[0].state == "finished"
+        with restarted.transaction() as db:
+            assert db.execute("SELECT result_digest FROM task_leases").fetchall() == [(winner,)]
+        assert_fenced(server, bearer, lease)
+        print(f"connections=2 accepted={winner} rejected=1 replay=same after_restart=finished")
+    finally:
+        restarted.close()
 
 
 def assert_fenced(leases, bearer, lease, error=LeaseLost):
     with pytest.raises(error):
-        leases.renew(bearer, lease)
+        leases.renew(bearer, lease, 1)
     with pytest.raises(error):
         leases.finish(bearer, lease, "late")
     with pytest.raises(error), leases.writing(bearer, lease):
         pytest.fail("writer entered")
 
 
-def test_session_and_attempt_fencing(leases, service, keys):
-    bearer = login(service, keys, "A")
-    lease = leases.claim(bearer, "exp", "root", "pull").lease
-    for altered in (dict(token="wrong"), dict(attempt="wrong"), dict(generation=2), dict(task="other")):
-        assert_fenced(leases, bearer, replace(lease, **altered))
-    assert_fenced(leases, login(service, keys, "B"), lease)
-    replacement = login(service, keys, "A")
-    assert_fenced(leases, bearer, lease, Unauthorized)
-    assert_fenced(leases, replacement, lease)
-    assert leases.claim(replacement, "exp", "root", "pull") is None
-
-
-def test_expiry_holds_attempt_without_retry(store, leases, service, keys, clock):
-    bearer = login(service, keys, "A")
-    lease = leases.claim(bearer, "exp", "root", "pull").lease
-    with leases.writing(bearer, lease) as db:
-        db.execute("INSERT INTO output VALUES ('kept')")
-    clock.now = 1599.99
-    with pytest.raises(LeaseLost), leases.writing(bearer, lease) as db:
-        db.execute("INSERT INTO output VALUES ('late')")
-        clock.now = 1600
-    assert_fenced(leases, bearer, lease)
-    with pytest.raises(LeaseLost):
-        leases.claim(bearer, "exp", "root", "pull")
-    assert leases.claim(login(service, keys, "B"), "exp", "root", "new") is None
+def test_session_and_generation(study, store):
+    a = study.tokens["A"]
+    lease = study.claim().lease
+    for changed in (
+        dict(generation=0),
+        dict(generation=2),
+        dict(token="wrong"),
+        dict(attempt="wrong"),
+        dict(task="other"),
+    ):
+        assert_fenced(study.leases, a, replace(lease, **changed))
+    assert_fenced(study.leases, study.tokens["B"], lease)
+    assert_fenced(study.leases, study.tokens["reader"], lease, Forbidden)
+    with pytest.raises(Forbidden):
+        study.leases.claim(a, "other", study.task, "pull")
+    fresh = study.service.login(study.keys[Principal("A", "worker", "study")])[1]
+    assert_fenced(study.leases, a, lease, Unauthorized)
+    assert_fenced(study.leases, fresh, lease)
+    assert study.leases.claim(fresh, "study", study.task, "pull") is None
     with store.transaction() as db:
-        assert status(db, "exp", "root", now=clock()) == "held"
+        assert db.execute("SELECT sequence,result_digest FROM task_leases").fetchall() == [(0, None)]
+    print("wrong_owner,token,task,attempt,generation,role,epoch=denied renewals=0 winner=none")
+
+
+def test_expiry(study, store):
+    a = study.tokens["A"]
+    lease = study.claim().lease
+    with study.leases.writing(a, lease) as db:
+        db.execute("INSERT INTO output VALUES ('kept')")
+    with store.transaction() as db:
+        assert not hold_expired(db, "study", study.task)
+        db.execute("UPDATE task_leases SET expires_at=EXTRACT(EPOCH FROM clock_timestamp())+0.5")
+    with pytest.raises(LeaseLost), study.leases.writing(a, lease) as db:
+        db.execute("INSERT INTO output VALUES ('late')")
+        db.execute("SELECT pg_sleep(0.55)")
+    assert_fenced(study.leases, a, lease)
+    with pytest.raises(LeaseLost):
+        study.claim()
+    assert study.leases.claim(study.tokens["B"], "study", study.task, "another") is None
+    with store.transaction() as db:
+        assert hold_expired(db, "study", study.task)
         assert db.execute("SELECT * FROM output").fetchall() == [("kept",)]
-        assert db.execute("SELECT generation, expires_at, result_digest FROM task_leases").fetchall() == [
-            (1, 1600, None)
-        ]
+        assert db.execute("SELECT generation,result_digest FROM task_leases").fetchall() == [(1, None)]
+    assert study.states() == ["held"]
+    assert study.leases.claim(study.tokens["B"], "study", study.task, "again") is None
+    print("expired=held generation=1 kept=1 late=rolled_back retries=0")
 
 
-def test_session_deadline_caps_renewal(leases, service, keys, clock):
-    bearer = login(service, keys, "A")
-    clock.now = 3950
-    lease = leases.claim(bearer, "exp", "root", "pull").lease
-    clock.now += 300
-    assert leases.renew(bearer, lease).expires_at == 4600
-    clock.now = 4600
-    assert_fenced(leases, bearer, lease, Unauthorized)
+def test_admission_and_cancellation(study, store):
+    a = study.tokens["A"]
+    assert study.leases.claim(a, "study", "unknown", "pull") is None
+    study.budget = False
+    assert study.claim() is None
+    assert study.states() == ["queued"]
+    study.budget = True
+    lease = study.claim().lease
+    other = study.submit("other")
+    with pytest.raises(ValueError):
+        study.leases.claim(a, "study", other.task_id, "pull")
+    study.budget = False
+    assert_fenced(study.leases, a, lease)
+    study.budget = True
+    with store.transaction() as db:
+        db.execute("UPDATE submitted_tasks SET state='cancel_requested'")
+    assert_fenced(study.leases, a, lease)
+    assert study.claim() is None
+    assert study.leases.claim(a, "study", other.task_id, "other") is None
+    assert study.states() == ["cancel_requested"] * 2
+    print("missing=denied budget=denied reused_key=conflict cancellation=blocks_queued_and_leased")
 
 
-def test_lost_renewal_reply(leases, service, keys, clock):
-    bearer = login(service, keys, "A")
-    grant = leases.claim(bearer, "exp", "root", "first")
-    local = Clock()
-    local.now = 10
+def test_independent_roots(study, store):
+    slow = study.claim()
+    a = study.tokens["A"]
+    fast = [study.submit(key) for key in ("fast1", "fast2")]
+    with store.transaction() as db, ThreadPoolExecutor(1) as pool:
+        db.execute("SELECT FROM submitted_tasks WHERE task_id=%s FOR UPDATE", (slow.lease.task,))
+
+        def complete(task):
+            grant = study.leases.claim(a, "study", task.task_id, task.task_id)
+            return study.leases.finish(a, grant.lease, "done")
+
+        receipts = [pool.submit(complete, task).result(timeout=4) for task in fast]
+        assert len(set(receipts)) == 2
+    assert study.states() == ["leased", "finished", "finished"]
+    print("slow=locked fast_receipts=2 reopen=leased,finished,finished")
+
+
+def test_waiting_writer(study, store):
+    a = study.tokens["A"]
+    lease = study.claim().lease
+    with ThreadPoolExecutor(1) as pool:
+        with store.transaction() as db:
+            db.execute("SELECT FROM submitted_tasks FOR UPDATE")
+            db.execute("UPDATE task_leases SET expires_at=EXTRACT(EPOCH FROM clock_timestamp())+0.5")
+            renewal = pool.submit(study.leases.renew, a, lease, 1)
+            until = time.monotonic() + 3
+            while not db.execute(
+                "SELECT 1 FROM pg_locks WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))"
+            ).fetchone():
+                time.sleep(0.01)
+                assert time.monotonic() < until
+            db.execute("SELECT pg_sleep(0.55)")
+        with pytest.raises(LeaseLost):
+            renewal.result(timeout=3)
+    print("blocked_renewal=observed after_lock=expired renewal=denied")
+
+
+def test_watchdog(study):
+    first = study.claim()
+    local = [10.0]
     stops = []
-    watch = Watchdog(grant, local(), lambda: stops.append(local()), clock=local)
+    watch = Watchdog(first, 10, lambda: stops.append(local[0]), clock=lambda: local[0])
     try:
-        clock.now += 30
-        acknowledged = leases.renew(bearer, grant.lease)
-        local.now = 47  # sent at 40, seven seconds in transit
-        assert watch.acknowledge(acknowledged, 40)
-        assert not watch.acknowledge(grant, 10)
-        assert not watch.acknowledge(acknowledged, 46)
-        clock.now += 30
-        lost = leases.renew(bearer, grant.lease)
-        assert lost.expires_at == 1660
-        local.now = 579.99
+        local[0] = 47
+        ack = study.leases.renew(study.tokens["A"], first.lease, 1)
+        assert watch.acknowledge(ack, 40)
+        assert not watch.acknowledge(first, 10)
+        assert not watch.acknowledge(replace(ack, lease=replace(ack.lease, attempt="other")), 45)
+        lost = study.leases.renew(study.tokens["A"], first.lease, 2)
+        assert lost.expires_at > ack.expires_at
+        local[0] = 579.99
         assert watch.running()
-        local.now = 580
+        local[0] = 580
         assert not watch.acknowledge(lost, 70)
-        assert not watch.running()
         watch.lost()
-        assert stops == [580]
-        clock.now = 1631
-        assert leases.claim(login(service, keys, "B"), "exp", "root", "second") is None
-        with leases.writing(bearer, grant.lease):
-            pass  # The server still honors the committed renewal.
-        print("exp/root ack_sent=40 stopped=580 server_expiry=1660 (separate clocks)")
+        assert stops == [580] and not watch.running()
+        print("ack_send=40 ack_received=47 dropped_sequence=2 stop=580 callbacks=1")
     finally:
         watch.close()
 
 
-def test_watchdog_rejects_wrong_attempt_and_stops_on_rejection(leases, service, keys, clock):
-    bearer = login(service, keys, "A")
-    grant = leases.claim(bearer, "exp", "root", "first")
-    stops = []
-    watch = Watchdog(grant, clock(), lambda: stops.append(clock()), clock=clock)
-    try:
-        clock.now += 30
-        other = leases.claim(bearer, "exp", "other", "second")
-        assert not watch.acknowledge(other, clock())
-        watch.lost()
-        assert stops == [1030]
-        assert not watch.running()
-        assert not watch.acknowledge(leases.renew(bearer, grant.lease), clock())
-    finally:
-        watch.close()
+def test_watchdog_failure(study, monkeypatch):
+    grant = study.claim()
+    stopped = Event()
+    watch = Watchdog(grant, time.monotonic(), stopped.set)
+
+    def fail(timer):
+        raise RuntimeError("no timer")
+
+    monkeypatch.setattr("sprout_ext.leases.Timer.start", fail)
+    sent = time.monotonic()
+    renewed = study.leases.renew(study.tokens["A"], grant.lease, 1)
+    assert not watch.acknowledge(renewed, sent)
+    assert stopped.is_set() and not watch.running()
+    print("timer_start=failed stop=signalled running=false")
 
 
-def test_watchdog_short_or_delayed_claim(leases, service, keys, clock):
-    bearer = login(service, keys, "A")
-    grant = leases.claim(bearer, "exp", "root", "first")
+def test_stop_signal(study):
+    grant = study.claim()
     stopped = Event()
     with pytest.raises(LeaseLost):
-        Watchdog(grant, clock() - 540, stopped.set, clock=clock)
+        Watchdog(grant, time.monotonic() - 540, stopped.set)
     assert stopped.is_set()
-    clock.now = 4550
-    short = leases.claim(bearer, "exp", "other", "second")
-    with pytest.raises(LeaseLost):
-        Watchdog(short, clock(), stopped.set, clock=clock)
+    stopped.clear()
+    watch = Watchdog(grant, time.monotonic(), stopped.set)
+    watch.lost()
+    assert stopped.is_set() and not watch.running()
+    stopped.clear()
+    watch = Watchdog(grant, time.monotonic() - 539.5, stopped.set)
+    assert stopped.wait(timeout=3) and not watch.running()
+    print("late_claim=denied explicit_loss=immediate autonomous_timer=stopped")
 
 
-def test_timer_stops_without_polling(leases, service, keys):
-    import time
+def test_disconnect(study, store):
+    a = study.tokens["A"]
+    lease = study.claim().lease
+    with pytest.raises(psycopg.OperationalError), study.leases.writing(a, lease) as db:
+        db.execute("INSERT INTO output VALUES ('interrupted')")
+        db.execute("SELECT pg_terminate_backend(pg_backend_pid())")
+    with study.leases.writing(a, lease) as db:
+        assert db.execute("SELECT * FROM output").fetchall() == []
+    with store.transaction() as db:
+        assert db.execute("SELECT count(*) FROM task_leases").fetchone() == (1,)
+    print("connection=lost uncommitted_rows=0 surviving_leases=1")
 
-    grant = leases.claim(login(service, keys, "A"), "exp", "root", "first")
-    stopped = Event()
-    sent = time.monotonic() - 539.9
-    watch = Watchdog(grant, sent, stopped.set)
-    try:
-        assert stopped.wait(timeout=3)
-        assert not watch.running()
-    finally:
-        watch.close()
+
+def test_session_deadline(study, store):
+    a = study.tokens["A"]
+    with store.transaction() as db:
+        db.execute("UPDATE sessions SET expires_at=EXTRACT(EPOCH FROM now())::bigint+45 WHERE subject='A'")
+    assert study.claim() is None
+    with store.transaction() as db:
+        db.execute("UPDATE sessions SET expires_at=EXTRACT(EPOCH FROM now())::bigint+300 WHERE subject='A'")
+    grant = study.claim()
+    assert 290 < grant.expires_at - grant.server_time < 310
+    assert study.leases.renew(a, grant.lease, 1).expires_at == grant.expires_at
+    with store.transaction() as db:
+        db.execute("UPDATE sessions SET expires_at=0 WHERE subject='A'")
+    assert_fenced(study.leases, a, grant.lease, Unauthorized)
+    print("short_session=denied renewal=capped expired_session=denied")
 
 
-def test_concurrent_finishes_leave_one_durable_receipt(store, db_path, leases, service, keys, clock):
-    bearer = login(service, keys, "A")
-    lease = leases.claim(bearer, "exp", "root", "first").lease
-    barrier = Barrier(2)
-
-    def finish(digest):
-        barrier.wait(timeout=5)
-        try:
-            return leases.finish(bearer, lease, digest)
-        except LeaseLost:
-            return None
-
-    with ThreadPoolExecutor(2) as pool:
-        receipts = list(pool.map(finish, ["result-0", "result-1"]))
-    assert receipts.count(None) == receipts.count(lease.attempt) == 1
-    winner = f"result-{receipts.index(lease.attempt)}"
-    assert_fenced(leases, bearer, lease)
-    store.close()
-    clock.now = 1700
-    reopened = Store(db_path)
-    try:
-        resumed = Leases(Service(reopened, keys, clock=clock), admit, clock=clock)
-        assert resumed.finish(bearer, lease, winner) == lease.attempt
-        with reopened.transaction() as db:
-            assert status(db, "exp", "root", now=clock()) == "finished"
-            assert db.execute("SELECT result_digest FROM task_leases").fetchall() == [(winner,)]
-        print("exp/root reopened", winner, "receipts=1")
-    finally:
-        reopened.close()
+def test_stale_finish(study, store):
+    a = study.tokens["A"]
+    lease = study.claim().lease
+    results = race(
+        store,
+        study,
+        [
+            lambda server: server.finish(a, replace(lease, generation=0), "stale"),
+            lambda server: server.finish(a, lease, "valid"),
+        ],
+    )
+    assert results == ["rejected", lease.attempt]
+    with store.transaction() as db:
+        assert db.execute("SELECT result_digest FROM task_leases").fetchall() == [("valid",)]
+    print("connections=2 generation_0=rejected generation_1=valid")

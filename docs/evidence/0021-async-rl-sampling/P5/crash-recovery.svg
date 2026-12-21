@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" role="img" aria-labelledby="title desc">
+<title id="title">What survives a consumer crash?</title>
+<desc id="desc">Two independent SIGKILL runs. Before commit, retry and save d1. After commit, replay d1 and commit only unread d2.</desc>
+<g font-family="Arial, Helvetica, sans-serif">
+<rect x="1" y="1" width="758" height="418" rx="14" fill="#ffffff" stroke="#c9d5de"/>
+<text x="24" y="38" text-anchor="start" font-size="23" font-weight="700" fill="#172941">What survives a consumer crash?</text>
+<text x="734" y="36" text-anchor="end" font-size="14" font-weight="700" fill="#465b70">P5   /   01</text>
+<text x="24" y="67" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Same input in two separate runs   /   consumer-7   •   request fast   •   result-1   •   delivery d1</text>
+<rect x="24" y="87" width="346" height="238" rx="8" fill="#fff4dc" stroke="none"/>
+<text x="40" y="118" text-anchor="start" font-size="19" font-weight="700" fill="#8a5003">A    Stop before commit</text>
+<path d="M40 131 L354 131" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="40" y="154" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Child</text>
+<text x="180" y="154" text-anchor="start" font-size="16" font-weight="400" fill="#172941">staged</text>
+<path d="M40 166 L354 166" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="40" y="189" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Signal</text>
+<text x="180" y="189" text-anchor="start" font-size="16" font-weight="400" fill="#172941">SIGKILL   /   exit −9</text>
+<path d="M40 201 L354 201" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="40" y="224" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Disk at restart</text>
+<text x="180" y="224" text-anchor="start" font-size="16" font-weight="700" fill="#8a5003">[ ]</text>
+<path d="M40 236 L354 236" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="40" y="259" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Retry d1</text>
+<text x="180" y="259" text-anchor="start" font-size="16" font-weight="700" fill="#8a5003">stage → commit</text>
+<path d="M40 271 L354 271" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="40" y="294" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Unread d2</text>
+<text x="180" y="294" text-anchor="start" font-size="16" font-weight="400" fill="#172941">stage → commit</text>
+<rect x="390" y="87" width="346" height="238" rx="8" fill="#eaf2ff" stroke="none"/>
+<text x="406" y="118" text-anchor="start" font-size="19" font-weight="700" fill="#194fa4">B    Stop after commit</text>
+<path d="M406 131 L720 131" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="406" y="154" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Child</text>
+<text x="546" y="154" text-anchor="start" font-size="16" font-weight="400" fill="#172941">committed</text>
+<path d="M406 166 L720 166" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="406" y="189" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Signal</text>
+<text x="546" y="189" text-anchor="start" font-size="16" font-weight="400" fill="#172941">SIGKILL   /   exit −9</text>
+<path d="M406 201 L720 201" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="406" y="224" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Disk at restart</text>
+<text x="546" y="224" text-anchor="start" font-size="16" font-weight="700" fill="#194fa4">[ d1 ]</text>
+<path d="M406 236 L720 236" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="406" y="259" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Retry d1</text>
+<text x="546" y="259" text-anchor="start" font-size="16" font-weight="700" fill="#194fa4">replay → ACK twice</text>
+<path d="M406 271 L720 271" stroke="#d3dbe0" stroke-width="1.5" fill="none"/>
+<text x="406" y="294" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Unread d2</text>
+<text x="546" y="294" text-anchor="start" font-size="16" font-weight="400" fill="#172941">stage → commit</text>
+<rect x="24" y="342" width="712" height="57" rx="8" fill="#ddf6ee" stroke="none"/>
+<text x="42" y="376" text-anchor="start" font-size="17" font-weight="700" fill="#006453">Final disk in either run</text>
+<text x="264" y="376" text-anchor="start" font-size="20" font-weight="700" fill="#006453">[ d1, d2 ]</text>
+<text x="402" y="376" text-anchor="start" font-size="16" font-weight="400" fill="#006453">One saved row per requested result</text>
+</g>
+</svg>

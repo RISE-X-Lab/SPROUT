@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="475" viewBox="0 0 800 475" role="img" aria-labelledby="title desc">
+<title id="title">What happens when a researcher retries?</title><desc id="desc">In the demo, a retry and a read both return c6a5788c. A changed request conflicts.</desc>
+<rect x="1" y="1" width="798" height="473" rx="14" fill="#ffffff" stroke="#cbd8e3" />
+<text x="28" y="33" fill="#006959" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="start">M1c    /    01     •     POSTGRESQL REPLAY</text>
+<text x="772" y="33" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="700" text-anchor="end">LOCAL RUN</text>
+<text x="28" y="72" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="25" font-weight="700" text-anchor="start">What happens when a researcher retries?</text>
+<rect x="28" y="95" width="744" height="54" rx="10" fill="#102e43" stroke="none" />
+<text x="47" y="129" fill="#ffffff" font-family="DejaVu Sans Mono, monospace" font-size="17" font-weight="700" text-anchor="start">study  /  author  /  k</text>
+<text x="750" y="128" fill="#d3e2ec" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="end">experiment  /  subject  /  key</text>
+<path d="M55 186 L55 374" stroke="#cbd8e3" stroke-width="2" />
+<rect x="38" y="170" width="34" height="34" rx="17" fill="#006959" stroke="none" />
+<text x="55" y="192" fill="#ffffff" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" text-anchor="middle">1</text>
+<text x="88" y="193" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Submit</text>
+<text x="195" y="192" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">search s1, scores off</text>
+<path d="M418 187 L449 187" stroke="#006959" stroke-width="2" />
+<path d="M-8 -5 L0 0 L-8 5" transform="translate(449 187) rotate(0)" fill="none" stroke="#006959" stroke-width="2"/>
+<rect x="467" y="165" width="301" height="44" rx="10" fill="#e5f7f1" stroke="none" />
+<text x="481" y="192" fill="#006959" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" text-anchor="start">queued</text>
+<text x="751" y="192" fill="#006959" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="end">c6a5788c</text>
+<rect x="38" y="232" width="34" height="34" rx="17" fill="#006959" stroke="none" />
+<text x="55" y="254" fill="#ffffff" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" text-anchor="middle">2</text>
+<text x="88" y="255" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Retry</text>
+<text x="195" y="254" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">same bytes and options</text>
+<path d="M418 249 L449 249" stroke="#006959" stroke-width="2" />
+<path d="M-8 -5 L0 0 L-8 5" transform="translate(449 249) rotate(0)" fill="none" stroke="#006959" stroke-width="2"/>
+<rect x="467" y="227" width="301" height="44" rx="10" fill="#e5f7f1" stroke="none" />
+<text x="481" y="254" fill="#006959" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" text-anchor="start">same task</text>
+<text x="751" y="254" fill="#006959" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="end">c6a5788c</text>
+<rect x="38" y="294" width="34" height="34" rx="17" fill="#994018" stroke="none" />
+<text x="55" y="316" fill="#ffffff" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" text-anchor="middle">3</text>
+<text x="88" y="317" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Change</text>
+<text x="195" y="316" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">request generated scores</text>
+<path d="M418 311 L449 311" stroke="#994018" stroke-width="2" />
+<path d="M-8 -5 L0 0 L-8 5" transform="translate(449 311) rotate(0)" fill="none" stroke="#994018" stroke-width="2"/>
+<rect x="467" y="289" width="301" height="44" rx="10" fill="#fff1e7" stroke="none" />
+<text x="481" y="316" fill="#994018" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" text-anchor="start">409 conflict</text>
+<text x="751" y="316" fill="#994018" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="end">no new task</text>
+<rect x="38" y="356" width="34" height="34" rx="17" fill="#2456aa" stroke="none" />
+<text x="55" y="378" fill="#ffffff" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" text-anchor="middle">4</text>
+<text x="88" y="379" fill="#102e43" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">Reopen</text>
+<text x="195" y="378" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">read experiment study</text>
+<path d="M418 373 L449 373" stroke="#2456aa" stroke-width="2" />
+<path d="M-8 -5 L0 0 L-8 5" transform="translate(449 373) rotate(0)" fill="none" stroke="#2456aa" stroke-width="2"/>
+<rect x="467" y="351" width="301" height="44" rx="10" fill="#eff4ff" stroke="none" />
+<text x="481" y="378" fill="#2456aa" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="700" text-anchor="start">one task</text>
+<text x="751" y="378" fill="#2456aa" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="700" text-anchor="end">c6a5788c</text>
+<path d="M28 416 L772 416" stroke="#cbd8e3" stroke-width="2" />
+<text x="28" y="448" fill="#425c70" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Quick Demo  •  First 8 ID characters shown. No worker ran the queued task.</text>
+</svg>

@@ -1,4 +1,4 @@
-"""Server-side authority for scripted roots. M1 never reassigns a task, even after expiry."""
+"""Run Store authority for scripted roots. M1 retains one attempt per submitted task."""
 
 from __future__ import annotations
 
@@ -6,24 +6,26 @@ import hashlib
 import hmac
 import math
 import secrets
-import sqlite3
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from threading import Lock, Timer
 
+from psycopg import Connection
+
+from sprout_ext.client import Task
 from sprout_ext.service import Service, Session
 
 LEASE_SECONDS = 600
 HEARTBEAT_SECONDS = 30
 ISOLATION_SECONDS = 540
 
-Admission = Callable[[sqlite3.Connection, Session, str], bool]
+Admission = Callable[[Connection, Session, Task], bool]
 
 
 class LeaseLost(Exception):
-    """Another owner, an expired attempt or a sealed result. Stop work."""
+    """Another owner, expired authority or a sealed result. Stop work."""
 
 
 @dataclass(frozen=True)
@@ -40,37 +42,58 @@ class Grant:
     lease: Lease
     server_time: float
     expires_at: float
+    sequence: int = 0
 
 
-def install(db: sqlite3.Connection) -> None:
-    """Call once inside a server startup transaction. The sole attempt is also the task pointer in M1."""
+def install(db: Connection) -> None:
+    """Run at startup after initialize_submissions."""
+    db.execute("SELECT pg_advisory_xact_lock(1397772884)")
     db.execute("""
         CREATE TABLE IF NOT EXISTS task_leases (
-            experiment TEXT NOT NULL, task TEXT NOT NULL, generation INTEGER NOT NULL,
-            attempt TEXT NOT NULL UNIQUE, subject TEXT NOT NULL, epoch INTEGER NOT NULL,
-            request_id TEXT NOT NULL, token_hash BLOB NOT NULL,
-            claimed_at REAL NOT NULL, expires_at REAL NOT NULL, result_digest TEXT,
-            PRIMARY KEY (experiment, task),
-            UNIQUE (experiment, subject, epoch, request_id)
+            task_id TEXT PRIMARY KEY REFERENCES submitted_tasks, experiment TEXT NOT NULL,
+            generation BIGINT NOT NULL, attempt TEXT UNIQUE NOT NULL,
+            subject TEXT NOT NULL, epoch BIGINT NOT NULL, request_id TEXT NOT NULL,
+            token_hash BYTEA NOT NULL, claimed_at DOUBLE PRECISION NOT NULL,
+            expires_at DOUBLE PRECISION NOT NULL, sequence BIGINT NOT NULL DEFAULT 0,
+            result_digest TEXT, UNIQUE (experiment, subject, epoch, request_id)
         )
     """)
 
 
-def status(db: sqlite3.Connection, experiment: str, task: str, *, now: float) -> str | None:
-    """Read inside an authorized server transaction, with store time. Never use status for authorization."""
+def _now(db: Connection) -> float:
+    row = db.execute("SELECT EXTRACT(EPOCH FROM clock_timestamp())").fetchone()
+    assert row is not None
+    return float(row[0])
+
+
+def _lock(db: Connection, experiment: str, task: str) -> Task | None:
     row = db.execute(
-        "SELECT expires_at, result_digest FROM task_leases WHERE experiment=? AND task=?", (experiment, task)
+        """SELECT task_id, digest, state, request_digest FROM submitted_tasks
+           WHERE experiment=%s AND task_id=%s FOR UPDATE""",
+        (experiment, task),
     ).fetchone()
-    if row is None:
-        return None
-    if row[1] is not None:
-        return "finished"
-    return "held" if now >= row[0] else "leased"
+    return Task(experiment, *row) if row else None
 
 
-def _token(session_token: str, attempt: str) -> str:
-    # Recover a lost claim reply only with the original session secret and this random attempt ID.
-    return hmac.digest(session_token.encode(), b"lease-v1/" + attempt.encode(), "sha256").hex()
+def hold_expired(db: Connection, experiment: str, task: str) -> bool:
+    """Server sweep for one overdue task. Leave its history intact for M2."""
+    current = _lock(db, experiment, task)
+    if current is None or current.state != "leased":
+        return False
+    return (
+        db.execute(
+            """UPDATE submitted_tasks SET state='held' WHERE task_id=%s
+           AND EXISTS (SELECT FROM task_leases WHERE task_id=%s
+                       AND expires_at<=%s AND result_digest IS NULL)""",
+            (task, task, _now(db)),
+        ).rowcount
+        == 1
+    )
+
+
+def _token(bearer: str, attempt: str) -> str:
+    # Only the original bearer can recover the same secret after a lost response.
+    return hmac.digest(bearer.encode(), b"lease-v1/" + attempt.encode(), "sha256").hex()
 
 
 def _hash(token: str) -> bytes:
@@ -78,113 +101,120 @@ def _hash(token: str) -> bytes:
 
 
 class Leases:
-    """Use the same server clock as Service. Admission is a trusted, read-only server policy."""
+    """Require a trusted server predicate for scripted eligibility and budget on every live operation."""
 
-    def __init__(self, service: Service, admit: Admission, *, clock: Callable[[], float] = time.time):
+    def __init__(self, service: Service, admit: Admission):
         self._service = service
         self._admit = admit
-        self._clock = clock
 
     def claim(self, bearer: str, experiment: str, task: str, request_id: str) -> Grant | None:
-        """Return None on contention or failed admission. Replaying a live request never renews it."""
+        """A retry can recover the current grant, never extend it. Use a new ID per pull."""
         if not task.strip() or not request_id.strip():
             raise ValueError("missing claim identity")
         with self._service.authorized(bearer, role="worker", experiment=experiment) as (db, session):
-            owner = (session.principal.subject, session.epoch)
-            previous = db.execute(
-                """SELECT task, generation, attempt, expires_at, result_digest FROM task_leases
-                   WHERE experiment=? AND subject=? AND epoch=? AND request_id=?""",
-                (experiment, *owner, request_id),
-            ).fetchone()
-            if previous:
-                original, generation, attempt, expiry, result = previous
-                if original != task:
-                    raise ValueError("claim request changed task")
-                now = self._clock()
-                if result is not None or now >= expiry:
-                    raise LeaseLost
-                return Grant(
-                    Lease(experiment, task, generation, attempt, _token(bearer, attempt)), now, expiry
-                )
-            if db.execute(
-                "SELECT 1 FROM task_leases WHERE experiment=? AND task=?", (experiment, task)
-            ).fetchone() or not self._admit(db, session, task):
+            current = _lock(db, experiment, task)
+            if not current or current.state not in ("queued", "leased"):
                 return None
+            owner = (session.principal.subject, session.epoch)
+            if self._admit(db, session, current) is not True:
+                return None
+            if current.state == "leased":
+                row = db.execute(
+                    """SELECT generation, attempt, expires_at, sequence FROM task_leases
+                       WHERE task_id=%s AND subject=%s AND epoch=%s AND request_id=%s
+                       AND result_digest IS NULL""",
+                    (task, *owner, request_id),
+                ).fetchone()
+                if not row:
+                    return None
+                generation, attempt, expiry, sequence = row
+                now = _now(db)
+                if now >= expiry:
+                    raise LeaseLost
+                lease = Lease(experiment, task, generation, attempt, _token(bearer, attempt))
+                return Grant(lease, now, expiry, sequence)
 
-            now = self._clock()
+            now = _now(db)
             expiry = min(now + LEASE_SECONDS, session.expires_at)
-            if now >= expiry:
-                raise LeaseLost
+            if expiry - now <= LEASE_SECONDS - ISOLATION_SECONDS:
+                return None
             attempt = secrets.token_hex(32)
             lease = Lease(experiment, task, 1, attempt, _token(bearer, attempt))
-            db.execute(
+            inserted = db.execute(
                 """INSERT INTO task_leases
-                   (experiment, task, generation, attempt, subject, epoch, request_id,
-                    token_hash, claimed_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    experiment,
-                    task,
-                    lease.generation,
-                    attempt,
-                    *owner,
-                    request_id,
-                    _hash(lease.token),
-                    now,
-                    expiry,
-                ),
+                   (task_id, experiment, generation, attempt, subject, epoch, request_id,
+                    token_hash, claimed_at, expires_at) VALUES (%s,%s,1,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (experiment,subject,epoch,request_id) DO NOTHING""",
+                (task, experiment, attempt, *owner, request_id, _hash(lease.token), now, expiry),
             )
+            if not inserted.rowcount:
+                raise ValueError("claim request changed task")
+            db.execute("UPDATE submitted_tasks SET state='leased' WHERE task_id=%s", (task,))
             return Grant(lease, now, expiry)
 
     @contextmanager
     def _owner(
-        self, bearer: str, lease: Lease
-    ) -> Iterator[tuple[sqlite3.Connection, float, str | None, int]]:
+        self, bearer: str, lease: Lease, *, digest: str | None = None
+    ) -> Iterator[tuple[Connection, Grant, int]]:
         with self._service.authorized(bearer, role="worker", experiment=lease.experiment) as (db, session):
+            task = _lock(db, lease.experiment, lease.task)
+            if task is None:
+                raise LeaseLost
             row = db.execute(
-                """SELECT token_hash, expires_at, result_digest FROM task_leases
-                   WHERE experiment=? AND task=? AND generation=? AND attempt=? AND subject=? AND epoch=?""",
-                (
-                    lease.experiment,
-                    lease.task,
-                    lease.generation,
-                    lease.attempt,
-                    session.principal.subject,
-                    session.epoch,
-                ),
+                """SELECT token_hash, expires_at, result_digest, sequence FROM task_leases
+                   WHERE task_id=%s AND generation=%s AND attempt=%s AND subject=%s AND epoch=%s""",
+                (lease.task, lease.generation, lease.attempt, session.principal.subject, session.epoch),
             ).fetchone()
             if row is None or not hmac.compare_digest(row[0], _hash(lease.token)):
                 raise LeaseLost
-            yield db, row[1], row[2], session.expires_at
+            _, expiry, result, sequence = row
+            replay = task.state == "finished" and result is not None and result == digest
+            if not replay and (
+                task.state != "leased" or result is not None or self._admit(db, session, task) is not True
+            ):
+                raise LeaseLost
+            now = _now(db)
+            if not replay and now >= expiry:
+                raise LeaseLost
+            yield db, Grant(lease, now, expiry, sequence), session.expires_at
+            if not replay and _now(db) >= expiry:
+                raise LeaseLost
 
     @contextmanager
-    def writing(self, bearer: str, lease: Lease) -> Iterator[sqlite3.Connection]:
+    def writing(self, bearer: str, lease: Lease) -> Iterator[Connection]:
         """Guard short server SQL mutations. Roll back work that spans the deadline."""
-        with self._owner(bearer, lease) as (db, expiry, result, _):
-            if result is not None or self._clock() >= expiry:
-                raise LeaseLost
+        with self._owner(bearer, lease) as (db, _, _):
             yield db
-            if self._clock() >= expiry:
-                raise LeaseLost
 
-    def renew(self, bearer: str, lease: Lease) -> Grant:
-        with self._owner(bearer, lease) as (db, expiry, result, session_end):
-            now = self._clock()
-            if result is not None or now >= expiry:
-                raise LeaseLost
-            expiry = min(now + LEASE_SECONDS, session_end)
-            db.execute("UPDATE task_leases SET expires_at=? WHERE attempt=?", (expiry, lease.attempt))
-            return Grant(lease, now, expiry)
+    def renew(self, bearer: str, lease: Lease, sequence: int) -> Grant:
+        """Repeat the same positive heartbeat number after a lost reply."""
+        with self._owner(bearer, lease) as (db, grant, session_end):
+            if (
+                type(sequence) is not int
+                or sequence < 1
+                or sequence not in (grant.sequence, grant.sequence + 1)
+            ):
+                raise ValueError("unexpected heartbeat sequence")
+            if sequence == grant.sequence:
+                return grant
+            expiry = min(grant.server_time + LEASE_SECONDS, session_end)
+            db.execute(
+                "UPDATE task_leases SET expires_at=%s, sequence=%s WHERE attempt=%s",
+                (expiry, sequence, lease.attempt),
+            )
+            return Grant(lease, grant.server_time, expiry, sequence)
 
     def finish(self, bearer: str, lease: Lease, digest: str) -> str:
-        """Seal a staged result once. Its attempt ID doubles as the durable receipt."""
+        """Seal a staged result once. Identical repeats return the same attempt receipt."""
         if not digest.strip():
             raise ValueError("missing digest")
-        with self._owner(bearer, lease) as (db, expiry, result, _):
-            if result == digest:
-                return lease.attempt
-            if result is not None or self._clock() >= expiry:
-                raise LeaseLost
-            db.execute("UPDATE task_leases SET result_digest=? WHERE attempt=?", (digest, lease.attempt))
+        with self._owner(bearer, lease, digest=digest) as (db, _, _):
+            changed = db.execute(
+                "UPDATE task_leases SET result_digest=%s WHERE attempt=%s AND result_digest IS NULL",
+                (digest, lease.attempt),
+            )
+            if changed.rowcount:
+                db.execute("UPDATE submitted_tasks SET state='finished' WHERE task_id=%s", (lease.task,))
             return lease.attempt
 
 
@@ -207,6 +237,7 @@ class Watchdog:
         self._stop = stop
         self._lock = Lock()
         self._lease = grant.lease
+        self._sequence = -1
         self._sent = -math.inf
         self._server_time = -math.inf
         self._deadline = math.inf
@@ -256,12 +287,14 @@ class Watchdog:
                 deadline = sent + remaining - (LEASE_SECONDS - ISOLATION_SECONDS)
                 if (
                     grant.lease != self._lease
+                    or grant.sequence <= self._sequence
                     or not self._sent < sent <= now
                     or not self._server_time < grant.server_time
                     or not 0 < remaining <= LEASE_SECONDS
                     or deadline <= now
                 ):
                     return False
+                self._sequence = grant.sequence
                 self._sent = sent
                 self._server_time = grant.server_time
                 self._deadline = deadline
@@ -269,8 +302,12 @@ class Watchdog:
                     self._timer.cancel()
                 self._timer = Timer(deadline - now, self.running)
                 self._timer.daemon = True
-                self._timer.start()
-                return True
+                try:
+                    self._timer.start()
+                except RuntimeError:
+                    pass  # Close below if the worker cannot schedule its stop signal.
+                else:
+                    return True
             self._close()
         self._stop()
         return False

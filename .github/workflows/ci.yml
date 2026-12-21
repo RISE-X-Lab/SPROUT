@@ -19,6 +19,22 @@ jobs:
       # The package with Harbor and development tools. No model or dataset client is needed to test.
       - run: pip install -e ".[harbor,dev]"
 
+      - name: Set up Extension PostgreSQL tests
+        if: hashFiles('sprout_ext/store.py') != ''
+        run: |
+          python3 -m pip install -r sprout_ext/requirements.txt
+          for pg_bin in /usr/lib/postgresql/*/bin; do
+            if [[ -x "$pg_bin/initdb" && -x "$pg_bin/pg_ctl" ]]; then
+              "$pg_bin/initdb" --version
+              "$pg_bin/pg_ctl" --version
+              echo "$pg_bin" >> "$GITHUB_PATH"
+              echo "PYTEST_ADDOPTS=-rap" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "::error::PostgreSQL server tools not found"
+          exit 1
+
       # The pre-commit gates (gate/README.md), here too because a hook can be skipped.
       - name: Gates
         run: ./gate/run.sh

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 290" width="720" height="290">
+  <rect x="0" y="0" width="720" height="290" rx="12" fill="#ffffff" stroke="#e5e7eb" stroke-width="1" />
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="20" y="24" font-size="13" font-weight="700" fill="#1f2937">Input Data Layout (synthetic.json + optional synthetic-prefill.json)</text>
+    <rect x="20" y="46" width="154" height="230" rx="8" fill="#1f2937" fill-opacity="0.05" stroke="#1f2937" stroke-width="1.4" />
+    <text x="32" y="68" font-size="12" font-weight="700" fill="#1f2937">weights {}</text>
+    <text x="32" y="85" font-size="9.5" fill="#4b5563">label → actual sha256</text>
+    <line x1="32" y1="94" x2="162" y2="94" stroke="#1f2937" stroke-width="1" stroke-opacity="0.2" />
+    <text x="32" y="118" font-size="10.5" font-weight="600" fill="#15803d">v100 → aaaa...</text>
+    <text x="32" y="144" font-size="10.5" font-weight="600" fill="#15803d">v101 → bbbb...</text>
+    <text x="32" y="170" font-size="10.5" font-weight="600" fill="#15803d">v103 → cccc...</text>
+    <line x1="32" y1="196" x2="162" y2="196" stroke="#1f2937" stroke-width="1" stroke-opacity="0.15" />
+    <text x="32" y="216" font-size="9.5" fill="#4b5563">Matched against</text>
+    <text x="32" y="231" font-size="9.5" fill="#4b5563">engine weights_sha256</text>
+    <text x="32" y="246" font-size="9.5" fill="#4b5563">per call (I1)</text>
+    <rect x="192" y="46" width="232" height="230" rx="8" fill="#1f2937" fill-opacity="0.04" stroke="#1f2937" stroke-width="1.4" />
+    <text x="204" y="68" font-size="12" font-weight="700" fill="#1f2937">events []  (rollout log)</text>
+    <rect x="202" y="78" width="212" height="32" rx="5" fill="#15803d" fill-opacity="0.1" stroke="#15803d" stroke-width="1.1" />
+    <text x="210" y="98" font-size="10" fill="#1f2937">[0] Step 3 · ok · v100 · q3-1</text>
+    <rect x="202" y="116" width="212" height="32" rx="5" fill="#b91c1c" fill-opacity="0.09" stroke="#b91c1c" stroke-width="1.1" stroke-dasharray="4 2" />
+    <text x="210" y="136" font-size="10" fill="#b91c1c">[1] Step 4 · 503 · v101 · q4-1</text>
+    <rect x="202" y="154" width="212" height="32" rx="5" fill="#15803d" fill-opacity="0.1" stroke="#15803d" stroke-width="1.1" />
+    <text x="210" y="174" font-size="10" fill="#1f2937">[2] Step 4 · ok · v101 · q4-2</text>
+    <rect x="202" y="192" width="212" height="34" rx="5" fill="#b45309" fill-opacity="0.12" stroke="#b45309" stroke-width="1.1" />
+    <text x="210" y="207" font-size="10" font-weight="600" fill="#b45309">[3] Step 5 · inserted (&quot; 好&quot;)</text>
+    <text x="210" y="220" font-size="9" fill="#4b5563">no gen id · opt prefill=score-1</text>
+    <rect x="202" y="232" width="212" height="32" rx="5" fill="#15803d" fill-opacity="0.1" stroke="#15803d" stroke-width="1.1" />
+    <text x="210" y="252" font-size="10" fill="#1f2937">[4] Step 8 · ok · v103 · q8-1</text>
+    <text x="447" y="38" font-size="9.5" font-weight="600" fill="#4b5563" text-anchor="middle">join by id</text>
+    <line x1="414" y1="94" x2="476" y2="94" stroke="#15803d" stroke-width="1.3" />
+    <polygon points="478,94 472,91 472,97" fill="#15803d" />
+    <line x1="414" y1="132" x2="476" y2="132" stroke="#b91c1c" stroke-width="1.3" stroke-dasharray="4 2" />
+    <polygon points="478,132 472,129 472,135" fill="#b91c1c" />
+    <line x1="414" y1="170" x2="476" y2="170" stroke="#15803d" stroke-width="1.3" />
+    <polygon points="478,170 472,167 472,173" fill="#15803d" />
+    <line x1="414" y1="209" x2="476" y2="209" stroke="#b45309" stroke-width="1.3" stroke-dasharray="3 3" />
+    <polygon points="478,209 472,206 472,212" fill="#b45309" />
+    <line x1="414" y1="248" x2="476" y2="248" stroke="#15803d" stroke-width="1.3" />
+    <polygon points="478,248 472,245 472,251" fill="#15803d" />
+    <rect x="470" y="46" width="230" height="230" rx="8" fill="#1f2937" fill-opacity="0.04" stroke="#1f2937" stroke-width="1.4" />
+    <text x="482" y="68" font-size="12" font-weight="700" fill="#1f2937">engine {}  (ground truth)</text>
+    <rect x="480" y="78" width="210" height="32" rx="5" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="1.1" />
+    <text x="488" y="98" font-size="10" fill="#1f2937">q3-1 · occ=1 · aaaa... · 2 tok</text>
+    <rect x="480" y="116" width="210" height="32" rx="5" fill="#b91c1c" fill-opacity="0.07" stroke="#b91c1c" stroke-width="1.1" stroke-dasharray="4 2" />
+    <text x="488" y="136" font-size="10" fill="#b91c1c">q4-1 · occ=1 · bbbb... · 503</text>
+    <rect x="480" y="154" width="210" height="32" rx="5" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="1.1" />
+    <text x="488" y="174" font-size="10" fill="#1f2937">q4-2 · occ=2 · bbbb... · 2 tok</text>
+    <rect x="480" y="192" width="210" height="34" rx="5" fill="#b45309" fill-opacity="0.09" stroke="#b45309" stroke-width="1.1" stroke-dasharray="4 2" />
+    <text x="488" y="207" font-size="10" fill="#b45309">(opt) score-1 · cccc... (v103)</text>
+    <text x="488" y="220" font-size="9" fill="#4b5563">prompt bytes + logprobs [1, 2]</text>
+    <rect x="480" y="232" width="210" height="32" rx="5" fill="#15803d" fill-opacity="0.08" stroke="#15803d" stroke-width="1.1" />
+    <text x="488" y="252" font-size="10" fill="#1f2937">q8-1 · occ=1 · cccc... · 2 tok</text>
+  </g>
+</svg>
