@@ -2,7 +2,7 @@
 
 ## Local checks
 
-Run from the repository root with [the isolated environment](verification.md#reproduce). Captured on 2026-12-21 at [837158a](https://github.com/RISE-X-Lab/SPROUT/commit/837158a6d7bd82a342cb2e63a3767692a1e643cc). These commands overlap. All regression checks on the fixed source recorded zero failures, errors and skips. The final section includes the failing test-only commit for comparison. The Extension listing retains individual results and omits captured stdout. The [scenario log](verification.md#shared-slots) retains the independent traces. The PR records the final repository run and CI against the published head.
+Run from the repository root with [the isolated environment](verification.md#reproduce). Captured on 2026-12-21 at [cdc7b19](https://github.com/RISE-X-Lab/SPROUT/commit/cdc7b1988308041a45a48e8ffc27b0f199f29138). These commands overlap. All current checks passed with zero failures, errors and skips. Historical failing runs are labeled separately. The Extension listing retains individual results and omits captured stdout. The [scenario log](verification.md#shared-slots) retains the independent traces. The PR records the final repository run and CI against the published head.
 
 ## Capacity
 
@@ -10,19 +10,19 @@ Run from the repository root with [the isolated environment](verification.md#rep
 python3 -m pytest -q -rs tests/extension/test_capacity.py
 ```
 ```text
-..................................                                       [100%]
-34 passed in 6.59s
+..........................................                               [100%]
+42 passed in 6.92s
 exit=0
 ```
 
 ## Original capacity cases
 
 ```bash
-python3 -m pytest -q -rs tests/extension/test_capacity.py -k 'not two_volumes'
+python3 -m pytest -q -rs tests/extension/test_capacity.py -k 'not writable_failure'
 ```
 ```text
-.........................                                                [100%]
-25 passed, 9 deselected in 5.90s
+..................................                                       [100%]
+34 passed, 8 deselected in 6.51s
 exit=0
 ```
 
@@ -33,7 +33,7 @@ python3 -m pytest -q -rs tests/extension/test_cache.py
 ```
 ```text
 ........................................                                 [100%]
-40 passed in 16.82s
+40 passed in 17.08s
 exit=0
 ```
 
@@ -52,7 +52,7 @@ waiter=present live_at_release=[0, 0] slots=0 live=0
 .cancel-denied exit=0 pulls=2 peak=1 held=True exports=['two']
 waiter=absent live_at_release=[0, 0] slots=0 live=0
 .
-4 passed, 36 deselected in 2.15s
+4 passed, 36 deselected in 2.13s
 exit=0
 ```
 
@@ -64,27 +64,27 @@ The first exit in each case belongs to the waiter process. Check peak=1, held=Tr
 python3 -m pytest -qs tests/extension/test_capacity.py tests/extension/test_cache.py -k postgres
 ```
 ```text
-study/root 64ae3593 unknown queued leases=0 retry=leased generation=1 leases=1
-.study/root 1c106c24 low queued leases=0 retry=leased generation=1 leases=1
-.study/root 0c174c05 monitor queued leases=0 retry=leased generation=1 leases=1
-.study/root f73e2d1b guard queued leases=0 retry=leased generation=1 leases=1
-.study/root fb4eed25 sha256:1ddca9f9 A cold selected, evicted before claim, queued
+study/root a7c08c33 unknown queued leases=0 retry=leased generation=1 leases=1
+.study/root 2e0d903c low queued leases=0 retry=leased generation=1 leases=1
+.study/root 7b07bd0b monitor queued leases=0 retry=leased generation=1 leases=1
+.study/root 028245bf guard queued leases=0 retry=leased generation=1 leases=1
+.study/root 9a772ca3 sha256:1ddca9f9 A cold selected, evicted before claim, queued
 retry ready, leased generation=1, replay=same, capacity lost, renewal refused
-.study/root 60a9fdf6 capacity leases=0
-.study/root c959bd1f budget leases=0
-.study/root 123ed439 placement leases=0
-.study/root 0a79a5bb cancelled leases=0
-.study/root f9baf1e8 auth leases=0
-.study/root 8c167a2b worker leases=0
-.study/root f3f60e89 epoch leases=0
-.study/root 428b1fb5 digest leases=0
-.study/root 2d7c49f4 task leases=0
-.study/root 4e3b8651 experiment leases=0
-.study/root 6070dc9c expired leases=0
-.study/root 24c47df0 unpinned leases=0
-.study/root 177311d1 changed leases=0
+.study/root fefa29ab capacity leases=0
+.study/root 7db53a98 budget leases=0
+.study/root 1183c359 placement leases=0
+.study/root 68485df8 cancelled leases=0
+.study/root 3bd0c056 auth leases=0
+.study/root c8648601 worker leases=0
+.study/root 35d5896e epoch leases=0
+.study/root 69181e63 digest leases=0
+.study/root af696e29 task leases=0
+.study/root 2c7d75c9 experiment leases=0
+.study/root a02a7080 expired leases=0
+.study/root 38153bc9 unpinned leases=0
+.study/root 64207b37 changed leases=0
 .
-18 passed, 56 deselected in 16.48s
+18 passed, 64 deselected in 16.52s
 exit=0
 ```
 
@@ -170,6 +170,14 @@ PASSED tests/extension/test_capacity.py::test_two_volumes[identity]
 PASSED tests/extension/test_capacity.py::test_two_volumes[owner]
 PASSED tests/extension/test_capacity.py::test_two_volumes[reference]
 PASSED tests/extension/test_capacity.py::test_two_volumes[pin]
+PASSED tests/extension/test_capacity.py::test_writable_failure[delete]
+PASSED tests/extension/test_capacity.py::test_writable_failure[before]
+PASSED tests/extension/test_capacity.py::test_writable_failure[replace]
+PASSED tests/extension/test_capacity.py::test_writable_failure[identity]
+PASSED tests/extension/test_capacity.py::test_writable_failure[sidecar]
+PASSED tests/extension/test_capacity.py::test_writable_failure[pin]
+PASSED tests/extension/test_capacity.py::test_writable_failure[reference]
+PASSED tests/extension/test_capacity.py::test_writable_failure[owner]
 PASSED tests/extension/test_claims.py::test_claim_race
 PASSED tests/extension/test_claims.py::test_reply_recovery
 PASSED tests/extension/test_claims.py::test_independent_finishes
@@ -323,7 +331,20 @@ PASSED tests/extension/test_submission.py::test_session_expires_before_commit
 PASSED tests/extension/test_submission.py::test_precommit_disconnect_rolls_back_bundle
 PASSED tests/extension/test_submission.py::test_lost_response_and_changed_file
 PASSED tests/extension/test_submission.py::test_exit_retry_and_reopen_by_experiment
-227 passed in 78.88s (0:01:18)
+PASSED tests/extension/test_submission.py::test_m1g_stage_and_recheck
+PASSED tests/extension/test_submission.py::test_m1g_harbor_hash_before_publish
+PASSED tests/extension/test_submission.py::test_m1g_preparation_denied
+PASSED tests/extension/test_submission.py::test_m1g_scripted_root
+PASSED tests/extension/test_submission.py::test_m1g_corrupt_transport
+PASSED tests/extension/test_submission.py::test_m1g_no_grant
+PASSED tests/extension/test_submission.py::test_m1g_revoked_before_start
+PASSED tests/extension/test_submission.py::test_m1g_disabled_dispatch
+PASSED tests/extension/test_submission.py::test_m1g_competition
+PASSED tests/extension/test_submission.py::test_m1g_execution_failure
+PASSED tests/extension/test_submission.py::test_m1g_unsealed_result
+PASSED tests/extension/test_submission.py::test_m1g_lost_heartbeat
+PASSED tests/extension/test_submission.py::test_m1g_trial_error_result
+248 passed in 93.15s (0:01:33)
 exit=0
 ```
 
@@ -339,7 +360,7 @@ gate: pass  gate/checks/docs_layout.py
 gate: pass  gate/checks/lint.py
 gate: pass  gate/checks/no_host_paths.py
 gate: pass  gate/checks/src_layout.py
-Success: no issues found in 53 source files
+Success: no issues found in 54 source files
 gate: pass  gate/checks/type_hints.py
 exit=0
 ```
@@ -458,14 +479,81 @@ exit=0
 
 ## Baseline
 
-[#26 merge CI 50882370568](https://github.com/RISE-X-Lab/SPROUT/actions/runs/50882370568/job/157057010572) ran on f458ef5acb2e3a6adf0cbb6b1aa7a604fed11ab0 before M1f. The reference tree is 5b1d5fe30b9fc849d6824c962bb3ced4e44597bf. The following historical output excludes the timestamp prefix.
+The [M1g merge](https://github.com/RISE-X-Lab/SPROUT/commit/53a5b2dcb1ba100df8767edbe9f71718a163e655) is the base of this repair. Its [CI](https://github.com/RISE-X-Lab/SPROUT/actions/runs/50891938229) passed before the M1f changes. [The first M1f repair](https://github.com/RISE-X-Lab/SPROUT/actions/runs/50890510982) ran against the earlier #26 base. Its 34 capacity tests covered the two-volume sequence but missed the writable interval.
+
+## Writable delete regression
+
+The [second review](https://github.com/RISE-X-Lab/SPROUT/pull/31#issuecomment-7925787223) found that a transient failure after the writable transition left the unchanged base ineligible. Both historical and current runs use private fixtures. For the red comparison, use the test-only revision in a disposable checkout with the same environment as Reproduce. For green use the fixed revision. The event output omits tracebacks. F and dots are pytest progress.
+
+### Red
+
+[Revision eabd478](https://github.com/RISE-X-Lab/SPROUT/commit/eabd478045ab6ab8c0d237697b8ba87e577fea33)
+
+```bash
+python3 -m pytest -qs --tb=short tests/extension/test_capacity.py -k writable_failure
+```
+```text
+delete after error ro=false retry 0 marker True store data 59 < 60 protected=5
+Fbefore after error ro=true retry 1 marker False admitted protected=5
+.replace after error ro=false retry 0 marker True store data 59 < 60 protected=5
+.identity after error ro=false retry 0 marker True store data 59 < 60 protected=5
+.sidecar after error ro=false retry 0 marker True store data 59 < 60 protected=5
+.pin after error ro=false retry 0 marker True store data 59 < 60 protected=5
+Freference after error ro=false retry 0 marker True store data 59 < 60 protected=5
+Fowner after error ro=false retry 0 marker True store data 59 < 60 protected=5
+F
+4 failed, 4 passed, 34 deselected in 0.92s
+exit=1
+```
+
+### Green
+
+[Revision cdc7b19](https://github.com/RISE-X-Lab/SPROUT/commit/cdc7b1988308041a45a48e8ffc27b0f199f29138)
+
+```bash
+python3 -m pytest -qs --tb=short tests/extension/test_capacity.py -k writable_failure
+```
+```text
+delete after error ro=true retry 1 marker False admitted protected=5
+.before after error ro=true retry 1 marker False admitted protected=5
+.replace after error ro=false retry 0 marker True store data 59 < 60 protected=5
+.identity after error ro=false retry 0 marker True store data 59 < 60 protected=5
+.sidecar after error ro=false retry 0 marker True store data 59 < 60 protected=5
+.pin after error ro=true retry 0 marker True store data 59 < 60 protected=5
+.reference after error ro=true retry 0 marker True store data 59 < 60 protected=5
+.owner after error ro=true retry 0 marker True store data 59 < 60 protected=5
+.
+8 passed, 34 deselected in 0.79s
+exit=0
+```
+
+The delete case used to stay paused. The pin, reference and owner cases also failed the assertion that the unchanged pair should already be read-only before a veto. The other four cases passed on both revisions. A changed pair stays untouched and cannot be reclaimed.
+
+### Review driver
+
+The Python body of the review driver ran unchanged outside the source tree. Its temporary btrfs wrapper failed the subvolume delete command after the writable transition. The excerpts include the post-error property and both retries. The booleans after each removal list indicate whether the base, sidecar and marker exist.
 
 ```text
-946 passed, 69 skipped, 76 warnings in 594.07s (0:09:54)
-100 checks, 0 failures, 0 skipped
+d6e2832 (merged baseline before repair)
+after failure ro=false
+retry 1 [] True True True
+retry 2 [] True True True
+E   sprout_ext.capacity._Shortage: store data 59 < 60
+1 failed in 1.73s
+exit=1
+cdc7b19 (repair)
+after failure ro=true
+retry 1 ['base:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'] False False False
+retry 2 [] False False False
+admitted
+1 passed in 0.30s
+exit=0
 ```
 
 ## Two volume regression
+
+Historical F1 comparison only. Both revisions below predate #32. The current 42-case run also exercises these nine tests.
+
 
 The [first review](https://github.com/RISE-X-Lab/SPROUT/pull/31#issuecomment-7925133761) used ed9f1d9. The reproduction driver reports two pytest passes even when the second reservation fails. The regression asserts admission and the remaining files. The same nine test nodes run at both revisions. Use a separate disposable checkout at the indicated commit for each historical comparison, with the same setup as the manual.
 

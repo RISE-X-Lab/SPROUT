@@ -1,27 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="568" viewBox="0 0 920 568" role="img"><title>Two shortages, one recoverable entry</title><desc>UC-2 / C3    •    image a    •    separate graph and store    •    synthetic free bytes</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="568" viewBox="0 0 920 568" role="img"><title>Recover after a failed base deletion</title><desc>UC-2 / C3    •    graph image already gone    •    store has 59 bytes and needs 60</desc>
 <rect x="0" y="0" width="920" height="568" fill="#f1f5fa" rx="12"/>
 <text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-2     •     M1f                                        LOCAL EVIDENCE     /     01</text>
-<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">Two shortages, one recoverable entry</text>
-<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">UC-2 / C3    •    image a    •    separate graph and store    •    synthetic free bytes</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">Recover after a failed base deletion</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">UC-2 / C3    •    graph image already gone    •    store has 59 bytes and needs 60</text>
 <rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="142" width="6" height="84" fill="#a64516" rx="3"/>
-<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">Before    /    ed9f1d9</text>
-<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Graph 29 of 30 needed    •    Store 59 of 60 needed</text>
-<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Deleting the image lost the marker. Pass two found no base.</text>
+<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">Before    /    0b9d783</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Delete fails after the base becomes writable</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Two retries remove nothing. The worker stays paused.</text>
 <rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="238" width="6" height="84" fill="#08665e" rx="3"/>
-<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Pass 1    /    837158a</text>
-<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Graph 49    •    Store 59    •    Admission paused</text>
-<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The marker still identifies the verified base and its sidecar.</text>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Restore    /    cdc7b19</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Match both file identities under the original locks</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Restore read-only state, verify the pair and report the failure.</text>
 <rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
-<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Pass 2    /    837158a</text>
-<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Graph 49    •    Store 89    •    Admission restored</text>
-<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Remove the idle store pair after new checks. Retire its marker.</text>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Next pass</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">1 removal    •    89 free bytes    •    Admission restored</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Repeat pin, reference and owner checks before removing the pair.</text>
 <rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="430" width="6" height="84" fill="#435874" rx="3"/>
-<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">Interrupted discard</text>
-<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">A remaining sidecar stays tracked for retry</text>
-<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A changed identity, new reference, use pin or owner veto blocks it.</text>
-<text x="34" y="548" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">All five protected payloads retain their bytes. Only temporary fixture objects were removed.</text>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">Replacement</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">0 removals    •    59 free bytes    •    Still paused</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A different base or changed sidecar cannot inherit approval.</text>
+<text x="34" y="548" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The real store methods use temporary command fixtures. All five protected payloads retain their bytes.</text>
 </svg>
