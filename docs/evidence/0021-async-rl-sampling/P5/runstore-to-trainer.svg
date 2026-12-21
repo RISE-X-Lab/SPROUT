@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="525" viewBox="0 0 760 525" role="img" aria-labelledby="title desc">
+<title id="title">Where does the result go?</title>
+<desc id="desc">The target PostgreSQL source and trainer are outside this run. Synthetic JSON enters a real consumer subprocess. It persists a local file and returns an ACK.</desc>
+<g font-family="Arial, Helvetica, sans-serif">
+<rect x="1" y="1" width="758" height="523" rx="14" fill="#ffffff" stroke="#c9d5de"/>
+<text x="24" y="38" text-anchor="start" font-size="23" font-weight="700" fill="#172941">Where does the result go?</text>
+<text x="734" y="36" text-anchor="end" font-size="14" font-weight="700" fill="#465b70">P5   /   02</text>
+<rect x="24" y="60" width="712" height="75" rx="9" fill="#f1f5f9" stroke="#c9d5de" stroke-dasharray="6 5"/>
+<text x="42" y="88" text-anchor="start" font-size="19" font-weight="700" fill="#172941">PostgreSQL Run Store</text>
+<text x="715" y="87" text-anchor="end" font-size="14" font-weight="700" fill="#465b70">TARGET ONLY</text>
+<text x="42" y="116" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">A live source would track outstanding results and pin the first score revision.</text>
+<path d="M70 139 v20 m-5 -5 l5 5 5 -5" stroke="#465b70" stroke-width="2" fill="none"/>
+<text x="92" y="155" text-anchor="start" font-size="15" font-weight="400" fill="#465b70">The offline sender supplies this input instead.</text>
+<rect x="24" y="165" width="712" height="73" rx="8" fill="#eaf2ff" stroke="none"/>
+<text x="42" y="192" text-anchor="start" font-size="18" font-weight="700" fill="#194fa4">Controlled sender</text>
+<text x="716" y="192" text-anchor="end" font-size="14" font-weight="700" fill="#194fa4">SYNTHETIC INPUT</text>
+<text x="42" y="220" text-anchor="start" font-size="16" font-weight="400" fill="#172941">Send d1 over a pipe. Withhold or drop the ACK. Retry the original JSON.</text>
+<path d="M70 241 v20 m-5 -5 l5 5 5 -5" stroke="#465b70" stroke-width="2" fill="none"/>
+<rect x="24" y="266" width="712" height="136" rx="8" fill="#ddf6ee" stroke="none"/>
+<text x="42" y="294" text-anchor="start" font-size="19" font-weight="700" fill="#006453">Consumer subprocess</text>
+<text x="716" y="293" text-anchor="end" font-size="14" font-weight="700" fill="#006453">RUNS IN P5</text>
+<text x="42" y="325" text-anchor="start" font-size="16" font-weight="700" fill="#006453">New result</text>
+<text x="190" y="325" text-anchor="start" font-size="16" font-weight="400" fill="#172941">Sync staged.json → replace consumed.json → allow ACK</text>
+<text x="42" y="354" text-anchor="start" font-size="16" font-weight="700" fill="#006453">Exact retry</text>
+<text x="190" y="354" text-anchor="start" font-size="16" font-weight="400" fill="#172941">Read the saved row → replay → allow ACK</text>
+<text x="42" y="383" text-anchor="start" font-size="16" font-weight="700" fill="#9e3233">Conflict</text>
+<text x="190" y="383" text-anchor="start" font-size="16" font-weight="400" fill="#172941">Keep the saved row → refuse ACK</text>
+<path d="M70 405 v20 m-5 -5 l5 5 5 -5" stroke="#465b70" stroke-width="2" fill="none"/>
+<text x="92" y="421" text-anchor="start" font-size="15" font-weight="400" fill="#465b70">P5 stops at the local file. No training handoff runs here.</text>
+<rect x="24" y="432" width="712" height="73" rx="9" fill="#f1f5f9" stroke="#c9d5de" stroke-dasharray="6 5"/>
+<text x="42" y="460" text-anchor="start" font-size="19" font-weight="700" fill="#172941">Training framework</text>
+<text x="716" y="460" text-anchor="end" font-size="14" font-weight="700" fill="#465b70">TARGET ONLY</text>
+<text x="42" y="487" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Policy lag decisions and optimizer updates stay with the external trainer.</text>
+</g>
+</svg>

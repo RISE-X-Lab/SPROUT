@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="453" viewBox="0 0 760 453" role="img" aria-labelledby="title desc">
+<title id="title">Inside the first delivery</title>
+<desc id="desc">Synthetic d1 at revision r1. Token IDs 10, 20, 21, 11. Space and snow are inserted, scored by v103 and masked. The two generated tokens have mask one.</desc>
+<g font-family="Arial, Helvetica, sans-serif">
+<rect x="1" y="1" width="758" height="451" rx="14" fill="#ffffff" stroke="#c9d5de"/>
+<text x="24" y="38" text-anchor="start" font-size="23" font-weight="700" fill="#172941">Inside the first delivery</text>
+<text x="734" y="36" text-anchor="end" font-size="14" font-weight="700" fill="#465b70">P5   /   03</text>
+<text x="24" y="67" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">study   /   s1   /   consumer-7   /   fast   /   result-1</text>
+<text x="734" y="67" text-anchor="end" font-size="16" font-weight="700" fill="#172941">d1   •   r1   •   reward 0</text>
+<rect x="24" y="85" width="712" height="264" rx="8" fill="#f1f5f9" stroke="none"/>
+<rect x="339" y="85" width="264" height="264" rx="8" fill="#fff4dc" stroke="none"/>
+<text x="40" y="107" text-anchor="start" font-size="16" font-weight="700" fill="#172941">Token position</text>
+<text x="273" y="107" text-anchor="middle" font-size="16" font-weight="700" fill="#194fa4">0</text>
+<text x="405" y="107" text-anchor="middle" font-size="16" font-weight="700" fill="#8a5003">1</text>
+<text x="537" y="107" text-anchor="middle" font-size="16" font-weight="700" fill="#8a5003">2</text>
+<text x="669" y="107" text-anchor="middle" font-size="16" font-weight="700" fill="#194fa4">3</text>
+<path d="M38 118 L722 118" stroke="#c9d5de" stroke-width="1.5" fill="none"/>
+<text x="40" y="140" text-anchor="start" font-size="16" font-weight="700" fill="#172941">Text</text>
+<text x="273" y="140" text-anchor="middle" font-size="17" font-weight="700" fill="#172941">A</text>
+<text x="405" y="140" text-anchor="middle" font-size="17" font-weight="700" fill="#172941">space</text>
+<text x="537" y="140" text-anchor="middle" font-size="17" font-weight="700" fill="#172941">雪</text>
+<text x="669" y="140" text-anchor="middle" font-size="17" font-weight="700" fill="#172941">B</text>
+<path d="M38 151 L722 151" stroke="#c9d5de" stroke-width="1.5" fill="none"/>
+<text x="40" y="173" text-anchor="start" font-size="16" font-weight="700" fill="#172941">Token ID</text>
+<text x="273" y="173" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">10</text>
+<text x="405" y="173" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">20</text>
+<text x="537" y="173" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">21</text>
+<text x="669" y="173" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">11</text>
+<path d="M38 184 L722 184" stroke="#c9d5de" stroke-width="1.5" fill="none"/>
+<text x="40" y="206" text-anchor="start" font-size="16" font-weight="700" fill="#172941">Origin</text>
+<text x="273" y="206" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">generated</text>
+<text x="405" y="206" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">inserted</text>
+<text x="537" y="206" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">inserted</text>
+<text x="669" y="206" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">generated</text>
+<path d="M38 217 L722 217" stroke="#c9d5de" stroke-width="1.5" fill="none"/>
+<text x="40" y="239" text-anchor="start" font-size="16" font-weight="700" fill="#172941">Score source</text>
+<text x="273" y="239" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">sampling</text>
+<text x="405" y="239" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">prefill</text>
+<text x="537" y="239" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">prefill</text>
+<text x="669" y="239" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">sampling</text>
+<path d="M38 250 L722 250" stroke="#c9d5de" stroke-width="1.5" fill="none"/>
+<text x="40" y="272" text-anchor="start" font-size="16" font-weight="700" fill="#172941">Generating policy</text>
+<text x="273" y="272" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">v100</text>
+<text x="405" y="272" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">null</text>
+<text x="537" y="272" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">null</text>
+<text x="669" y="272" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">v101</text>
+<path d="M38 283 L722 283" stroke="#c9d5de" stroke-width="1.5" fill="none"/>
+<text x="40" y="305" text-anchor="start" font-size="16" font-weight="700" fill="#172941">Prefill logprob</text>
+<text x="273" y="305" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">—</text>
+<text x="405" y="305" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">−0.2</text>
+<text x="537" y="305" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">−0.6</text>
+<text x="669" y="305" text-anchor="middle" font-size="16" font-weight="400" fill="#172941">—</text>
+<path d="M38 316 L722 316" stroke="#c9d5de" stroke-width="1.5" fill="none"/>
+<text x="40" y="338" text-anchor="start" font-size="16" font-weight="700" fill="#172941">Loss mask</text>
+<text x="273" y="338" text-anchor="middle" font-size="17" font-weight="700" fill="#194fa4">1</text>
+<text x="405" y="338" text-anchor="middle" font-size="17" font-weight="700" fill="#8a5003">0</text>
+<text x="537" y="338" text-anchor="middle" font-size="17" font-weight="700" fill="#8a5003">0</text>
+<text x="669" y="338" text-anchor="middle" font-size="17" font-weight="700" fill="#194fa4">1</text>
+<text x="24" y="378" text-anchor="start" font-size="16" font-weight="400" fill="#465b70">Scorer v103 supplies only the two inserted scores. A dash means no prefill value.</text>
+<rect x="24" y="393" width="712" height="41" rx="8" fill="#fff0ed" stroke="none"/>
+<text x="40" y="419" text-anchor="start" font-size="16" font-weight="700" fill="#9e3233">Conflict example</text>
+<text x="200" y="419" text-anchor="start" font-size="16" font-weight="400" fill="#9e3233">Changing mask position 2 from 0 to 1 blocks the ACK.</text>
+</g>
+</svg>
