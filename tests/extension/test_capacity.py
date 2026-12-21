@@ -647,3 +647,100 @@ def test_two_volumes(graph, tmp_path, mode):
         print("unchanged live retained input trial upload")
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "fault", ["delete", "before", "replace", "identity", "sidecar", "pin", "reference", "owner"]
+)
+def test_writable_failure(graph, tmp_path, fault):
+    import fcntl
+
+    from sprout_ext.capacity import _inventory
+    from sprout_ext.reclaim import reclaim
+    from sprout_sandbox.podman_cli import PodmanError
+
+    store = graph.pool.store
+    base = store.bases / ("a" * 64)
+    prop = base / "property"
+    sidecar = fixtures.config_path(base)
+    marker = _inventory(graph) / base.name
+    protected = [
+        store.sandboxes / "live",
+        store.snapshots / "retained",
+        tmp_path / "input",
+        tmp_path / "trial",
+        tmp_path / "upload",
+    ]
+    for path in protected:
+        path.mkdir()
+        (path / "data").write_bytes(path.name.encode())
+    for path in protected[:2]:
+        fixtures.config_path(path).write_text('{"digest":"' + "b" * 64 + '"}')
+    before = [(path / "data").read_bytes() for path in protected]
+
+    def meter(path):
+        if path == tmp_path:
+            return Volume("graph", 29 if (path / "local-a").exists() else 49, None)
+        return Volume("store", 59 if base.exists() else 89, 20)
+
+    command = store._btrfs
+
+    async def interrupt(*args):
+        if fault == "before" and args[:2] == ("property", "set") and args[-1] == "false":
+            raise PodmanError("injected before write")
+        if args[:2] != ("subvolume", "delete"):
+            return await command(*args)
+        assert prop.read_text().strip() == "ro=false"
+        if fault == "replace":
+            base.rename(tmp_path / "original")
+            base.mkdir()
+            prop.write_text("ro=false\n")
+        elif fault == "identity":
+            (base / "changed").touch()
+        elif fault == "sidecar":
+            sidecar.write_text(sidecar.read_text() + " ")
+        raise PodmanError("injected after write")
+
+    async def scenario():
+        async with capacity(graph, Meter(tmp_path)).reserve(PLAN) as hold:
+            await graph.prepare(image("a"), policy=hold)
+        manager = capacity(graph, meter)
+        assert await reclaim(manager, PLAN, unused=lambda _: True) == ["image:" + base.name]
+        recorded = marker.read_bytes()
+        with patch.object(store, "_btrfs", interrupt), pytest.raises(PodmanError, match="injected"):
+            await reclaim(manager, PLAN, unused=lambda _: True)
+        state = prop.read_text().strip()
+        assert marker.read_bytes() == recorded
+        if fault == "reference":
+            (tmp_path / "in-use-a").touch()
+        with (graph.locks / f"{base.name}.pin").open("ab") as pin:
+            if fault == "pin":
+                fcntl.flock(pin, fcntl.LOCK_SH)
+            removed = await reclaim(manager, PLAN, unused=lambda _: fault != "owner")
+        try:
+            async with manager.reserve(PLAN):
+                result = "admitted"
+        except Paused as error:
+            result = str(error)
+        assert [(p / "data").read_bytes() for p in protected] == before
+        print(
+            fault,
+            "after error",
+            state,
+            "retry",
+            len(removed),
+            "marker",
+            marker.exists(),
+            result,
+            "protected=5",
+        )
+        if fault in ("delete", "before"):
+            assert result == "admitted" and removed == ["base:" + base.name]
+            assert not any(p.exists() for p in (base, sidecar, marker))
+        else:
+            assert removed == [] and result == "store data 59 < 60"
+            assert base.exists() and sidecar.exists() and marker.read_bytes() == recorded
+        changed = fault in ("replace", "identity", "sidecar")
+        assert state == ("ro=false" if changed else "ro=true")
+
+    asyncio.run(scenario())
