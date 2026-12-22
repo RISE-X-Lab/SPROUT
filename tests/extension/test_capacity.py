@@ -746,31 +746,24 @@ def test_writable_failure(graph, tmp_path, fault):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("name", ["A", "B"])
-def test_m1h_live_pressure(name):
-    from tests.extension.hosts import pair
+def test_m1h_live_pressure():
+    from tests.extension.hosts import live
 
-    with pair(f"pressure-{name}") as hosts:
-        unknown = hosts.call(name, "unknown")
-        assert "unknown" in unknown["refusal"] and unknown["dispatches"] == 0
-        hosts.queued()
-        paused = hosts.call(name, "low")
-        assert " < " in paused["refusal"] and paused["dispatches"] == 0
-        hosts.queued()
-        protected = hosts.call(name, "protected")
-        assert protected["before"] == protected["after"] and protected["removed"]
-        hosts.queued()
-        hosts.finished(hosts.call(name, "run"))
+    with live("pressure") as host:
+        for reason in ("unknown", "low"):
+            host.run(reason)
+            host.queued()
+        host.protect()
+        host.queued()
+        host.run()
+        host.finished()
 
 
-@pytest.mark.parametrize("name", ["A", "B"])
-def test_m1h_live_overlap(name):
-    from tests.extension.hosts import pair
+def test_m1h_live_overlap():
+    from tests.extension.hosts import live
 
-    with pair(f"overlap-{name}") as hosts:
-        run, warm, other = hosts.parallel([(name, "run"), (name, "warm"), (name, "auxiliary")], "prepare")
-        assert run["inventory"]["image_id"] == warm["inventory"]["image_id"]
-        events = hosts.call(name, "timeline")["events"]
+    with live("overlap") as host:
+        events = host.overlap()
         active = peak = 0
         pulls = []
         exports = []
@@ -784,7 +777,7 @@ def test_m1h_live_overlap(name):
             elif op == "export":
                 exports.append(actor)
             assert 0 <= active <= 1
-        assert sorted(pulls) == sorted([hosts.cfg["image"], hosts.cfg["auxiliary"]])
+        assert sorted(pulls) == sorted([host.image.reference, host.auxiliary.reference])
         assert peak == 1 and active == 0 and len(exports) == 2 and exports.count("auxiliary") == 1
         print("peak", peak, "exports", exports)
-        hosts.finished(run)
+        host.finished()

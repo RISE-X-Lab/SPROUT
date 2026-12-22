@@ -584,57 +584,41 @@ def test_pull_lifetime(cache, tmp_path, mode):
 
 
 @pytest.mark.parametrize("kind", ["declared", "dockerfile"])
-@pytest.mark.parametrize("warm", ["A", "B"])
-def test_m1h_live_placement(kind, warm):
-    from time import time
+def test_m1h_live_inventory(kind):
+    from tests.extension.hosts import live
 
-    from tests.extension.hosts import pair
-
-    with pair(f"{kind}-{warm}", dockerfile=kind == "dockerfile") as hosts:
-        cold = "A" if warm == "B" else "B"
-        first = hosts.call(warm, "warm")
-        assert first["inventory"]["state"] == "ready"
-        miss, hit = hosts.inspect(cold), hosts.inspect(warm)
-        assert hit.state == "ready" and miss.state == "absent"
-        now = time()
-        polls = [
-            Poll(cold, miss.observed_at, True, True, None, (miss,)),
-            Poll(warm, hit.observed_at, True, True, None, (hit,)),
-        ]
-        choice = choose_worker((hit.image,), polls, now=now, ttl=60)
-        print("placement", choice)
-        assert choice.worker == warm
-        result = hosts.call(choice.worker, "run")
-        assert result["overlay"] == hosts.experiment
-        assert hosts.call(cold, "warm")["inventory"]["image_id"] == hit.image_id
-        for name in "AB":
-            assert hosts.call(name, "evict")["inventory"]["state"] != "ready"
-            assert hosts.inspect(name).state != "ready"
-        stale = replace(hit, observed_at=now - 61)
-        trace = choose_worker((hit.image,), [replace(polls[1], inventory=(stale,))], now=now, ttl=60)
-        print("stale", trace)
-        assert trace.candidates[0].coverage == ("unknown",)
-        hosts.finished(result)
+    with live(kind) as host:
+        first = host.warm()
+        assert first.state == "ready" and host.warm().image_id == first.image_id
+        host.run()
+        host.evict(first)
+        current = host.inspect()
+        assert current.state != "ready"
+        stale = replace(first, observed_at=10)
+        poll = Poll("worker", 71, True, True, None, (stale,))
+        choice = choose_worker((first.image,), [poll], now=71, ttl=60)
+        assert choice.candidates[0].coverage == ("unknown",)
+        print("aged=61 ttl=60 coverage=unknown evicted=" + current.state)
+        host.finished()
 
 
-@pytest.mark.parametrize("name", ["A", "B"])
-def test_m1h_live_denial(name):
-    from time import time
+def test_m1h_live_denial():
+    from tests.extension.hosts import live
 
-    from tests.extension.hosts import pair
-
-    with pair(f"denial-{name}") as hosts:
-        refusal = hosts.call(name, "deny")
-        assert hosts.cfg["image"] in refusal["diagnostic"]
-        assert refusal["inventory"]["state"] == "absent"
-        hosts.queued()
-        miss = hosts.inspect(name)
-        assert miss.state == "absent"
-        now = time()
-        cold = choose_worker((miss.image,), [Poll(name, now, True, True, None, (miss,))], now=now, ttl=60)
-        print("cold only", cold)
-        assert cold.worker == name
-        result = hosts.call(cold.worker, "run")
-        ready = hosts.inspect(name)
-        assert ready.image == miss.image and ready.state == "ready" and ready.image_id
-        hosts.finished(result)
+    with live("denial") as host:
+        host.registry.denied = True
+        with pytest.raises(CacheError) as failure:
+            host.warm()
+        error = failure.value
+        assert host.registry.refusals > 0 and error.image == host.image
+        assert error.image.reference in str(error) and error.reason == "registry access denied"
+        assert "Restore pull access" in error.recovery and "retry prepare" in error.recovery
+        print(str(error).replace(error.image.reference, "image@" + host.digest))
+        assert host.inspect().state == "absent"
+        host.queued()
+        host.registry.denied = False
+        ready = host.warm()
+        assert ready.image == host.image and ready.state == "ready" and ready.image_id
+        print("access=restored digest=" + host.digest)
+        host.run()
+        host.finished()

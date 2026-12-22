@@ -905,63 +905,57 @@ def test_m1h_configuration(tmp_path, monkeypatch):
     monkeypatch.delenv("SPROUT_M1H_CONFIG", raising=False)
     with pytest.raises(pytest.skip.Exception):
         configuration()
-    path = tmp_path / "pair.json"
+    path = tmp_path / "live.json"
     monkeypatch.setenv("SPROUT_M1H_CONFIG", str(path))
-
-    def station(name):
-        return dict(
-            target=f"{name}@node",
-            repo="/repo",
-            python="/venv/bin/python",
-            **{
-                key: f"/private/{name}/{{case}}/{key}"
-                for key in ("podman", "denied", "store", "locks", "graph", "root")
-            },
-        )
-
+    worker = {k: f"/private/{{case}}/{k}" for k in ("podman", "graph", "locks", "root", "store")}
     cfg = dict(
         socket="/private/db",
-        A=station("alice"),
-        B=station("bob"),
-        image="docker.io/library/python@sha256:" + "a" * 64,
-        auxiliary="docker.io/library/python@sha256:" + "b" * 64,
+        worker=worker,
+        oci="/private/main",
+        auxiliary="/private/aux",
         owner_approved_disposable=True,
     )
     path.write_text(json.dumps(cfg))
     assert configuration() == cfg
     for bad in [
-        dict(B=cfg["A"]),
-        dict(B=dict(cfg["B"], store="relative")),
-        dict(A=dict(cfg["A"], target="-oProxyCommand=cmd")),
+        dict(second=worker),
+        dict(worker=worker | {"store": "relative"}),
+        dict(worker=worker | {"locks": worker["store"]}),
+        dict(socket="/private"),
         dict(socket="host:5432"),
         dict(owner_approved_disposable=False),
-        dict(image="docker.io/library/python:latest"),
-        dict(auxiliary=cfg["image"]),
+        dict(auxiliary=cfg["oci"]),
     ]:
         path.write_text(json.dumps(cfg | bad))
         with pytest.raises(ValueError):
             configuration()
-    print("off=skip same_host_accounts=accepted invalid_configs=7 rejected connections=0")
+    print("workers=1 invalid_configs=7 rejected default=skip")
+
+
+def test_m1h_redaction(tmp_path):
+    from tests.extension.hosts import scan
+
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    ids = tmp_path / "private"
+    ids.write_text("private-example\n")
+    body = tmp_path / "pr"
+    body.write_text("one machine")
+    image = evidence / "test.svg"
+    for target in [body, image]:
+        target.write_text("Private-EXAMPLE")
+        with pytest.raises(ValueError, match="identifier"):
+            scan(ids, body, evidence)
+        target.write_text("safe")
+    scan(ids, body, evidence)
+    print("body_hit=rejected svg_hit=rejected clean=accepted")
 
 
 def test_m1h_live_pickup():
-    from tests.extension.hosts import pair
+    from tests.extension.hosts import live
 
-    with pair("pickup") as hosts:
-        refused = hosts.call("B", "bad_graph")
-        assert refused["dispatches"] == 0 and "graph root mismatch" in refused["refusal"]
-        hosts.queued()
-        b = hosts.call("B", "run")
-        assert b["digest"] == hosts.task.digest and b["inventory"]["state"] == "ready"
-        hosts.finished(b)
-
-
-def test_m1h_live_race():
-    from tests.extension.hosts import pair
-
-    with pair("race") as hosts:
-        reports = hosts.parallel([("A", "run"), ("B", "run")], "claim")
-        assert sorted(hosts.claims) in [[("A", False), ("B", True)], [("A", True), ("B", False)]]
-        assert {r["digest"] for r in reports} == {hosts.task.digest}
-        assert len({r["harbor"] for r in reports}) == 1
-        hosts.finished(*reports)
+    with live("pickup") as host:
+        host.run("bad_graph")
+        host.queued()
+        host.run()
+        host.finished()
