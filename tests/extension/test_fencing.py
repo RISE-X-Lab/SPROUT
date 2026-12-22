@@ -423,3 +423,88 @@ def test_monitor(exp, tmp_path, monkeypatch):
     assert run.complete(exp.api, exp.token, worker.Evidence("completed", {"reward": 0})) == "unsuccessful"
     assert exp.api.counts(exp.lab.reader, "study") == {"unsuccessful": 1}
     print("short heartbeat loop renewed, clean group exit, unsuccessful=1 infrastructure=0")
+
+
+@pytest.mark.parametrize("cleanup", ["confirmed", "uncertain"])
+@pytest.mark.parametrize("order", ["stop", "accept", "interrupted"])
+def test_cutoff(store, tmp_path, monkeypatch, order, cleanup):
+    """Hold an already reserved forward on either side of HTTPX transport acceptance."""
+    from threading import Event
+
+    import httpx
+
+    study = Study(store)
+    study.leases = api = worker.Recovery(
+        study.service, lambda *_: True, study.book, lambda _: units(), parent=lambda *_: None
+    )
+    sent = time.monotonic()
+    lease = study.claim()
+    grant = api.claim(study.worker, "study", lease.task, "root")
+    command = [sys.executable, "-c", "import pathlib,time; pathlib.Path('running').touch(); time.sleep(30)"]
+    run = worker.Isolation(
+        grant, sent, tmp_path, command, ["/bin/true" if cleanup == "confirmed" else "/bin/false"]
+    )
+    paused, resume = Event(), Event()
+    original = httpx.Client.send
+
+    def delay(client, request, *args, **kwargs):
+        if client is not script.client and order == "stop":
+            paused.set()
+            assert resume.wait(10)
+        return original(client, request, *args, **kwargs)
+
+    def receive(request):
+        if order != "stop":
+            paused.set()
+            assert resume.wait(10)
+        if order == "interrupted":
+            script.calls.append(request.headers["X-Client-Request-Id"])
+            raise RuntimeError("no provider receipt")
+        return script.receive(request)
+
+    try:
+        wait_file(run.path / "running")
+        study.leases = run.dispatch(api)
+        script = Script(study)
+        script.replies.append({"cost_usd": "0.07"})
+        monkeypatch.setattr(httpx.Client, "send", delay)
+        script.meter._transport = httpx.MockTransport(receive)
+        with (
+            script.client,
+            script.meter.gateway(study.worker, lease) as script.route,
+            ThreadPoolExecutor(2) as pool,
+        ):
+            response = pool.submit(script.send)
+            try:
+                assert paused.wait(5) and run.allowed()
+                (reserved,) = study.book.entries(lease.attempt)
+                assert reserved.pending == reserved.reserved == D(".20")
+                stopped = pool.submit(run.stop).result(5)
+                assert stopped["confirmed"] == (cleanup == "confirmed")
+                assert not run.allowed() and not response.done()
+            finally:
+                resume.set()
+            status = response.result(5).status_code
+        (row,) = study.book.entries(lease.attempt)
+        assert row.call_id == reserved.call_id
+        balance = study.book.balance()
+        source = row.receipt.source if row.receipt else "none"
+        print(f"first={order} cleanup={cleanup} reserved=0.20 stop_before_response=True")
+        print(
+            f"HTTP={status} forwards={len(script.calls)} confirmed={balance.confirmed:f} "
+            f"pending={balance.pending:f} receipt={source} same_id=True"
+        )
+        if order == "stop":
+            assert status == 403 and not script.calls and source == "unsent"
+            assert row.actual == row.pending == balance.pending == balance.confirmed == 0
+            assert balance.available == 1
+        else:
+            assert script.calls == [reserved.call_id]
+            if order == "accept":
+                assert status == 200 and source == "provider"
+                assert row.actual == balance.confirmed == D(".07") and balance.pending == 0
+            else:
+                assert status == 503 and row.receipt is None and row.actual is None
+                assert balance.confirmed == 0 and row.pending == balance.pending == D(".20")
+    finally:
+        run.stop()
