@@ -4,7 +4,7 @@
 
 A researcher who loses a checkpoint can now read the original result, see the failed checks and choose what happens to each dependent branch. Use `Parents.describe()` for the report and `Parents.resolve()` for the decision.
 
-[First review](https://github.com/RISE-X-Lab/SPROUT/pull/37#issuecomment-7945929188) found that a staged rename could trigger permanent loss, a sibling could miss a deletion and interrupted cleanup could leave a stale release. The adapter now checks the original directory through an open handle, retires affected releases before cleanup and records confirmed loss against the parent input. Restoring a staged directory allows fresh proof. A missing input or interrupted cleanup leaves an itemized report before any attempt to use the parent.
+Previously, removing a trial through step 1 could leave step 2 marked as released even though both steps needed the same directory. `Parents.witness_deletion()` now locks the registered inputs of the sealed attempt in step order. It retires their releases before trial cleanup. After completed removal, every affected branch, including a later arrival, sees `deleted trial`. If cleanup is interrupted, existing branches wait with specific issues. Removing only one snapshot leaves other steps usable.
 
 Cancel for free, choose a verified alternate result and step, or authorize a fresh root with an explicit budget. One decision wins per branch. Repeating it returns the same receipt. The old lineage remains readable even after the trial directory disappears.
 
@@ -12,12 +12,12 @@ This is a Python adapter tested on one machine with one worker. The root receipt
 
 [ADR-0019 UC-4 / C5](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md) · [ADR-0021 D3](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) · [ADR-0023](https://github.com/RISE-X-Lab/SPROUT/blob/e9f3725277834cfe821daa281c03494eafd279c0/docs/decisions/0023-one-machine-validation.md)
 
-![Staging, interruption and verified deletion](context.svg)
+![Trial removal, interruption and snapshot removal](context.svg)
 
 ## Invariants
 
 1. A matching display name grants no authority. Check enrollment, session, store and filesystem.
-2. Silence and failed inspection leave work blocked. Confirmed loss opens a separate choice for each dependent, including later arrivals.
+2. Trial cleanup covers every registered step. Snapshot cleanup covers only its own step. Silence and failed inspection leave work blocked. Confirmed loss opens a separate choice for each dependent, including later arrivals.
 3. Keep the original parent immutable. Validate a replacement under the local pin and require fresh proof before use.
 4. Lock the branch and store one receipt with the authenticated submitter. Reject conflicting choices.
 5. A root requires a finite positive decimal budget. It inherits no snapshot and has no claim authority.
@@ -26,54 +26,42 @@ This is a Python adapter tested on one machine with one worker. The root receipt
 
 ## Quick Demo
 
-Run from the SPROUT root on unprivileged Linux with Python 3.12, PostgreSQL server tools on PATH, `.[harbor,dev]` and `sprout_ext/requirements.txt` installed. Each command starts a private Unix-socket cluster and uses temporary shell task inputs. First stage a trial directory under a different name. Restore it and prove the original branch again.
+From the SPROUT root use unprivileged Linux, Python 3.13, PostgreSQL server tools on PATH and a local filesystem with hard links and advisory locks. Install `.[harbor,dev]` and `sprout_ext/requirements.txt`. Each command creates a private Unix-socket cluster and disposable files.
+
+First release two steps from the same sealed trial, remove the trial and add a late step 2 branch.
 
 ```bash
-python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_staging[trial]'
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_trial_steps[trial]'
 echo "exit=$?"
 ```
 
 ```text
-trial same inode waiting_for_parent None reproof True  <-- new: no permanent loss after a rename
-history=5 calls=0 charges=0 leases=0
+trial step1 needs_choice step2 needs_choice late needs_choice unrelated released calls=0 charges=0 leases=0
+reason=deleted trial decisions=cancel,replace,root  <-- new: three branches can decide independently
+historical_records=2 calls=0 charges=0 leases=0
 .
 1 passed in 1.03s
 exit=0
 ```
 
-Now remove a snapshot shared by two branches. Add one more dependent after the loss and choose independently for all three.
+Repeat with a fresh trial and remove only snapshot 1.
 
 ```bash
-python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_shared_loss[snapshot]'
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_trial_steps[snapshot]'
 echo "exit=$?"
 ```
 
 ```text
-snapshot needs_choice needs_choice deleted snapshot calls=0 charges=0 leases=0  <-- new: both current branches see the loss
-late=needs_choice decisions=cancel,replace,root unrelated=released calls=0 charges=0 leases=0
+snapshot step1 needs_choice step2 released late waiting_for_parent unrelated released calls=0 charges=0 leases=0
+historical_records=2 calls=0 charges=0 leases=0  <-- new: step 2 stays released and the late branch can prove
 .
-1 passed in 1.03s
+1 passed in 1.01s
 exit=0
 ```
 
-Finally interrupt cleanup after removing the snapshot. Read the issues before attempting to pin the parent for use.
+The `<-- new:` comments are annotations. `late` is the new step 2 branch before proof. `historical_records` counts previously uploaded scripted calls. Calls and charges measure new simulated dispatches after real claim attempts. The independent control records one scripted call on an eligible task. No money changes hands.
 
-```bash
-python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_failure[interrupted-snapshot]'
-echo "exit=$?"
-```
-
-```text
-snapshot interrupted waiting_for_parent ('missing snapshot', 'snapshot cleanup interrupted') None  <-- new: release already retired
-before pin both waiting, separate confirmation accepted calls=0 charges=0 leases=0
-.
-1 passed in 1.00s
-exit=0
-```
-
-The `<-- new:` notes are annotations. History counts uploaded journal events. The two state names after the item label describe the two original branches. Calls and charges come from a scripted dispatcher that tries to claim the affected work. The independent control records one simulated call on an eligible root. No money changes hands.
-
-![Original and alternate result inputs](input.svg)
+![Shared files, distinct snapshots and surviving handles](input.svg)
 
 ## Integration
 
@@ -100,6 +88,10 @@ Use the ID from `Parents.record()` for the chosen sealed result and step. For ca
 
 After restoration use the current version from `describe()` for fresh proof. If loss is permanent, the submitter can use `confirm_loss()` instead. The Run Store serializes loss and new dependencies on the same input. Confirmed loss excludes the input from replacement. Existing decisions remain final.
 
+## Known limitation (F5)
+
+When the trusted owner completes cleanup and the original directory is removed, the system records `needs_choice` with reason `deleted trial` even if an external process keeps a directory handle open or retains hard links to the files. The managed directory can disappear while its contents remain recoverable elsewhere. The hard-link example creates the links **after** entry checks. Links already present on protected files at entry fail the existing inspection. These observations document a limitation. They provide no guarantee of erasure or detection of surviving copies.
+
 The lock assumes cooperating writers. There is no filesystem watcher. External changes become visible on inspection. Filesystems that cannot show zero links require separate confirmation. The checks establish removal of the managed directory, without making claims about backups.
 
 The original attempt and run identify the stream for [History.read and History.export](../../../../sprout_ext/history.py). The last failed inspection is available on the report. Successful proof clears those issues. A new run cannot guarantee the old snapshot.
@@ -108,6 +100,8 @@ The original attempt and run identify the stream for [History.read and History.e
 
 [Reproduce](verification.md#reproduce) · [Individual transcripts](transcripts.txt) · [Red and green checks](checks.md)
 
+- [F4 trial removal](verification.md#f4-trial-removal) · [F4 interrupted trial](verification.md#f4-interrupted-trial) · [F4 single snapshot](verification.md#f4-single-snapshot)
+- [F5 open directory](verification.md#f5-open-directory) · [F5 retained files](verification.md#f5-retained-files)
 - [Snapshot deletion](verification.md#snapshot-deletion) · [Trial deletion](verification.md#trial-deletion) · [Absence and confirmation](verification.md#absence-and-confirmation)
 - [Enrollment mismatch](verification.md#enrollment-mismatch) · [Unproven loss](verification.md#unproven-loss) · [Cancel](verification.md#cancel)
 - [Alternate parent](verification.md#alternate-parent) · [Funded root request](verification.md#funded-root-request) · [Alternate refusals](verification.md#alternate-refusals)
@@ -121,5 +115,5 @@ The original attempt and run identify the stream for [History.read and History.e
 ## Progress
 
 - [x] Verify missing inputs, identity refusals and retained history.
-- [x] Exercise each choice, retries, concurrent submissions and the scripted counter in 27 isolated cases.
+- [x] Exercise each choice, retries, concurrent submissions and the scripted counter across 32 isolated cases, including two observations of the F5 limitation.
 - [ ] Connect authorized requests to funding in M2f. Collect live fault evidence in M2g.

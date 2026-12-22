@@ -1,155 +1,155 @@
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_deletion[snapshot]'
 deleted snapshot needs_choice history=5 step=1 calls=0 charges=0 leases=0
 .
-1 passed in 1.00s
+1 passed in 0.97s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_deletion[trial]'
 deleted trial needs_choice history=5 step=1 calls=0 charges=0 leases=0
 .
-1 passed in 0.99s
+1 passed in 0.96s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_absence
 missing=config,snapshot,sidecar waiting_for_parent calls=0 charges=0 leases=0
 submitter confirmed permanent loss needs_choice history=5 calls=0 charges=0 leases=0
 .
-1 passed in 1.04s
+1 passed in 0.99s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_identity
 same display label: installation mismatch denied; store id, filesystem rejected calls=0 charges=0 leases=0
 .
-1 passed in 0.99s
+1 passed in 0.95s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_unproven
 unchanged=denied missing=trial path waiting_for_parent calls=0 charges=0 leases=0
 .
-1 passed in 0.98s
+1 passed in 0.96s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_resolve[cancel]'
 before needs_choice history=5 step=1 calls=0 charges=0 leases=0
 after cancel step None budget None actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
 .
-1 passed in 1.04s
+1 passed in 0.99s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_resolve[replace]'
 before needs_choice history=5 step=1 calls=0 charges=0 leases=0
 after replace step 2 budget None actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
 .
-1 passed in 1.07s
+1 passed in 0.98s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_resolve[root]'
 before needs_choice history=5 step=1 calls=0 charges=0 leases=0
 after root step None budget 12.3401 actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
 .
-1 passed in 1.03s
+1 passed in 0.96s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_alternate_checks
 invalid step, original, absent, writable, missing sidecar rejected receipts=0 calls=0 charges=0 leases=0
 .
-1 passed in 1.07s
+1 passed in 0.98s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_gate
 invalid budget, mixed choices, stale version, wrong role and stale session denied calls=0 charges=0 leases=0
 .
-1 passed in 1.05s
+1 passed in 0.97s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_once[cancel]'
 before calls=0 charges=0 leases=0
 cancel requests=3 receipts=1 after calls=0 charges=0 leases=0
 .
-1 passed in 0.98s
+1 passed in 0.96s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_once[replace]'
 before calls=0 charges=0 leases=0
 replace requests=3 receipts=1 after calls=0 charges=0 leases=0
 .
-1 passed in 1.05s
+1 passed in 0.98s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_once[root]'
 before calls=0 charges=0 leases=0
 root requests=3 receipts=1 after calls=0 charges=0 leases=0
 .
-1 passed in 1.07s
+1 passed in 0.97s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_once[mixed]'
 before calls=0 charges=0 leases=0
 mixed requests=3 receipts=1 after calls=0 charges=0 leases=0
 .
-1 passed in 1.06s
+1 passed in 0.97s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_session_race
 premature choice denied session changed during proof receipts=0 calls=0 charges=0 leases=0
 .
-1 passed in 1.03s
+1 passed in 0.97s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_control
 blocked calls=0 charges=0 leases=0
 independent control calls=1 scripted units=0.25
 .
-1 passed in 0.98s
+1 passed in 0.95s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_staging[trial]'
 trial same inode waiting_for_parent None reproof True
 history=5 calls=0 charges=0 leases=0
 .
-1 passed in 1.03s
+1 passed in 0.98s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_staging[snapshot]'
 snapshot same inode waiting_for_parent None reproof True
 history=5 calls=0 charges=0 leases=0
 .
-1 passed in 1.00s
+1 passed in 0.97s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_shared_loss[snapshot]'
 snapshot needs_choice needs_choice deleted snapshot calls=0 charges=0 leases=0
 late=needs_choice decisions=cancel,replace,root unrelated=released calls=0 charges=0 leases=0
 .
-1 passed in 1.03s
+1 passed in 0.99s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_shared_loss[trial]'
 trial needs_choice needs_choice deleted trial calls=0 charges=0 leases=0
 late=needs_choice decisions=cancel,replace,root unrelated=released calls=0 charges=0 leases=0
 .
-1 passed in 1.04s
+1 passed in 1.01s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_shared_loss[confirmation]'
 confirmation needs_choice needs_choice permanent loss confirmed calls=0 charges=0 leases=0
 late=needs_choice decisions=cancel,replace,root unrelated=released calls=0 charges=0 leases=0
 .
-1 passed in 1.05s
+1 passed in 1.01s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_failure[interrupted-snapshot]'
 snapshot interrupted waiting_for_parent ('missing snapshot', 'snapshot cleanup interrupted') None
 before pin both waiting, separate confirmation accepted calls=0 charges=0 leases=0
 .
-1 passed in 1.00s
+1 passed in 0.96s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_failure[interrupted-trial]'
 trial interrupted waiting_for_parent ('trial path', 'trial cleanup interrupted') None
 before pin both waiting, separate confirmation accepted calls=0 charges=0 leases=0
 .
-1 passed in 0.99s
+1 passed in 0.98s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_failure[missing-snapshot]'
@@ -163,17 +163,54 @@ python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_fa
 trial missing waiting_for_parent ('trial path',) None
 before pin both waiting, separate confirmation accepted calls=0 charges=0 leases=0
 .
-1 passed in 1.09s
+1 passed in 0.98s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_loss_restart
 database restarted receipt=unchanged decisions=1 late=needs_choice
 .
-1 passed in 1.54s
+1 passed in 1.38s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_lost_alternate
 confirmed lost alternate denied receipts=0 calls=0 charges=0 leases=0
 .
-1 passed in 1.04s
+1 passed in 0.97s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_trial_steps[trial]'
+trial step1 needs_choice step2 needs_choice late needs_choice unrelated released calls=0 charges=0 leases=0
+reason=deleted trial decisions=cancel,replace,root
+historical_records=2 calls=0 charges=0 leases=0
+.
+1 passed in 1.03s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_trial_steps[interrupted]'
+interrupted step1 waiting_for_parent step2 waiting_for_parent late waiting_for_parent unrelated released calls=0 charges=0 leases=0
+before use step1 and step2 report trial path, no loss reason
+historical_records=2 calls=0 charges=0 leases=0
+.
+1 passed in 1.00s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_trial_steps[snapshot]'
+snapshot step1 needs_choice step2 released late waiting_for_parent unrelated released calls=0 charges=0 leases=0
+historical_records=2 calls=0 charges=0 leases=0
+.
+1 passed in 1.01s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_external_survivor[open]'
+external directory handle remains open, links=0
+known limitation needs_choice deleted trial calls=0 charges=0 leases=0
+.
+1 passed in 0.96s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_external_survivor[hardlinks]'
+external hard links restored verified input
+known limitation needs_choice deleted trial calls=0 charges=0 leases=0
+.
+1 passed in 0.98s
 exit=0

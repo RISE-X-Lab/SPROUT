@@ -1,36 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>One shared loss, separate decisions</title><desc>The fixture removes the snapshot. Two current dependents and a later one read the same reason.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>One trial loss leads to three separate decisions</title><desc>PostgreSQL locks the registered inputs in step order. Each branch keeps its own decision receipt.</desc>
 <rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
 <text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-4    •    C5      /      M2e       02</text>
-<text x="32" y="73" fill="white" font-size="33" font-weight="700">One shared loss, separate decisions</text>
-<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">The fixture removes the snapshot. Two current dependents and a later one read the same reason.</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">One trial loss leads to three separate decisions</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">PostgreSQL locks the registered inputs in step order. Each branch keeps its own decision receipt.</text>
 <rect x="32" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="49" y="189" fill="#00665f" font-size="22" font-weight="700">PostgreSQL input</text>
-<text x="49" y="223" fill="#122c43" font-size="19" font-weight="400">Original result · step 1</text>
-<text x="49" y="251" fill="#122c43" font-size="19" font-weight="400">Reason: deleted snapshot</text>
+<text x="49" y="189" fill="#00665f" font-size="22" font-weight="700">Sealed attempt</text>
+<text x="49" y="223" fill="#122c43" font-size="19" font-weight="400">Step 1 and step 2</text>
+<text x="49" y="251" fill="#122c43" font-size="19" font-weight="400">Shared trial directory</text>
 <text x="357" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="398" y="155" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
-<text x="415" y="189" fill="#2750a0" font-size="22" font-weight="700">Three dependents</text>
-<text x="415" y="223" fill="#122c43" font-size="19" font-weight="400">Waiting · released · later</text>
-<text x="415" y="251" fill="#122c43" font-size="19" font-weight="400">All need a choice</text>
+<text x="415" y="189" fill="#2750a0" font-size="22" font-weight="700">Loss recorded</text>
+<text x="415" y="223" fill="#122c43" font-size="19" font-weight="400">Both inputs lose the trial</text>
+<text x="415" y="251" fill="#122c43" font-size="19" font-weight="400">Late arrivals inherit loss</text>
 <text x="723" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="764" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="781" y="189" fill="#00665f" font-size="22" font-weight="700">Separate receipts</text>
-<text x="781" y="223" fill="#122c43" font-size="19" font-weight="400">Cancel · use step 2</text>
-<text x="781" y="251" fill="#122c43" font-size="19" font-weight="400">Authorize root · budget 3</text>
-<text x="32" y="316" fill="#486178" font-size="21" font-weight="700">Read the original after all three decisions</text>
+<text x="781" y="189" fill="#00665f" font-size="22" font-weight="700">Three receipts</text>
+<text x="781" y="223" fill="#122c43" font-size="19" font-weight="400">Cancel · replace</text>
+<text x="781" y="251" fill="#122c43" font-size="19" font-weight="400">Authorize root · budget 5</text>
+<text x="32" y="316" fill="#486178" font-size="21" font-weight="700">What the researcher can still read</text>
 <rect x="32" y="330" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="49" y="364" fill="#00665f" font-size="22" font-weight="700">Run Store</text>
-<text x="49" y="398" fill="#122c43" font-size="19" font-weight="400">5 original events</text>
-<text x="49" y="426" fill="#122c43" font-size="19" font-weight="400">Sealed attempt and run</text>
+<text x="49" y="364" fill="#00665f" font-size="22" font-weight="700">PostgreSQL</text>
+<text x="49" y="398" fill="#122c43" font-size="19" font-weight="400">7 uploaded events</text>
+<text x="49" y="426" fill="#122c43" font-size="19" font-weight="400">Original attempt and run</text>
 <text x="357" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="398" y="330" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
 <text x="415" y="364" fill="#2750a0" font-size="22" font-weight="700">History export</text>
-<text x="415" y="398" fill="#122c43" font-size="19" font-weight="400">1 scripted call record</text>
-<text x="415" y="426" fill="#122c43" font-size="19" font-weight="400">Original lineage</text>
+<text x="415" y="398" fill="#122c43" font-size="19" font-weight="400">2 scripted call records</text>
+<text x="415" y="426" fill="#122c43" font-size="19" font-weight="400">Both steps preserved</text>
 <text x="723" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="764" y="330" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
-<text x="781" y="364" fill="#8a440b" font-size="22" font-weight="700">Future integration</text>
-<text x="781" y="398" fill="#122c43" font-size="19" font-weight="400">Fund and run new work</text>
+<text x="781" y="364" fill="#8a440b" font-size="22" font-weight="700">Future work</text>
+<text x="781" y="398" fill="#122c43" font-size="19" font-weight="400">Fund and run new tasks</text>
 <text x="781" y="426" fill="#122c43" font-size="19" font-weight="400">Deliver to training</text>
-<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">The unrelated branch stays released. The three decisions add zero calls, charges or leases.</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">A decision cannot start paid work here. The two exported calls precede the cleanup.</text>
 </svg>

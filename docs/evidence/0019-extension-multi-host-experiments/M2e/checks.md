@@ -2,6 +2,55 @@
 
 Run these selections from the root using the [private environment](verification.md#reproduce). The excerpts omit paths and stack traces. Counts overlap. The PR records complete checks on the final revision.
 
+## Third round
+
+[Second review](https://github.com/RISE-X-Lab/SPROUT/pull/37#issuecomment-7947315579) found the cross-step failure on [97b79ab](https://github.com/RISE-X-Lab/SPROUT/commit/97b79ab82a101786730c1dced5051eb993c8dd7a). A parent input is keyed by attempt and step, while the trial is shared by the whole attempt. Both cleanup queries selected only the initiating input.
+
+[425c3c2](https://github.com/RISE-X-Lab/SPROUT/commit/425c3c26aaaca08f2e5e6f7b69943fd91a11c292) added the two-step fixture and external-process observations. Run this selection on both revisions.
+
+```bash
+python3 -m pytest -q -s tests/extension/test_missing_parent.py -k 'trial_steps or external_survivor'
+echo "exit=$?"
+```
+
+Red excerpts show the stale step 2 release. The snapshot control and two observations of surviving resources already matched the agreed behavior.
+
+```text
+trial step1 needs_choice step2 released late waiting_for_parent unrelated released calls=0 charges=0 leases=0
+Finterrupted step1 waiting_for_parent step2 released late waiting_for_parent unrelated released calls=0 charges=0 leases=0
+Fsnapshot step1 needs_choice step2 released late waiting_for_parent unrelated released calls=0 charges=0 leases=0
+2 failed, 3 passed, 27 deselected in 4.39s
+exit=1
+```
+
+[5728727](https://github.com/RISE-X-Lab/SPROUT/commit/572872723ebb14407abb01e4762d4cb654b904cb) locks matching inputs by step before changing branches. Late dependencies inherit the recorded reason. Single-snapshot operations stay local to one step.
+
+```text
+trial step1 needs_choice step2 needs_choice late needs_choice unrelated released calls=0 charges=0 leases=0
+reason=deleted trial decisions=cancel,replace,root
+historical_records=2 calls=0 charges=0 leases=0
+.interrupted step1 waiting_for_parent step2 waiting_for_parent late waiting_for_parent unrelated released calls=0 charges=0 leases=0
+before use step1 and step2 report trial path, no loss reason
+historical_records=2 calls=0 charges=0 leases=0
+.snapshot step1 needs_choice step2 released late waiting_for_parent unrelated released calls=0 charges=0 leases=0
+historical_records=2 calls=0 charges=0 leases=0
+.external directory handle remains open, links=0
+known limitation needs_choice deleted trial calls=0 charges=0 leases=0
+.external hard links restored verified input
+known limitation needs_choice deleted trial calls=0 charges=0 leases=0
+.
+5 passed, 27 deselected in 4.37s
+exit=0
+```
+
+See [trial](verification.md#f4-trial-removal), [interruption](verification.md#f4-interrupted-trial) and [snapshot](verification.md#f4-single-snapshot) for independent runs.
+
+## Known limitation (F5)
+
+When the trusted owner completes cleanup and the original directory is removed, the system records `needs_choice` with reason `deleted trial` even if an external process keeps a directory handle open or retains hard links to the files. The managed directory can disappear while its contents remain recoverable elsewhere. The hard-link example creates the links **after** entry checks. Links already present on protected files at entry fail the existing inspection. These observations document a limitation. They provide no guarantee of erasure or detection of surviving copies.
+
+The review probes originally expected waiting without a reason. The accepted decision keeps the observed loss status. See [open handle](verification.md#f5-open-directory) and [hard links](verification.md#f5-retained-files) for the measured outcomes.
+
 ## First review regressions
 
 At [d8e352f](https://github.com/RISE-X-Lab/SPROUT/commit/d8e352f884b96171f714159b2e4a6ac35a54ce6c) the [reviewer](https://github.com/RISE-X-Lab/SPROUT/pull/37#issuecomment-7945929188) found three new failures. The witness checked only the former name, updated only one branch and returned on error before retiring the release. The initial pin still blocked use.
