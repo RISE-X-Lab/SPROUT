@@ -219,6 +219,7 @@ def _view(db: Connection, experiment: str, stream: Stream) -> View:
     if (
         not events
         or events[-1]["type"] != RUN_FINISHED
+        or not _name(events[-1].get("status"))
         or any(e["type"] == RUN_FINISHED for e in events[:-1])
     ):
         issues.append("terminal event")
