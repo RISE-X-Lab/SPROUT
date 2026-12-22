@@ -1,89 +1,115 @@
-# Ledger checks
+# Ledger verification record
 
 ## Local results
 
-The [initial tests](https://github.com/RISE-X-Lab/SPROUT/commit/61a0b18de892f099b9738b0d596f99145d7ffd5d) failed to import the new module. The [first implementation](https://github.com/RISE-X-Lab/SPROUT/commit/6c9bcbf065a8528a98bf7d2fee928596e19f1e79) passed 24 cases. [Three additional cases](https://github.com/RISE-X-Lab/SPROUT/commit/67a418cfcaf67c81b74c78b58ab875e1d5c31799) exposed two gaps. The [final implementation](https://github.com/RISE-X-Lab/SPROUT/commit/aea7b34532307bc58580b75d1987fdd238645454) passed all 27.
+The [reviewed build](https://github.com/RISE-X-Lab/SPROUT/commit/528f3aafb947675a4195d29dec542241f8f0cc1c) passed the original 27 tests. The [first review](https://github.com/RISE-X-Lab/SPROUT/pull/36#issuecomment-7943619870) exposed a stale decision clearing new evidence. The [test-only commit](https://github.com/RISE-X-Lab/SPROUT/commit/7a9040bc7449f737491841901d309c8cabb4a33b) reproduced the behavior. The [fix](https://github.com/RISE-X-Lab/SPROUT/commit/20d6000ad675f06ba9ac430b95046688af367465) passed all 37 cases.
 
 | Command | Passed | Failed | Errors | Skipped | Exit |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `python3 -m pytest -qs tests/extension/test_accounting.py` | 27 | 0 | 0 | 0 | 0 |
-| `python3 -m pytest -q -rA tests/extension` | 281 | 0 | 0 | 6 | 0 |
+| `python3 -m pytest -qs tests/extension/test_accounting.py` | 37 | 0 | 0 | 0 | 0 |
+| `python3 -m pytest -q tests/extension/test_claims.py` | 14 | 0 | 0 | 0 | 0 |
 | `./gate/run.sh` | 7 | 0 | 0 | 0 | 0 |
 | `python3 ops/contracts/ci_check.py --slot harbor` | 100 | 0 | 0 | 0 | 0 |
 
-The Extension total includes all 27 ledger tests and 14 existing claim tests. Six disabled live worker cases were skipped. No live validation is claimed.
+The unchanged review reproducer and seven interleaving and restart checks passed. Of eight additional review probes, seven passed unchanged. One selected the middle of three observations without a revision. That call now fails closed. Supplying the reviewed revision to that one call passed all eight with the same assertions. [Case 37](verification.md#37-earlier-high-charge) preserves the distinction.
 
-## Test sequence
+## Red and green
 
-Use the [reproduction environment](verification.md#reproduce) from the repository root. Each historical check requires its indicated revision. The first failure at `61a0b18` was a collection error. The excerpt omits local paths.
+Use the [reproduction environment](verification.md#reproduce) from the repository root at the indicated revision. Excerpts omit tracebacks. The two-connection test orders the reporter before the retry at the account lock. The restart test stops and restarts an isolated PostgreSQL cluster.
 
-```text
-python3 -m pytest -q tests/extension/test_accounting.py
-E   ModuleNotFoundError: No module named 'sprout_ext.ledger'
-!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
-1 error in 0.08s
-exit=2
-```
+### Red at 7a9040b
 
-At `67a418c` an expired, unused hold lacked a reconciliation operation. A receipt with a different provider request ID settled immediately instead of entering quarantine.
+The lost acknowledgement restored 0.18 to available funds and admitted 0.85. Both two-connection races cleared the pending amount. The restart case then failed to apply the fresh decision. The hold guard passed.
 
 ```text
-python3 -m pytest -q --tb=short tests/extension/test_accounting.py -k 'expired_hold or conflicting_identity or smaller'
-FF.                                                                      [100%]
-=================================== FAILURES ===================================
-______________________________ test_expired_hold _______________________________
-tests/extension/test_accounting.py:317: in test_expired_hold
-    assert not s.book.reconcile_unused(lease.attempt)
-               ^^^^^^^^^^^^^^^^^^^^^^^
-E   AttributeError: 'Ledger' object has no attribute 'reconcile_unused'
-__________________________ test_conflicting_identity ___________________________
-tests/extension/test_accounting.py:333: in test_conflicting_identity
-    assert s.book.settle(a, "1", wrong) == "conflict"
-E   AssertionError: assert 'settled' == 'conflict'
-E
-E     - conflict
-E     + settled
-2 failed, 1 passed, 24 deselected in 2.46s
+python3 -m pytest -qs --tb=short tests/extension/test_accounting.py -k 'lost_reply or dispute or hold_guard'
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+old replay changed=True pending=0 available=0.88 denied 0.85=False
+Famount connections=2 conflict False pending 0
+Fidentity connections=2 conflict False pending 0
+Fafter restart fresh applied False confirmed 0.12
+Fconfirmed=0.12 pending=0.180 available=0.700 frozen=False
+duplicate observation, live release and expired release preserve dispute
+4 failed, 1 passed, 27 deselected in 4.40s
 exit=1
 ```
 
-At `aea7b34` the same command passed. See [expired holds](verification.md#25-expired-hold), [provider identity](verification.md#26-provider-identity), and [smaller requests](verification.md#27-smaller-request) for the separate cases.
+Two additional API tests failed because entries exposed no revision yet.
 
 ```text
-python3 -m pytest -q --tb=short tests/extension/test_accounting.py -k 'expired_hold or conflicting_identity or smaller'
-...                                                                      [100%]
-3 passed, 24 deselected in 2.44s
+python3 -m pytest -qs --tb=short tests/extension/test_accounting.py -k 'versioned_acknowledgement or reviewed_evidence'
+E   AttributeError: 'Entry' object has no attribute 'revision'
+2 failed, 32 deselected in 1.73s
+exit=1
+```
+
+### Green at 20d6000
+
+Both forms of the two-connection retry protect 0.18. The versioned retry acknowledges the earlier decision. Neither form permits the 0.85 request. The selection also includes a three-receipt dispute with a confirmed overage.
+
+```text
+python3 -m pytest -qs --tb=short tests/extension/test_accounting.py -k 'lost_reply or dispute or hold_guard or versioned_acknowledgement or reviewed_evidence or earlier_charge'
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+old replay changed=False pending=0.180 available=0.700 denied 0.85=True
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.amount connections=2 conflict True pending 0.180 retry result False
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.identity connections=2 conflict True pending 0.180 retry result False
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.amount connections=2 conflict True pending 0.180 retry result True
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.identity connections=2 conflict True pending 0.180 retry result True
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.after restart fresh applied True confirmed 0.29
+.confirmed=0.12 pending=0.180 available=0.700 frozen=False
+duplicate observation, live release and expired release preserve dispute
+.restart revision=2 first=True replay=True pending=0.18 available=0.70
+revision=3 confirmed=0.29 pending=0 old and current acknowledgements stable
+.confirmed=0.10 pending=0.200 available=0.700 frozen=False
+confirmed=0.12 pending=0 available=0.88 frozen=False
+uncommitted revision 2 refused, revision 3 chose the earlier 0.12 receipt
+.confirmed=0.10 pending=0.55 available=0.35 frozen=False
+confirmed=0.65 pending=0 available=0 frozen=True
+revision=3 selected earlier 0.65, excess frozen, duplicate receipts=3
+.
+10 passed, 27 deselected in 8.66s
+exit=0
+```
+
+## Independent reproduction
+
+Run the original shell block in the linked review at each revision. The test reports authorizations only. No network request is sent.
+
+```text
+True 0.12 0.180 0.700
+False 0.12 0 0.88
+old decision replay True new 0.85 reservation True
+1 failed in 1.00s
+exit=1
+```
+```text
+True 0.12 0.180 0.700
+True 0.12 0.180 0.700
+old decision replay False new 0.85 reservation False
+.
+1 passed in 0.96s
 exit=0
 ```
 
 ## Regression excerpts
 
-The [manual](verification.md#reproduce) preserves each isolated command and its output. The following excerpts report the combined run and repository checks.
+The [manual](verification.md#reproduce) records each independent case. Full suite and CI totals, including live skips, appear in the PR for the published head.
 
 ```text
 python3 -m pytest -qs tests/extension/test_accounting.py
-27 passed in 21.51s
+37 passed in 30.94s
 exit=0
 
-python3 -m pytest -q -rA tests/extension
-SKIPPED [6] tests/extension/hosts.py:69: single worker disabled (SPROUT_M1H_CONFIG unset)
-281 passed, 6 skipped in 115.45s (0:01:55)
-exit=0
-
-./gate/run.sh
-gate: pass  gate/checks/comment_length.py
-gate: pass  gate/checks/doc_length.py
-gate: pass  gate/checks/docs_layout.py
-gate: pass  gate/checks/lint.py
-gate: pass  gate/checks/no_host_paths.py
-gate: pass  gate/checks/src_layout.py
-Success: no issues found in 55 source files
-gate: pass  gate/checks/type_hints.py
+python3 -m pytest -q tests/extension/test_claims.py
+14 passed in 14.31s
 exit=0
 
 python3 ops/contracts/ci_check.py --slot harbor
 100 checks, 0 failures, 0 skipped
 exit=0
 ```
-
-For the full repository regression, run `python3 -m pytest -q` from the same root. The PR records the full local and CI results for the published revision, including skips outside Extension. Model access and live worker configuration are unnecessary for the ledger cases.

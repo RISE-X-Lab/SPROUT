@@ -1,6 +1,6 @@
 # Reproduce
 
-Run from the repository root at this revision, on one machine with an unprivileged Linux user, Python 3.12 and PostgreSQL server tools. Tested with Python 3.12.3, pytest 9.2.0, Harbor 0.22.0, PostgreSQL 16.16, psycopg 3.3.10 and psycopg-pool 3.3.4. The code and tests are from [aea7b34](https://github.com/RISE-X-Lab/SPROUT/commit/aea7b34532307bc58580b75d1987fdd238645454). Later documentation does not change these inputs.
+Run from the repository root at this revision, on one machine with an unprivileged Linux user, Python 3.12 and PostgreSQL server tools. Tested with Python 3.12.3, pytest 9.2.0, Harbor 0.22.0, PostgreSQL 16.16, psycopg 3.3.10 and psycopg-pool 3.3.4. The code and tests are from [20d6000](https://github.com/RISE-X-Lab/SPROUT/commit/20d6000ad675f06ba9ac430b95046688af367465). Later documentation does not change these inputs.
 
 Use a fresh checkout and a disposable environment without provider credentials. The example uses Ubuntu 24.04 with the Python venv package, standard PostgreSQL runtime libraries and package indexes already available. Download and extract tools locally if absent. No system service or elevated privilege is needed.
 
@@ -26,6 +26,8 @@ The default fixture uses a synthetic limit of 1 USD. Counts are mutually exclusi
 
 The tests use real submission, claim, expiry and settlement transactions. The late case backdates an isolated lease and seals a different submitted task as a surrogate. It tests attribution across attempts, without selecting a winner for the same task. The concurrency case uses two connections under one authenticated worker. Forward counts refer to successful reservations, not network traffic.
 
+Cases 28–37 use an append-only sequence of observations. The revision is its length. A retry with a revision acknowledges a saved decision. Without a revision the return value only reports a new write. Cases 33 and 35 stop and restart their private PostgreSQL server. The original fixture data remains in the same database.
+
 Each output includes pytest's pass marker and elapsed time. The harness appends the exit code. Require one pass and exit 0 in every section. A skipped case supplies no evidence.
 
 ## 01 Convert once
@@ -35,7 +37,6 @@ Each output includes pytest's pass marker and elapsed time. The harness appends 
 **Expected** — Replace 0.30 by 0.80, then reserve 0.20 for another call. Replaying a grant or call adds nothing.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_conversion
 ```
@@ -45,10 +46,9 @@ confirmed=0 pending=0.800 available=0.200 frozen=False
 confirmed=0 pending=1.000 available=0 frozen=False
 hold=0.30 converted=0.80 increase=0.50 forwards=2 replay=0
 .
-1 passed in 1.03s
+1 passed in 1.06s
 exit=0
 ```
-
 **Decision** — Check the increase of 0.50, two forwards, and a final pending amount of 1.00.
 
 ## 02 Exhaustion
@@ -58,7 +58,6 @@ exit=0
 **Expected** — Keep the previous hold on failure. At the limit, reject further calls and roll back the new lease.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_exhaustion
 ```
@@ -67,10 +66,9 @@ confirmed=0 pending=0.300 available=0.700 frozen=False
 confirmed=0 pending=1.000 available=0 frozen=False
 claim rolled back, denied forwards=0 retryable=false
 .
-1 passed in 0.98s
+1 passed in 0.99s
 exit=0
 ```
-
 **Decision** — Look for 0.30 then 1.00 pending, a rolled back claim and a nonretryable refusal.
 
 ## 03 Missing output
@@ -80,7 +78,6 @@ exit=0
 **Expected** — Deny before issuing a grant.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[output]'
 ```
@@ -88,10 +85,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[output]
 confirmed=0 pending=0 available=1 frozen=False
 output blocked before grant
 .
-1 passed in 1.01s
+1 passed in 1.02s
 exit=0
 ```
-
 **Decision** — Check output blocked and a fully available dollar.
 
 ## 04 Missing input
@@ -101,7 +97,6 @@ exit=0
 **Expected** — Refuse the incomplete ceiling.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[input]'
 ```
@@ -109,10 +104,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[input]'
 confirmed=0 pending=0 available=1 frozen=False
 input blocked before grant
 .
-1 passed in 1.02s
+1 passed in 1.01s
 exit=0
 ```
-
 **Decision** — Check input blocked and zero pending.
 
 ## 05 Missing dimension
@@ -122,7 +116,6 @@ exit=0
 **Expected** — Require every priced dimension even when the maximum is zero.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[extra]'
 ```
@@ -130,10 +123,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[extra]'
 confirmed=0 pending=0 available=1 frozen=False
 extra blocked before grant
 .
-1 passed in 1.06s
+1 passed in 0.98s
 exit=0
 ```
-
 **Decision** — Check extra blocked and no attempt.
 
 ## 06 Negative count
@@ -143,7 +135,6 @@ exit=0
 **Expected** — Reject negative unit counts.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[negative]'
 ```
@@ -154,7 +145,6 @@ negative blocked before grant
 1 passed in 1.00s
 exit=0
 ```
-
 **Decision** — Check negative blocked and zero pending.
 
 ## 07 Float count
@@ -164,7 +154,6 @@ exit=0
 **Expected** — Require integer counts.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[float]'
 ```
@@ -172,10 +161,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[float]'
 confirmed=0 pending=0 available=1 frozen=False
 float blocked before grant
 .
-1 passed in 1.00s
+1 passed in 1.06s
 exit=0
 ```
-
 **Decision** — Check float blocked and no grant.
 
 ## 08 Empty ceiling
@@ -185,7 +173,6 @@ exit=0
 **Expected** — Reject an empty map.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[empty]'
 ```
@@ -193,10 +180,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[empty]'
 confirmed=0 pending=0 available=1 frozen=False
 empty blocked before grant
 .
-1 passed in 1.00s
+1 passed in 1.08s
 exit=0
 ```
-
 **Decision** — Check empty blocked and zero pending.
 
 ## 09 Nonfinite count
@@ -206,7 +192,6 @@ exit=0
 **Expected** — Reject the invalid output count.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[nan]'
 ```
@@ -214,10 +199,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[nan]'
 confirmed=0 pending=0 available=1 frozen=False
 nan blocked before grant
 .
-1 passed in 1.11s
+1 passed in 1.00s
 exit=0
 ```
-
 **Decision** — Check nan blocked and the dollar remains available.
 
 ## 10 Frozen tariff
@@ -227,7 +211,6 @@ exit=0
 **Expected** — Reject the empty tariff, refuse a rewrite of the existing tariff, and deny a claim with zero maximum output.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[tariff]'
 ```
@@ -235,10 +218,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_bounds[tariff]
 confirmed=0 pending=0 available=1 frozen=False
 tariff blocked before grant
 .
-1 passed in 1.06s
+1 passed in 0.99s
 exit=0
 ```
-
 **Decision** — Check tariff blocked. All three operations must raise Denied.
 
 ## 11 Distinct charges
@@ -248,7 +230,6 @@ exit=0
 **Expected** — Join by attempt and call. Add 0.12 + 0.13 + 0.12 once each. The second call uses four distinct dimensions.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_receipts
 ```
@@ -256,10 +237,9 @@ python3 -m pytest -q -s tests/extension/test_accounting.py::test_receipts
 confirmed=0.370 pending=0 available=0.630 frozen=False
 call 1=0.12 2=0.13 3=0.12 distinct=3 duplicates=3
 .
-1 passed in 0.99s
+1 passed in 1.04s
 exit=0
 ```
-
 **Decision** — Compare the independent sum of 0.37 to confirmed, with 0.63 available, three rows and no pending amount.
 
 ## 12 Conflict
@@ -269,7 +249,6 @@ exit=0
 **Expected** — Retain the booked 0.10 and protect 0.20. Accept only observed evidence for reconciliation.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_conflict
 ```
@@ -278,10 +257,9 @@ confirmed=0.10 pending=0.200 available=0.700 frozen=False
 confirmed=0.24 pending=0 available=0.76 frozen=False
 quarantined=1 reconciled=1 rows=1
 .
-1 passed in 1.06s
+1 passed in 1.05s
 exit=0
 ```
-
 **Decision** — After choosing 0.24, one row remains and available rises to 0.76. Replaying either observation has no effect.
 
 ## 13 Child total
@@ -291,7 +269,6 @@ exit=0
 **Expected** — Reject both submissions of a child total.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[child_total]'
 ```
@@ -299,10 +276,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[c
 confirmed=0 pending=0.300 available=0.700 frozen=False
 child_total excluded twice
 .
-1 passed in 1.05s
+1 passed in 1.07s
 exit=0
 ```
-
 **Decision** — Check child_total excluded twice with 0.30 pending.
 
 ## 14 Cumulative usage
@@ -312,7 +288,6 @@ exit=0
 **Expected** — Reject both aggregate reports.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[cumulative]'
 ```
@@ -320,10 +295,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[c
 confirmed=0 pending=0.300 available=0.700 frozen=False
 cumulative excluded twice
 .
-1 passed in 1.07s
+1 passed in 0.97s
 exit=0
 ```
-
 **Decision** — Check cumulative excluded twice and no confirmed charge.
 
 ## 15 Raw event
@@ -333,7 +307,6 @@ exit=0
 **Expected** — Exclude the event even if it carries a number.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[gateway.raw]'
 ```
@@ -341,10 +314,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[g
 confirmed=0 pending=0.300 available=0.700 frozen=False
 gateway.raw excluded twice
 .
-1 passed in 1.05s
+1 passed in 0.98s
 exit=0
 ```
-
 **Decision** — Check gateway.raw excluded twice and 0.30 pending.
 
 ## 16 Tap event
@@ -354,7 +326,6 @@ exit=0
 **Expected** — Exclude tap observations from settlement.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[tap]'
 ```
@@ -362,10 +333,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[t
 confirmed=0 pending=0.300 available=0.700 frozen=False
 tap excluded twice
 .
-1 passed in 1.05s
+1 passed in 1.04s
 exit=0
 ```
-
 **Decision** — Check tap excluded twice and zero confirmed.
 
 ## 17 Unknown zero
@@ -375,7 +345,6 @@ exit=0
 **Expected** — Reject both route estimates and retain exposure.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[route_zero]'
 ```
@@ -383,10 +352,9 @@ python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_unattributed[r
 confirmed=0 pending=0.300 available=0.700 frozen=False
 route_zero excluded twice
 .
-1 passed in 1.02s
+1 passed in 1.04s
 exit=0
 ```
-
 **Decision** — Check route_zero excluded twice and 0.30 pending.
 
 ## 18 Late usage
@@ -396,7 +364,6 @@ exit=0
 **Expected** — Keep 0.30 pending, book 0.15 on the sealed surrogate, then add 0.10 against the original attempt.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_unknown_and_late
 ```
@@ -406,10 +373,9 @@ confirmed=0.15 pending=0.300 available=0.550 frozen=False
 confirmed=0.250 pending=0 available=0.750 frozen=False
 expired pending=0.30 sealed surrogate=0.15 original late=0.10
 .
-1 passed in 1.07s
+1 passed in 1.08s
 exit=0
 ```
-
 **Decision** — Check 0.25 confirmed, 0 pending and 0.75 available. Both attempts have one call with the same call ID.
 
 ## 19 Overage
@@ -419,7 +385,6 @@ exit=0
 **Expected** — Keep all 1.25, freeze the account and refuse new dispatch and claims.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_overage
 ```
@@ -427,10 +392,9 @@ python3 -m pytest -q -s tests/extension/test_accounting.py::test_overage
 confirmed=1.25 pending=0 available=0 frozen=True
 excess=0.25 additional forwards=0
 .
-1 passed in 1.05s
+1 passed in 1.14s
 exit=0
 ```
-
 **Decision** — Check frozen=True, zero available and an excess of 0.25.
 
 ## 20 Local insertion
@@ -440,7 +404,6 @@ exit=0
 **Expected** — Record one zero-cost local row with no upstream calls. Return the unconverted hold only when closing the attempt.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_local
 ```
@@ -449,10 +412,9 @@ confirmed=0 pending=0.300 available=0.700 frozen=False
 confirmed=0 pending=0 available=1 frozen=False
 inserted=1 upstream=0 unused hold released once
 .
-1 passed in 1.05s
+1 passed in 1.08s
 exit=0
 ```
-
 **Decision** — Check 0.30 pending before close and 1.00 available after close. A second close has no effect.
 
 ## 21 Unresolved forward
@@ -462,7 +424,6 @@ exit=0
 **Expected** — Keep exposure across reopen. Reject an incomplete usage report and an unreserved call ID.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_unresolved
 ```
@@ -470,10 +431,9 @@ python3 -m pytest -q -s tests/extension/test_accounting.py::test_unresolved
 confirmed=0 pending=0.300 available=0.700 frozen=False
 no receipt after dispatch, reopen retained pending
 .
-1 passed in 1.04s
+1 passed in 1.10s
 exit=0
 ```
-
 **Decision** — Check 0.30 pending with no confirmed charge.
 
 ## 22 Concurrent conversions
@@ -483,7 +443,6 @@ exit=0
 **Expected** — Serialize conversions on the shared account. Allow one enlargement while retaining the other original hold.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_concurrent
 ```
@@ -491,10 +450,9 @@ python3 -m pytest -q -s tests/extension/test_accounting.py::test_concurrent
 confirmed=0 pending=0.900 available=0.100 frozen=False
 connections=2 holds=0.60 requests=2 admitted=1 denied=1
 .
-1 passed in 1.06s
+1 passed in 1.15s
 exit=0
 ```
-
 **Decision** — Check two distinct connections, one success, one denial and 0.90 pending.
 
 ## 23 Store outage
@@ -504,17 +462,15 @@ exit=0
 **Expected** — A closed store must fail before a send can be authorized.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_store_down
 ```
 ```text
 store closed forwards=0
 .
-1 passed in 1.03s
+1 passed in 1.11s
 exit=0
 ```
-
 **Decision** — Check zero forwards after the store closes.
 
 ## 24 Exact amounts
@@ -524,17 +480,15 @@ exit=0
 **Expected** — Use the frozen per-unit price of 10 to the power of minus 29 and sum three units exactly.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_exact
 ```
 ```text
 confirmed=0.00000000000000000000000000003 available=0.99999999999999999999999999997
 .
-1 passed in 1.00s
+1 passed in 1.16s
 exit=0
 ```
-
 **Decision** — Check both decimal strings. Their sum must be exactly one dollar.
 
 ## 25 Expired hold
@@ -544,7 +498,6 @@ exit=0
 **Expected** — Keep it until explicit reconciliation proves that the lease ended without conversion.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_expired_hold
 ```
@@ -553,10 +506,9 @@ confirmed=0 pending=0.300 available=0.700 frozen=False
 confirmed=0 pending=0 available=1 frozen=False
 expired unconverted hold retained until explicit reconciliation
 .
-1 passed in 1.02s
+1 passed in 1.12s
 exit=0
 ```
-
 **Decision** — Check 0.30 pending before reconciliation, then zero. A live or repeated release fails.
 
 ## 26 Provider identity
@@ -566,7 +518,6 @@ exit=0
 **Expected** — Quarantine a changed request ID and retain 0.30 pending until a trusted decision.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_conflicting_identity
 ```
@@ -575,10 +526,9 @@ confirmed=0 pending=0.300 available=0.700 frozen=False
 confirmed=0.09 pending=0 available=0.91 frozen=False
 differing provider reference quarantined, adjudicated charge=0.09
 .
-1 passed in 1.04s
+1 passed in 1.13s
 exit=0
 ```
-
 **Decision** — Check zero confirmed before selection and 0.09 afterward, with 0.91 available.
 
 ## 27 Smaller request
@@ -588,7 +538,6 @@ exit=0
 **Expected** — Deny an incomplete request, replace 0.30 by 0.04 and reject a receipt addressed to another account.
 
 **Command and observed output**
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_smaller
 ```
@@ -598,8 +547,199 @@ confirmed=0 pending=0.040 available=0.960 frozen=False
 confirmed=0 pending=0.040 available=0.960 frozen=False
 incomplete request denied, smaller bound returned 0.26, cross-account receipt denied
 .
-1 passed in 1.08s
+1 passed in 1.00s
 exit=0
 ```
-
 **Decision** — Check that 0.26 returns to available and the wrong account stays untouched.
+
+## 28 F1 lost reply
+
+**Question** — Can a replay of the first decision clear a later dispute?
+
+**Expected** — Preserve 0.12 confirmed and 0.18 pending after a late 0.29 report. Deny the 0.85 request before and after the retry.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s tests/extension/test_accounting.py::test_lost_reply
+```
+```text
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+old replay changed=False pending=0.180 available=0.700 denied 0.85=True
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.
+1 passed in 1.21s
+exit=0
+```
+**Decision** — Check changed=False, available 0.70 and denied 0.85=True. The call count stays at one.
+
+## 29 Amount race
+
+**Question** — What if another connection submits a late amount while an earlier write retries?
+
+**Expected** — The reporting transaction locks the account first. The retry must leave the new conflict open.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_interleaved_dispute[write-amount]'
+```
+```text
+amount connections=2 conflict True pending 0.180 retry result False
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.
+1 passed in 0.98s
+exit=0
+```
+**Decision** — Check two connections, pending 0.18 and a false write result.
+
+## 30 Identity race
+
+**Question** — Can a changed provider reference be dismissed by a stale write?
+
+**Expected** — A different request ID must leave the charge in dispute even without an amount.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_interleaved_dispute[write-identity]'
+```
+```text
+identity connections=2 conflict True pending 0.180 retry result False
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.
+1 passed in 1.05s
+exit=0
+```
+**Decision** — Check two connections, conflict True and available 0.70.
+
+## 31 Amount acknowledgement
+
+**Question** — Does confirming an earlier revision imply that a new amount was resolved?
+
+**Expected** — Return the original acknowledgement without touching the later dispute.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_interleaved_dispute[ack-amount]'
+```
+```text
+amount connections=2 conflict True pending 0.180 retry result True
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.
+1 passed in 1.10s
+exit=0
+```
+**Decision** — Check a true return alongside an open conflict, pending 0.18 and a blocked 0.85 request.
+
+## 32 Identity acknowledgement
+
+**Question** — Can an acknowledged decision clear a later reference conflict on a second connection?
+
+**Expected** — Only confirm the saved choice for revision 2. Leave the changed reference at revision 3 unresolved.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_interleaved_dispute[ack-identity]'
+```
+```text
+identity connections=2 conflict True pending 0.180 retry result True
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+.
+1 passed in 1.09s
+exit=0
+```
+**Decision** — Check a true return, conflict True and available 0.70.
+
+## 33 Restart and retry
+
+**Question** — Does replay after a PostgreSQL restart prevent the fresh decision?
+
+**Expected** — Restart after accepting 0.12. Deliver 0.29, replay the old write and the receipt, then choose the new amount.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s tests/extension/test_accounting.py::test_restart_dispute
+```
+```text
+after restart fresh applied True confirmed 0.29
+.
+1 passed in 1.53s
+exit=0
+```
+**Decision** — Check the fresh write succeeds and confirms 0.29.
+
+## 34 Hold guards
+
+**Question** — Can replaying a receipt or releasing a hold remove a dispute?
+
+**Expected** — Refuse live and expired release of an already converted hold. A duplicate observation must have no effect.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s tests/extension/test_accounting.py::test_hold_guard
+```
+```text
+confirmed=0.12 pending=0.180 available=0.700 frozen=False
+duplicate observation, live release and expired release preserve dispute
+.
+1 passed in 1.02s
+exit=0
+```
+**Decision** — Check pending 0.18 and available 0.70 after all three operations.
+
+## 35 Durable acknowledgement
+
+**Question** — Can the caller recover the original result after losing the acknowledgement and restarting PostgreSQL?
+
+**Expected** — A replay at revision 2 must return the original success. Selecting another receipt for that revision must fail. Revision 3 must still be independently decidable.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s tests/extension/test_accounting.py::test_versioned_acknowledgement
+```
+```text
+restart revision=2 first=True replay=True pending=0.18 available=0.70
+revision=3 confirmed=0.29 pending=0 old and current acknowledgements stable
+.
+1 passed in 1.38s
+exit=0
+```
+**Decision** — Check first=True and replay=True with 0.18 pending. After choosing 0.29 at revision 3, both acknowledgements remain stable.
+
+## 36 Uncommitted stale decision
+
+**Question** — What if the reconciler reviewed two records but a third arrived before it committed?
+
+**Expected** — Reject the uncommitted revision 2 decision. A duplicate report must leave revision 3 unchanged. A fresh review may choose an earlier observation.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s tests/extension/test_accounting.py::test_reviewed_evidence
+```
+```text
+confirmed=0.10 pending=0.200 available=0.700 frozen=False
+confirmed=0.12 pending=0 available=0.88 frozen=False
+uncommitted revision 2 refused, revision 3 chose the earlier 0.12 receipt
+.
+1 passed in 0.96s
+exit=0
+```
+**Decision** — Check 0.20 pending until revision 3 explicitly selects 0.12, then zero pending.
+
+## 37 Earlier high charge
+
+**Question** — How does a reconciler choose an earlier receipt when three prices disagree?
+
+**Expected** — Refuse an unversioned choice of the middle observation. Permit it after review of all three. Book the full overage and freeze the account.
+
+**Command and observed output**
+```bash
+python3 -m pytest -q -s tests/extension/test_accounting.py::test_earlier_charge
+```
+```text
+confirmed=0.10 pending=0.55 available=0.35 frozen=False
+confirmed=0.65 pending=0 available=0 frozen=True
+revision=3 selected earlier 0.65, excess frozen, duplicate receipts=3
+.
+1 passed in 0.96s
+exit=0
+```
+**Decision** — Check 0.55 pending before the decision, then 0.65 confirmed, frozen True and three harmless duplicate observations.
