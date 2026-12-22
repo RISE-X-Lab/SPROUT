@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>One damaged byte moves the acknowledgment back</title><desc>Four events are on file. The source name is gone. A private hard link still holds the original journal.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-6    •    C8      /      M2a       04</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">One damaged byte moves the acknowledgment back</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">Four events are on file. The source name is gone. A private hard link still holds the original journal.</text>
+<rect x="32" y="155" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="49" y="189" fill="#8a440b" font-size="22" font-weight="700">Stored sequence 2</text>
+<text x="49" y="223" fill="#122c43" font-size="19" font-weight="400">Body differs by one byte</text>
+<text x="49" y="251" fill="#122c43" font-size="19" font-weight="400">Original digest retained</text>
+<text x="357" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="155" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="189" fill="#2750a0" font-size="22" font-weight="700">Verified prefix</text>
+<text x="415" y="223" fill="#122c43" font-size="19" font-weight="400">Reader stops at 1</text>
+<text x="415" y="251" fill="#122c43" font-size="19" font-weight="400">Uploader stops at 1</text>
+<text x="723" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="155" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="189" fill="#8a440b" font-size="22" font-weight="700">Sample withheld</text>
+<text x="781" y="223" fill="#122c43" font-size="19" font-weight="400">Gap at sequence 2</text>
+<text x="781" y="251" fill="#122c43" font-size="19" font-weight="400">Pin retained</text>
+<text x="32" y="316" fill="#486178" font-size="21" font-weight="700">Reopen and close from the pin</text>
+<rect x="32" y="330" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="364" fill="#00665f" font-size="22" font-weight="700">Send 2, 3, 4</text>
+<text x="49" y="398" fill="#122c43" font-size="19" font-weight="400">Restore body 2 by hash</text>
+<text x="49" y="426" fill="#122c43" font-size="19" font-weight="400">Leave 3 and 4 intact</text>
+<text x="357" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="330" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="415" y="364" fill="#00665f" font-size="22" font-weight="700">Verify the manifest</text>
+<text x="415" y="398" fill="#122c43" font-size="19" font-weight="400">4 events · 3 raw calls</text>
+<text x="415" y="426" fill="#122c43" font-size="19" font-weight="400">Stream hash matches</text>
+<text x="723" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="330" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="781" y="364" fill="#2750a0" font-size="22" font-weight="700">Both report 4</text>
+<text x="781" y="398" fill="#122c43" font-size="19" font-weight="400">Pin released</text>
+<text x="781" y="426" fill="#122c43" font-size="19" font-weight="400">3 calls available</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">A different digest quarantines the stream. The original digest and sequence never change.</text>
+</svg>

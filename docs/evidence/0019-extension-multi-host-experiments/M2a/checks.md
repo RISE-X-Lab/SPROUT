@@ -1,6 +1,58 @@
 # Regression history
 
-The initial contract, follow-up regressions and their fixes are ordered commits. Each pair below used the same command from the SPROUT root with the [private test environment](verification.md#reproduce). Output excerpts omit local paths and stack frames. These results are historical and do not add to the 19 independent cases.
+The initial contract, follow-up regressions and their fixes are ordered commits. Each pair below used the same command from the SPROUT root with the [private test environment](verification.md#reproduce). Output excerpts omit local paths and stack frames. These results are historical and do not add to the 24 independent cases.
+
+## Stored body damage
+
+The [review](https://github.com/RISE-X-Lab/SPROUT/pull/34#issuecomment-7942691390) tested [0b3b4c0](https://github.com/RISE-X-Lab/SPROUT/commit/0b3b4c0a6320651d160d7dbf7756fca1e8093d8c). The two-event probe returned 2 three times while the reader stayed at 0. A row with its original digest survived a one-byte change. Confirmation used only the row sequence and digest. A missing row already triggered replay. The old poll and unverified close paths also returned the local cursor. Repeating a damaged body with a different digest could bypass conflict detection.
+
+[698d755](https://github.com/RISE-X-Lab/SPROUT/commit/698d755b5c13885abbbae28e0ceab32a1426172b) adds five tests without changing the implementation. Run the same selection on both revisions.
+
+```bash
+python3 -m pytest -q -s tests/extension/test_history.py -k 'repair or damage_during_sync'
+echo "exit=$?"
+```
+
+Red output excerpts
+
+```text
+reader_before 0 confirmed 2 sent [] returned 2 reader_after 0 pinned True
+Freader_before 1 confirmed 4 sent [] returned 4 reader_after 1 pinned True
+Fclosed False returned 3 reader 1 pinned True
+Fclosed True returned 3 reader 1 pinned True
+E       Failed: DID NOT RAISE Conflict
+5 failed, 19 deselected in 5.65s
+exit=1
+```
+
+[888a475](https://github.com/RISE-X-Lab/SPROUT/commit/888a475e3877b00c45630b3f616140fe1a5767f1) verifies the stored bytes, locks the replayed slot and restores only the bytes matching its committed hash. The successful restart now releases the pin on the first verified close. Repeating three failed closes from that pin is no longer expected. The poll and close tests inject damage after commit to verify the shorter ACK before recovery.
+
+```text
+reader_before 0 confirmed 0 sent [1, 2] returned 2 reader_after 2 pinned False
+.reader_before 1 confirmed 1 sent [2, 3, 4] returned 4 reader_after 4 pinned False
+.closed False returned 1 reader 1 pinned True
+live_retry=3 verified_close=3 pin=released
+.closed True returned 1 reader 1 pinned True
+live_retry=3 verified_close=3 pin=released
+.stored_body_replayed=true original_digest=unchanged conflict=quarantined ack=0 pin=retained
+.
+5 passed, 19 deselected in 4.40s
+exit=0
+```
+
+The original cases ran separately on the same implementation.
+
+```bash
+python3 -m pytest -q -s tests/extension/test_history.py -k 'not repair and not damage_during_sync'
+echo "exit=$?"
+```
+
+```text
+19 passed, 5 deselected in 15.89s
+exit=0
+```
+
+See [first event](verification.md#first-chunk-repair), [middle event](verification.md#middle-chunk-repair), [poll](verification.md#poll-race), [close](verification.md#close-race) and [conflicting replay](verification.md#damaged-replay) for independent runs.
 
 ## Missing implementation
 

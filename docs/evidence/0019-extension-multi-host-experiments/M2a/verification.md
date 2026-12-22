@@ -1,6 +1,6 @@
 # Reproduce
 
-Run from the SPROUT repository root on the PR revision. Individual measurements used [75524d6](https://github.com/RISE-X-Lab/SPROUT/commit/75524d6f327d08e1383ca9c1abd16fe03fa897a9) on 2026-12-21. The next commit adds evidence only. [93fe5de](https://github.com/RISE-X-Lab/SPROUT/commit/93fe5de31ac5ee21c7a7d3125c21ffc461136a7b) supplies the original lease receipt and the core exporter used for comparison.
+Run from the SPROUT repository root on the PR revision. All 24 individual measurements used [888a475](https://github.com/RISE-X-Lab/SPROUT/commit/888a475e3877b00c45630b3f616140fe1a5767f1) on 2026-12-22. The following commit updates documentation only. [93fe5de](https://github.com/RISE-X-Lab/SPROUT/commit/93fe5de31ac5ee21c7a7d3125c21ffc461136a7b) supplies the original lease receipt and the core exporter used for comparison.
 
 Use an unprivileged Linux environment with Python 3.12, PostgreSQL server binaries on PATH and private local storage with hard links. The recorded versions were Python 3.12.3, PostgreSQL 16.16, psycopg 3.3.10, Harbor 0.22.0 and pytest 9.2.0. Use a new virtual environment outside the checkout. Run each command in that environment with assertions enabled.
 
@@ -21,6 +21,8 @@ The [scripted fixture](../../../../tests/extension/test_history.py) submits the 
 
 ![Input journals and selected records](input.svg)
 
+The five storage fault tests change a byte in the disposable database while keeping the original chunk digest. ACK means the highest contiguous verified sequence. The pin is a hard link to the local journal.
+
 Each heading below has a self-contained test. A pass requires its assertions, one test passed and exit 0. Commands print the process exit code on the following line. All outputs are from separate runs, with no model calls.
 
 ## Offline export
@@ -37,8 +39,8 @@ echo "exit=$?"
 ```
 
 ```text
-parent final 8 raw 4 stream 33e28d272ab2
-child final 7 raw 3 stream 0029a81895bc
+parent final 8 raw 4 stream 1d737bad9fce
+child final 7 raw 3 stream 3ca2ce3734a7
 parent step 1 seq 1 occurrence 1 http 200 local=central d2f3bedd3581
 parent step 2 seq 2 occurrence 1 http 503 local=central bcc1c3addf59
 parent step 2 seq 3 occurrence 2 http 200 local=central aa2005e8fd22
@@ -47,7 +49,7 @@ child step 3 seq 3 occurrence 2 http 200 local=central 7b3e9ab37636
 child step 4 seq 4 occurrence 1 http 200 local=central aa2005e8fd22
 source=removed replay=identical records=6 fields=12 equal=true
 .
-1 passed in 0.96s
+1 passed in 1.06s
 exit=0
 ```
 
@@ -69,7 +71,7 @@ echo "exit=$?"
 ```text
 partial_ack=1 lost_reply=2 resumed=3 pin=released raw=2 final=3 sha256=verified
 .
-1 passed in 0.93s
+1 passed in 1.02s
 exit=0
 ```
 
@@ -91,7 +93,7 @@ echo "exit=$?"
 ```text
 ack 1 missing ((2, 2),) readable=4 withheld=true repaired=2
 .
-1 passed in 0.94s
+1 passed in 1.04s
 exit=0
 ```
 
@@ -113,7 +115,7 @@ echo "exit=$?"
 ```text
 ack 4 missing ((5, 5),) readable=4 withheld=true repaired=2
 .
-1 passed in 0.93s
+1 passed in 0.97s
 exit=0
 ```
 
@@ -135,7 +137,7 @@ echo "exit=$?"
 ```text
 parallel_replays=8 original=kept conflict=flagged sample=withheld
 .
-1 passed in 0.96s
+1 passed in 0.99s
 exit=0
 ```
 
@@ -157,7 +159,7 @@ echo "exit=$?"
 ```text
 limits=3,1 selected=first:1,third:2,third:3 ancestor_gap=withheld
 .
-1 passed in 0.98s
+1 passed in 1.02s
 exit=0
 ```
 
@@ -179,7 +181,7 @@ echo "exit=$?"
 ```text
 missing=withheld partial=withheld invalid=withheld receipts=2 zero=preserved
 .
-1 passed in 0.94s
+1 passed in 0.97s
 exit=0
 ```
 
@@ -201,7 +203,7 @@ echo "exit=$?"
 ```text
 unsealed=audit-only wrong_role=denied other_worker=denied wrong_run=denied
 .
-1 passed in 1.02s
+1 passed in 1.03s
 exit=0
 ```
 
@@ -223,7 +225,7 @@ echo "exit=$?"
 ```text
 open_tail=withheld changed_prefix=quarantined pin=retained
 .
-1 passed in 0.95s
+1 passed in 1.04s
 exit=0
 ```
 
@@ -245,7 +247,7 @@ echo "exit=$?"
 ```text
 ack=1 appended=2 prefix_decodes=0 verified_end=3
 .
-1 passed in 1.04s
+1 passed in 1.00s
 exit=0
 ```
 
@@ -267,7 +269,7 @@ echo "exit=$?"
 ```text
 partial_close=rejected manifest_without_terminal=withheld pin=retained
 .
-1 passed in 0.98s
+1 passed in 1.00s
 exit=0
 ```
 
@@ -289,7 +291,7 @@ echo "exit=$?"
 ```text
 replay=unchanged count_mismatch=withheld hash_mismatch=withheld conflict=flagged
 .
-1 passed in 0.98s
+1 passed in 1.03s
 exit=0
 ```
 
@@ -311,7 +313,7 @@ echo "exit=$?"
 ```text
 step_gap=withheld reversal=withheld empty=withheld
 .
-1 passed in 1.03s
+1 passed in 1.08s
 exit=0
 ```
 
@@ -333,7 +335,7 @@ echo "exit=$?"
 ```text
 bad_hash=denied wrong_sequence=denied multiline=denied missing_response=withheld corrupt=withheld
 .
-1 passed in 0.99s
+1 passed in 1.03s
 exit=0
 ```
 
@@ -355,7 +357,7 @@ echo "exit=$?"
 ```text
 path=denied step=denied run=denied missing_accepted_parent=withheld
 .
-1 passed in 1.07s
+1 passed in 1.06s
 exit=0
 ```
 
@@ -377,7 +379,7 @@ echo "exit=$?"
 ```text
 self_edge=detected cycle=withheld
 .
-1 passed in 1.00s
+1 passed in 1.02s
 exit=0
 ```
 
@@ -399,7 +401,7 @@ echo "exit=$?"
 ```text
 expired=archived events=2 winner=absent sample=withheld
 .
-1 passed in 1.04s
+1 passed in 0.98s
 exit=0
 ```
 
@@ -421,7 +423,7 @@ echo "exit=$?"
 ```text
 finished_without_status=withheld
 .
-1 passed in 1.08s
+1 passed in 1.02s
 exit=0
 ```
 
@@ -443,8 +445,120 @@ echo "exit=$?"
 ```text
 received=3,1,2 contiguous=0,1,3 gaps=1-2,2,none delivered_records=2
 .
-1 passed in 1.14s
+1 passed in 1.04s
 exit=0
 ```
 
 **How to check** · The contiguous cursor must be 0, 1, 3. Ranges 1–2 and 2–2 must block export until both records are present.
+
+## First chunk repair
+
+**Question** · Can a fresh uploader recover when the very first stored event is damaged?
+
+**Expected behavior** · Write one call and one terminal event. Damage sequence 1, unlink the source, then reopen from the pin. Withhold export until both events verify.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_repair_from_pin[first]'
+echo "exit=$?"
+```
+
+```text
+reader_before 0 confirmed 0 sent [1, 2] returned 2 reader_after 2 pinned False
+.
+1 passed in 0.95s
+exit=0
+```
+
+**How to check** · Reader and uploader start at 0. Resend 1 and 2. Both end at 2. The test compares every restored byte and digest, the manifest and one exported call before reporting success.
+
+## Middle chunk repair
+
+**Question** · Can a good tail hide a bad middle event?
+
+**Expected behavior** · Damage sequence 2 of four events and remove the source name. Preserve the first event, withhold the sample and resume from the second event using the pin.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_repair_from_pin[middle]'
+echo "exit=$?"
+```
+
+```text
+reader_before 1 confirmed 1 sent [2, 3, 4] returned 4 reader_after 4 pinned False
+.
+1 passed in 0.96s
+exit=0
+```
+
+**How to check** · Both prefixes must be 1. Send 2, 3 and 4. Only body 2 needs restoration. Both ACKs reach 4. All three calls export once and the pin disappears after verification.
+
+## Poll race
+
+**Question** · What if sequence 2 changes after the third write commits but before a live poll returns?
+
+**Expected behavior** · Report the verified prefix, retain the pin and remove the source path. Retry with the same uploader and close separately.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_damage_during_sync[poll]'
+echo "exit=$?"
+```
+
+```text
+closed False returned 1 reader 1 pinned True
+live_retry=3 verified_close=3 pin=released
+.
+1 passed in 1.00s
+exit=0
+```
+
+**How to check** · The first return and reader ACK must both be 1. A live retry reaches 3 with the pin intact. Only verified closure releases it.
+
+## Close race
+
+**Question** · What if sequence 2 changes just after the three-event manifest commits?
+
+**Expected behavior** · Recheck the stored bytes on failed verification. Keep the pin and report only the prefix through sequence 1. Retry without the source name.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_damage_during_sync[close]'
+echo "exit=$?"
+```
+
+```text
+closed True returned 1 reader 1 pinned True
+live_retry=3 verified_close=3 pin=released
+.
+1 passed in 1.02s
+exit=0
+```
+
+**How to check** · Look for closed True, both ACKs at 1 and pinned True. A retry must restore the original bytes under the existing manifest before release at 3.
+
+## Damaged replay
+
+**Question** · Can a replay bless the damaged first body by supplying a new digest for it?
+
+**Expected behavior** · Submit the same damaged bytes with their own hash. Reject the new digest and quarantine the stream.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s tests/extension/test_history.py::test_repair_conflict
+echo "exit=$?"
+```
+
+```text
+stored_body_replayed=true original_digest=unchanged conflict=quarantined ack=0 pin=retained
+.
+1 passed in 0.98s
+exit=0
+```
+
+**How to check** · Check for conflict, ACK 0 and retained pin. The test queries the row to verify that the original digest remains and that this replay changed no bytes.
