@@ -1,425 +1,336 @@
 # Reproduce
 
-Run each command from the SPROUT repository root at the M1h evidence revision. The [implementation](https://github.com/RISE-X-Lab/SPROUT/commit/901d3852795a94e52b8eded739ce87d8dbea3f56) sits on [7f1227d](https://github.com/RISE-X-Lab/SPROUT/tree/7f1227d867c15722ec20c59a2a1c782c9ad57b4c). Stage 1 observations below are from 2026-12-21. The evidence commit changes documentation only.
+Run each scenario from the SPROUT repository root in a clean checkout of this PR. The individual runs used [implementation feec3c6](https://github.com/RISE-X-Lab/SPROUT/commit/feec3c6c3470cf78349fce017281dbc9c243ebb2) on 2026-12-21. The evidence revision adds documentation. [Integration base 7f1227d](https://github.com/RISE-X-Lab/SPROUT/tree/7f1227d867c15722ec20c59a2a1c782c9ad57b4c) supplies the previously accepted capacity, cache, lease and submission code.
 
-Use a new Bash shell and an unprivileged Ubuntu 24.04 x86_64 account. Provide Git, Python 3.12 with venv, PostgreSQL runtime libraries, local Unix sockets, loopback and package sources or cached packages. The local tests use private temporary directories and isolated cluster processes. Do not point the tests at existing data or a live Podman store. Leave the A/B setting unset.
+## Environment
+
+Use an unprivileged Linux amd64 shell, Python 3.12 with venv, Git, PostgreSQL 16 server binaries on PATH and a private scratch directory. Install packages from an approved source. Keep provider keys out of this environment. Local checks used Python 3.12.3, PostgreSQL 16.16, pytest 9.2.0, psycopg 3.3.10, Harbor 0.22.0 and ShellCheck 0.9.0. Live checks on one machine used Python 3.12.16, PostgreSQL 16.16, pytest 9.2.0, rootless Podman 6.1.3 and btrfs. Keep Python assertions enabled.
 
 ```bash
 set -eu
 test "$(id -u)" -ne 0
-unset SPROUT_M1H_CONFIG
-sandbox=$(mktemp -d)
-/usr/bin/python3.12 -m venv "$sandbox/venv"
-source "$sandbox/venv/bin/activate"
+scratch=$(mktemp -d)
+python3.12 -m venv "$scratch/venv"
+source "$scratch/venv/bin/activate"
 python3 -m pip install -e '.[harbor,dev]' -r sprout_ext/requirements.txt
-(
-  cd "$sandbox"
-  apt-get download postgresql-16 shellcheck
-  dpkg-deb -x postgresql-16_*.deb tools
-  dpkg-deb -x shellcheck_*.deb tools
-)
-export PATH="$sandbox/tools/usr/lib/postgresql/16/bin:$sandbox/tools/usr/bin:$PATH"
-mkdir "$sandbox/home"
-export HOME="$sandbox/home" SPROUT_PODMAN_BIN="$sandbox/no-podman" SPROUT_PODMAN_STORE="$sandbox/no-store"
-export LITELLM_LOCAL_MODEL_COST_MAP=True PYTEST_ADDOPTS=-rs
+export LITELLM_LOCAL_MODEL_COST_MAP=True
+unset SPROUT_M1H_CONFIG
 initdb --version
 python3 --version
 ```
 
-The runs used locally extracted PostgreSQL 16.16 and ShellCheck 0.9.0 binaries, Python 3.12.3, Harbor 0.22.0, psycopg 3.3.10, psycopg-pool 3.3.4, HTTPX 0.28.1, pytest 9.2.0, mypy 2.5.0 and Ruff 0.17.8. Archive versions may move. Use the recorded versions for comparison.
-
 ## Inputs
 
-The three reservation tests submit the shell task as `study/root` with `openai/scripted`. Each uses real PostgreSQL over a private Unix socket, a fake Podman graph, fake btrfs, controlled space readings and a trial double. Each restores a store reading of 100 data and 20 metadata bytes. The graph has 100 data bytes. The fixture places uploads on the store. The configuration test reads only synthetic JSON. The LRU control uses M1f's temporary cache doubles.
+For live commands, prepare [private storage, the service and two OCI layouts](hosts.md#isolation). Set `SPROUT_M1H_CONFIG` to the absolute path of the approved file described in [Configuration](hosts.md#configuration). The command selects a fresh set of directories via its case name. Each process submits a new experiment using a temporary copy of the Harbor shell task and a unique overlay proof. The publisher removes that copy and exits. The loopback script writes the expected answer, then ends the conversation. The verifier checks the replayed proof before scoring.
 
-![Local byte plan](input.svg)
+Store IDs are anonymous filesystem and inode hashes. The two byte counts are the store's measured data and metadata headroom at entry. Digests, identities, timing and available capacity vary. The six live commands show warning totals without lengthy warning details. A skip or missing business assertion never establishes live behavior. The local commands explicitly disable live activation. No command needs objects left by a previous case.
 
-Each A/B command below explicitly clears the switch. Its only stage 1 success criterion is a skip with the correct reason. The expected behavior describes what stage 2 must separately establish. No SSH, live Podman, live eviction, model request or training occurred here. See [the operator checklist](hosts.md) for future activation.
+![Image inputs and observed pull timeline](input.svg)
 
-## Reading lost after pin
+## Live pickup
 
-**Question** · Can an image pin outlive a valid capacity reading?
+**Question** · Can the worker run after the source disappears and refuse an invalid graph first?
 
-**Expected behavior** · The reading disappears after preparation. Admission must pause and release the pinned base before claim. A fresh reservation after recovery may run the same task once.
+**Expected behavior** · Invalid credentials fail. A wrong graph blocks admission. Correct preflight on the same queued task allows a verified trial and a fresh reader can reopen it.
 
 **Command and observed output**
 
 ```bash
-python3 -m pytest -q -s -rs 'tests/extension/test_submission.py::test_m1h_reservation[after_pin]'
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_submission.py::test_m1h_live_pickup
+echo "exit=$?"
+```
+
+```text
+publisher_exit=0 source=gone digest=99ecebdf156b
+store_id=6c830898d3700c3b bytes 3995955200 metadata 775077888
+credential=checked rootless=true cold=absent
+bad_graph refused queued=1 requests=0
+verified=true overlay=replayed scripted_requests=2
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 50.47s
+exit=0
+```
+
+**How to check** · Check source=gone, zero requests on refusal, two scripted requests after recovery and exactly one finished lease and receipt. The test checks task identity and the local trial output.
+
+## Live declared image
+
+**Question** · Does this base selection preserve COPY and RUN through cold preparation, warm reuse and eviction?
+
+**Expected behavior** · Start absent. Two preparations must agree on the read-only image ID. The reward requires overlay replay. Veto removal first, then permit the idle base to be removed. Reject an aged success.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s -rs --disable-warnings 'tests/extension/test_cache.py::test_m1h_live_inventory[declared]'
+echo "exit=$?"
+```
+
+```text
+publisher_exit=0 source=gone digest=4b886b6883b1
+store_id=106a9de5001c63c4 bytes 3874697216 metadata 770113536
+credential=checked rootless=true cold=absent
+ready 179b34bd0da8 ro=true platform=linux/amd64
+ready 179b34bd0da8 ro=true platform=linux/amd64
+verified=true overlay=replayed scripted_requests=2
+owner_veto=kept removed ['base']
+aged=61 ttl=60 coverage=unknown evicted=image-only
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 51.32s
+exit=0
+```
+
+**How to check** · Compare both ready lines, successful replay and the fresh image-only observation. A controlled report age of 61 seconds exceeds the 60-second lifetime. Check coverage=unknown and the reopened reward.
+
+## Live Dockerfile only
+
+**Question** · Does this base selection preserve COPY and RUN through cold preparation, warm reuse and eviction?
+
+**Expected behavior** · Start absent. Two preparations must agree on the read-only image ID. The reward requires overlay replay. Veto removal first, then permit the idle base to be removed. Reject an aged success.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s -rs --disable-warnings 'tests/extension/test_cache.py::test_m1h_live_inventory[dockerfile]'
+echo "exit=$?"
+```
+
+```text
+publisher_exit=0 source=gone digest=51ad781d3f82
+store_id=8ed560f07d93bccb bytes 3995848704 metadata 774946816
+credential=checked rootless=true cold=absent
+ready 179b34bd0da8 ro=true platform=linux/amd64
+ready 179b34bd0da8 ro=true platform=linux/amd64
+verified=true overlay=replayed scripted_requests=2
+owner_veto=kept removed ['base']
+aged=61 ttl=60 coverage=unknown evicted=image-only
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 51.80s
+exit=0
+```
+
+**How to check** · Compare both ready lines, successful replay and the fresh image-only observation. A controlled report age of 61 seconds exceeds the 60-second lifetime. Check coverage=unknown and the reopened reward.
+
+## Live registry recovery
+
+**Question** · Can the operator recover a refused cold pull without changing the pinned image?
+
+**Expected behavior** · The local registry must receive and reject a real manifest request. Show the affected image, access reason and remedy. Keep the task queued and the image absent. Restore reads and retry preparation with the same digest.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_cache.py::test_m1h_live_denial
+echo "exit=$?"
+```
+
+```text
+publisher_exit=0 source=gone digest=787d0c5aa2b8
+store_id=048cde1f1b6b2b4f bytes 3992829952 metadata 774930432
+credential=checked rootless=true cold=absent
+image@sha256:4fe1e2a1e2068a93c8c5992a0a2e3edadacbfaa75ee1301bf6cd577a86b990a2 (linux/amd64): registry access denied. Restore pull access for the worker account in its configured registry or mirror, then retry prepare with the same pinned image.
+ready 179b34bd0da8 ro=true platform=linux/amd64
+access=restored digest=sha256:4fe1e2a1e2068a93c8c5992a0a2e3edadacbfaa75ee1301bf6cd577a86b990a2
+verified=true overlay=replayed scripted_requests=2
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 51.30s
+exit=0
+```
+
+**How to check** · Compare the two full digest strings, the read-only platform check and the final receipt. The assertion requires a registry refusal, so a failed connection cannot pass. The endpoint is replaced by image in the diagnostic.
+
+## Live contention
+
+**Question** · Can preparation processes race one worker under a shared pull cap?
+
+**Expected behavior** · One worker and two warm-ups start together. The primary image is requested twice and the auxiliary once. Require one pull and one export for each, peak one pull, two completed preparations and one sealed trial.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_capacity.py::test_m1h_live_overlap
+echo "exit=$?"
+```
+
+```text
+publisher_exit=0 source=gone digest=20cb41936583
+store_id=f85d66bfce2c5fb1 bytes 4908019712 metadata 851361792
+credential=checked rootless=true cold=absent
+verified=true overlay=replayed scripted_requests=2
+timeline_ms [(0, 'pull', 'auxiliary'), (1444, 'end', 'auxiliary'), (1484, 'pull', 'warm'), (2192, 'export', 'auxiliary'), (2264, 'end', 'warm'), (3731, 'export', 'warm')]
+peak 1 exports ['auxiliary', 'warm']
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 50.72s
+exit=0
+```
+
+**How to check** · Pair each pull with its end before the next pull. Each export marks extraction. The winner for the primary may be either the worker or the warm-up. Check the reopened reward separately.
+
+## Live pressure
+
+**Question** · Can a shortage pause new work and preserve active and retained data?
+
+**Expected behavior** · An unavailable upload reading and oversized growth each block claim. Owner veto protects the idle entry. An affirmative check permits removal only of that entry. Restore the normal plan and obtain a new hold.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_capacity.py::test_m1h_live_pressure
+echo "exit=$?"
+```
+
+```text
+publisher_exit=0 source=gone digest=ea3fc698d126
+store_id=c8ec5d556618d013 bytes 3883823104 metadata 769769472
+credential=checked rootless=true cold=absent
+unknown refused queued=1 requests=0
+low refused queued=1 requests=0
+owner_veto=kept idle=removed protected=sandbox,snapshot,input,trial,upload unchanged=true 74516c750a8cb1a9
+verified=true overlay=replayed scripted_requests=2
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 59.48s
+exit=0
+```
+
+**How to check** · Require both refusals with no calls, unchanged=true, one receipt and reward 1. The test checks actual sentinel bytes in the running sandbox and snapshot, sidecars, object identities and three protected files. The printed fingerprint summarizes the inventory.
+
+## Lost reading after pin
+
+**Question** · Can the worker proceed on an old pin?
+
+**Expected behavior** · Lose the reading after preparation. Pause before claim and release the pin. Restore 100 data and 20 metadata bytes. A fresh reservation can run the same task once.
+
+**Command and observed output**
+
+```bash
+env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s 'tests/extension/test_submission.py::test_m1h_reservation[after_pin]'
 echo "exit=$?"
 ```
 
 ```text
 after_pin pause=unknown filesystem or metadata queued=1 starts=0 fresh_hold=1 finished=1 released=1
 .
-1 passed in 1.22s
+1 passed in 1.18s
 exit=0
 ```
 
-**How to check** · Require queued=1 and starts=0 on refusal. Check fresh_hold=1, finished=1 and released=1. The reader verifies the task ID and one result. The test checks for leaked holds.
+**How to check** · Real PostgreSQL is paired with a synthetic meter, storage and trial. Check queued=1 and starts=0 on refusal, followed by fresh_hold=1, finished=1 and released=1.
 
 ## One byte short
 
-**Question** · Will the worker overbook the store?
+**Question** · Can the worker overbook the store?
 
-**Expected behavior** · 59 bytes cannot cover 30 for extraction, 10 for the sandbox, 10 for uploads and the 10-byte floor. Pause before preparation. A fresh reservation after recovery may run the same task once.
+**Expected behavior** · Reject 59 bytes against 60 required including the floor. Restore 100 data and 20 metadata bytes. A fresh reservation can run the same task once.
 
 **Command and observed output**
 
 ```bash
-python3 -m pytest -q -s -rs 'tests/extension/test_submission.py::test_m1h_reservation[low]'
+env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s 'tests/extension/test_submission.py::test_m1h_reservation[low]'
 echo "exit=$?"
 ```
 
 ```text
 low pause=store data 59 < 60 queued=1 starts=0 fresh_hold=1 finished=1 released=1
 .
-1 passed in 1.15s
+1 passed in 1.22s
 exit=0
 ```
 
-**How to check** · Require queued=1 and starts=0 on refusal. Check fresh_hold=1, finished=1 and released=1. The reader verifies the task ID and one result. The test checks for leaked holds.
+**How to check** · Real PostgreSQL is paired with a synthetic meter, storage and trial. Check queued=1 and starts=0 on refusal, followed by fresh_hold=1, finished=1 and released=1.
 
-## Unknown at entry
+## Unknown capacity
 
-**Question** · Can a worker claim without a store reading?
+**Question** · Can the worker claim without a store reading?
 
-**Expected behavior** · A missing store sample must pause before preparation. A fresh reservation after recovery may run the same task once.
+**Expected behavior** · Pause before preparation when the measurement is unavailable. Restore 100 data and 20 metadata bytes. A fresh reservation can run the same task once.
 
 **Command and observed output**
 
 ```bash
-python3 -m pytest -q -s -rs 'tests/extension/test_submission.py::test_m1h_reservation[unknown]'
+env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s 'tests/extension/test_submission.py::test_m1h_reservation[unknown]'
 echo "exit=$?"
 ```
 
 ```text
 unknown pause=unknown filesystem or metadata queued=1 starts=0 fresh_hold=1 finished=1 released=1
 .
-1 passed in 1.19s
+1 passed in 1.17s
 exit=0
 ```
 
-**How to check** · Require queued=1 and starts=0 on refusal. Check fresh_hold=1, finished=1 and released=1. The reader verifies the task ID and one result. The test checks for leaked holds.
+**How to check** · Real PostgreSQL is paired with a synthetic meter, storage and trial. Check queued=1 and starts=0 on refusal, followed by fresh_hold=1, finished=1 and released=1.
 
 ## Configuration
 
-**Question** · Can an operator target two accounts on one host and reject invalid setups offline?
+**Question** · Can the switch be omitted or misconfigured?
 
-**Expected behavior** · Accept distinct addresses on one host. Skip when unset. Reject duplicate targets, a relative store, an option-like target, a network database address, missing owner approval, a floating tag and duplicate image digests.
+**Expected behavior** · Skip by default. Accept a single isolated layout. Reject extra workers, relative or overlapping paths, database overlap, a network address, missing approval and repeated layouts.
 
 **Command and observed output**
 
 ```bash
-python3 -m pytest -q -s -rs tests/extension/test_submission.py::test_m1h_configuration
+env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s tests/extension/test_submission.py::test_m1h_configuration
 echo "exit=$?"
 ```
 
 ```text
-off=skip same_host_accounts=accepted invalid_configs=7 rejected connections=0
+workers=1 invalid_configs=7 rejected default=skip
 .
 1 passed in 0.21s
 exit=0
 ```
 
-**How to check** · Look for seven rejections, an accepted pair, an unset skip and zero connections. No SSH command is part of this test.
+**How to check** · Check all seven invalid inputs are rejected. The test opens no containers or connections.
 
-## Idle cache control
+## Redaction control
 
-**Question** · What can the existing M1f owner release?
+**Question** · Does the scanner cover both evidence and PR prose?
 
-**Expected behavior** · Select the least recently used eligible object f. Keep pinned a, referenced b, container image c, input d and recently used e.
+**Expected behavior** · Seed a mixed-case synthetic identifier separately into a body and an SVG. Reject both, then accept the clean pair.
 
 **Command and observed output**
 
 ```bash
-python3 -m pytest -q -s -rs tests/extension/test_capacity.py::test_lru
+env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s tests/extension/test_submission.py::test_m1h_redaction
 echo "exit=$?"
 ```
 
 ```text
-bases=abcdef touch=e pinned=a referenced=b container=c input=d LRU=f
-free=69 after-base=79 after-image=10000 bases=abcde admitted
-unchanged live retained input trial upload
+evidence_files=1 body=1 matches=0
+body_hit=rejected svg_hit=rejected clean=accepted
 .
-1 passed in 0.48s
+1 passed in 0.21s
 exit=0
 ```
 
-**How to check** · Check abcde remain, all five protected payloads match and the new reservation succeeds. This separate baseline control uses simulated inventory.
+**How to check** · Check the two rejections and a clean result. The actual publication scan is a separate check.
 
-## C1 B only
+## Claim exclusivity
 
-**Question** · Is this case disabled by default? Can B recover the verified input after the submitter exits?
+**Question** · Does the existing PostgreSQL claim test still enforce one winner?
 
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Reject a wrong graph with no lease or dispatch. Use the same queued task on B, compare the digest, execute once and reopen the sealed reward.
+**Expected behavior** · Run two independent connections against one root. Exactly one grant survives and one receipt can be reopened.
 
 **Command and observed output**
 
 ```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs tests/extension/test_submission.py::test_m1h_live_pickup
+env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s tests/extension/test_claims.py::test_claim_race
 echo "exit=$?"
 ```
 
 ```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.21s
+study/root task=d62f3be2 digest=sha256:0a17f7a7 connections=2
+winner=[redacted] grants=1 generation=1 seconds=600 input=verified
+reopen=queued,leased,finished receipts=1
+.
+1 passed in 0.94s
 exit=0
 ```
 
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C1 two claims
-
-**Question** · Is this case disabled by default? Can both prepared workers own the same root?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Synchronize after preparation. Check both claim receipts against one recorded owner and lease interval, one trial, two scripted chat requests and one sealed result.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs tests/extension/test_submission.py::test_m1h_live_race
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.21s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C2 A registry
-
-**Question** · Is this case disabled by default? Can A recover from denied access as the sole cold candidate?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Require an uncached pinned image, explicit registry denial, account recovery instructions and a queued task. Switch to the authorized wrapper and retry preparation through Worker. Verify digest, platform, base and reward.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_cache.py::test_m1h_live_denial[A]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C2 B registry
-
-**Question** · Is this case disabled by default? Can B recover from denied access as the sole cold candidate?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Require an uncached pinned image, explicit registry denial, account recovery instructions and a queued task. Switch to the authorized wrapper and retry preparation through Worker. Verify digest, platform, base and reward.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_cache.py::test_m1h_live_denial[B]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C2 A warm declared image
-
-**Question** · Is this case disabled by default? Does idle A with the declared image beat the older cold candidate?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Record both inventories, decision and overlay proof. Match pinned platform, image ID and read-only bases on both accounts. Evict the approved base, recheck both inventories and treat an aged success as unknown.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_cache.py::test_m1h_live_placement[A-declared]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C2 A warm Dockerfile only
-
-**Question** · Is this case disabled by default? Does idle A with the Dockerfile only beat the older cold candidate?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Record both inventories, decision and overlay proof. Match pinned platform, image ID and read-only bases on both accounts. Evict the approved base, recheck both inventories and treat an aged success as unknown.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_cache.py::test_m1h_live_placement[A-dockerfile]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C2 B warm declared image
-
-**Question** · Is this case disabled by default? Does idle B with the declared image beat the older cold candidate?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Record both inventories, decision and overlay proof. Match pinned platform, image ID and read-only bases on both accounts. Evict the approved base, recheck both inventories and treat an aged success as unknown.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_cache.py::test_m1h_live_placement[B-declared]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C2 B warm Dockerfile only
-
-**Question** · Is this case disabled by default? Does idle B with the Dockerfile only beat the older cold candidate?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Record both inventories, decision and overlay proof. Match pinned platform, image ID and read-only bases on both accounts. Evict the approved base, recheck both inventories and treat an aged success as unknown.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_cache.py::test_m1h_live_placement[B-dockerfile]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C3 A contention
-
-**Question** · Is this case disabled by default? Do warm-up and execution on A share the same preparation?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Race three processes with two cold images and one pull slot. Require one pull and export per image, peak one, no unfinished pulls and one durable result.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_capacity.py::test_m1h_live_overlap[A]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C3 B contention
-
-**Question** · Is this case disabled by default? Do warm-up and execution on B share the same preparation?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Race three processes with two cold images and one pull slot. Require one pull and export per image, peak one, no unfinished pulls and one durable result.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_capacity.py::test_m1h_live_overlap[B]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C3 A pressure
-
-**Question** · Is this case disabled by default? Can A pause and recover without losing protected objects?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Refuse an unavailable upload reading and oversized growth. Confirm no claim. Veto cleanup, then allow only the idle base. Compare the running sandbox, retained snapshot and protected files. Retry with a fresh reservation.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_capacity.py::test_m1h_live_pressure[A]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.18s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
-
-## C3 B pressure
-
-**Question** · Is this case disabled by default? Can B pause and recover without losing protected objects?
-
-**Expected behavior** · Stage 1 must skip. Stage 2 only · Refuse an unavailable upload reading and oversized growth. Confirm no claim. Veto cleanup, then allow only the idle base. Compare the running sandbox, retained snapshot and protected files. Retry with a fresh reservation.
-
-**Command and observed output**
-
-```bash
-env -u SPROUT_M1H_CONFIG python3 -m pytest -q -s -rs 'tests/extension/test_capacity.py::test_m1h_live_pressure[B]'
-echo "exit=$?"
-```
-
-```text
-s
-=========================== short test summary info ============================
-SKIPPED [1] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-1 skipped in 0.17s
-exit=0
-```
-
-**How to check** · Require one skip naming the unset switch. Exit 0 with this skip gives no live evidence. Stage 2 requires all observations above and zero skips.
+**How to check** · Compare connections=2 with grants=1 and receipts=1. The fixture winner label is redacted. This is a database control outside the live set.

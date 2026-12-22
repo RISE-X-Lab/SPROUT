@@ -1,24 +1,16 @@
-# Local checks
+# Checks and corrections
 
-[Reproduce](verification.md#reproduce) covers setup and versions. Run from the repository root. The [integration base](https://github.com/RISE-X-Lab/SPROUT/actions/runs/50920717441) passed 1001 tests and skipped 69. The complete local commands below use [901d385](https://github.com/RISE-X-Lab/SPROUT/commit/901d3852795a94e52b8eded739ce87d8dbea3f56) plus the documentation checked by the gate. Counts overlap.
+The [manual](verification.md#reproduce) shows the setup and the final [live logs](live.txt) show each individual command. No result from a failed run is included in the six live passes.
 
-## Red and green
+## Before and after
 
-How can we tell that a pin did not guarantee capacity? The new regression changes the meter immediately after preparation. On the base with the new tests, the worker skipped the capacity check at admission. The initial low and unknown cases already paused at reservation. Only the lost reading after pin failed.
+In stage 1 the existing preparation path allowed a claim after losing the space reading. The regression on the [integration base](https://github.com/RISE-X-Lab/SPROUT/tree/7f1227d867c15722ec20c59a2a1c782c9ad57b4c) failed before [reservation admission](https://github.com/RISE-X-Lab/SPROUT/commit/becefd6325a47a0ddb9f91dc3f841e80af82b0ba). This historical selection included three reservation cases.
 
 ```bash
 python3 -m pytest -q -s tests/extension/test_submission.py -k m1h
-echo "exit=$?"
 ```
 
 ```text
-low pause=store data 59 < 60 queued=1 starts=0 fresh_hold=1 finished=1 released=1
-.unknown pause=unknown filesystem or metadata queued=1 starts=0 fresh_hold=1 finished=1 released=1
-.F
-=================================== FAILURES ===================================
-_______________________ test_m1h_reservation[after_pin] ________________________
-        monkeypatch.setattr("sprout.run", trial)
->       with pytest.raises(Paused) as error:
 E       Failed: DID NOT RAISE Paused
 
 tests/extension/test_submission.py:886: Failed
@@ -26,11 +18,8 @@ tests/extension/test_submission.py:886: Failed
 exit=1
 ```
 
-The same command after [becefd6](https://github.com/RISE-X-Lab/SPROUT/commit/becefd6325a47a0ddb9f91dc3f841e80af82b0ba) passed all three cases. The earlier selection contained only the reservation cases. At the final revision use `-k m1h_reservation` for that same subset.
-
 ```bash
 python3 -m pytest -q -s tests/extension/test_submission.py -k m1h
-echo "exit=$?"
 ```
 
 ```text
@@ -42,38 +31,64 @@ low pause=store data 59 < 60 queued=1 starts=0 fresh_hold=1 finished=1 released=
 exit=0
 ```
 
-The two-worker regression fixture also exposed a real change in accounting. Its original fake volume provided 100 bytes. Two concurrent 50-byte holds require 110 bytes including the shared floor. The competition setup now supplies exactly 110. The independent low test retains 59 against a requirement of 60. No production threshold or assertion was relaxed.
-
-The offline configuration test initially failed before the controller module existed. It now accepts a same-host pair, rejects seven invalid layouts and checks the disabled switch.
+Stage 2 first exercised the new single-worker configuration and the privacy scanner against the old harness. Both checks failed as intended. After the change the fixture rejects seven invalid layouts and both seeded leaks.
 
 ```bash
-python3 -m pytest -q -s tests/extension/test_submission.py::test_m1h_configuration
-echo "exit=$?"
+python3 -m pytest -q tests/extension/test_submission.py -k 'm1h_configuration or m1h_redaction'
 ```
 
 ```text
-E       ModuleNotFoundError: No module named 'tests.extension.hosts'
-
-tests/extension/test_submission.py:903: ModuleNotFoundError
-1 failed in 0.27s
+E           ValueError: expected controller and two workers
+E       ImportError: cannot import name 'scan' from 'tests.extension.hosts'
+2 failed, 28 deselected in 1.59s
 exit=1
 ```
 
 ```bash
-python3 -m pytest -q -s tests/extension/test_submission.py::test_m1h_configuration
-echo "exit=$?"
+python3 -m pytest -q -s tests/extension/test_submission.py -k 'm1h_configuration or m1h_redaction'
 ```
 
 ```text
-off=skip same_host_accounts=accepted invalid_configs=7 rejected connections=0
+workers=1 invalid_configs=7 rejected default=skip
+.evidence_files=1 body=1 matches=0
+body_hit=rejected svg_hit=rejected clean=accepted
 .
-1 passed in 0.22s
+2 passed, 28 deselected in 1.50s
 exit=0
 ```
 
-## Final local commands
+## Live attempts
 
-Timings and the individual skip records come from the named runs. Long success lists are omitted.
+The first private registry trial stopped before a manifest refusal. The client tried HTTPS against the fixture's HTTP listener. The zero refusal counter caught the transport failure. The observer now permits pull only for the exact two loopback references and selects HTTP for those local requests. All other pull references fail closed.
+
+```bash
+python3 -m pytest -q -s -rA -x tests/extension -k m1h_live_denial
+```
+
+```text
+E           assert (0 > 0)
+FAILED tests/extension/test_cache.py::test_m1h_live_denial - assert (0 > 0)
+1 failed, 258 deselected in 2.50s
+exit=1
+```
+
+The next denial run passed. See [the final recovery trace](verification.md#live-registry-recovery). In a separate two-case run the pressure control passed. Overlap then paused during admission because two preparation-only processes also reserved trial sandboxes and uploads. The measured headroom could not cover the combined estimates. The barrier timed out.
+
+```bash
+python3 -m pytest -q -s -rs -x tests/extension -k 'm1h_live_pressure or m1h_live_overlap'
+```
+
+```text
+sprout_ext.capacity._Shortage: [volume] data 3921502208 < 4563402752
+1 failed, 1 passed, 257 deselected, 1 warning in 179.50s (0:02:59)
+exit=1
+```
+
+The [corrected warm-up](verification.md#live-contention) charges only pull and extraction. The worker still reserves all four components. The floor, pull limit and acceptance assertions did not change. The live pressure control still exercises actual refusal.
+
+## Local commands
+
+Local shell checks used an isolated environment with unavailable Podman paths and the live configuration unset. These counts overlap. Success lists are omitted. The full suite reports the six disabled live cases plus 69 tests that require Podman. The warnings come from Harbor's deprecated task checksum property.
 
 ```bash
 python3 -m pytest -q -s -rs tests/extension -k m1h
@@ -81,27 +96,16 @@ echo "exit=$?"
 ```
 
 ```text
-sssssssssslow pause=store data 59 < 60 queued=1 starts=0 fresh_hold=1 finished=1 released=1
+ssssslow pause=store data 59 < 60 queued=1 starts=0 fresh_hold=1 finished=1 released=1
 .unknown pause=unknown filesystem or metadata queued=1 starts=0 fresh_hold=1 finished=1 released=1
 .after_pin pause=unknown filesystem or metadata queued=1 starts=0 fresh_hold=1 finished=1 released=1
-.off=skip same_host_accounts=accepted invalid_configs=7 rejected connections=0
-.ss
+.workers=1 invalid_configs=7 rejected default=skip
+.evidence_files=1 body=1 matches=0
+body_hit=rejected svg_hit=rejected clean=accepted
+.s
 =========================== short test summary info ============================
-SKIPPED [12] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-4 passed, 12 skipped, 248 deselected in 3.17s
-exit=0
-```
-
-```bash
-python3 -m pytest -q -rs tests/extension -k m1h_live
-echo "exit=$?"
-```
-
-```text
-ssssssssssss                                                             [100%]
-=========================== short test summary info ============================
-SKIPPED [12] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-12 skipped, 252 deselected in 0.20s
+SKIPPED [6] tests/extension/hosts.py:69: single worker disabled (SPROUT_M1H_CONFIG unset)
+5 passed, 6 skipped, 248 deselected in 3.02s
 exit=0
 ```
 
@@ -111,25 +115,8 @@ echo "exit=$?"
 ```
 
 ```text
-SKIPPED [12] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
-252 passed, 12 skipped in 95.40s (0:01:35)
-exit=0
-```
-
-```bash
-./gate/run.sh
-echo "exit=$?"
-```
-
-```text
-gate: pass  gate/checks/comment_length.py
-gate: pass  gate/checks/doc_length.py
-gate: pass  gate/checks/docs_layout.py
-gate: pass  gate/checks/lint.py
-gate: pass  gate/checks/no_host_paths.py
-gate: pass  gate/checks/src_layout.py
-Success: no issues found in 54 source files
-gate: pass  gate/checks/type_hints.py
+SKIPPED [6] tests/extension/hosts.py:69: single worker disabled (SPROUT_M1H_CONFIG unset)
+253 passed, 6 skipped in 94.78s (0:01:34)
 exit=0
 ```
 
@@ -144,7 +131,7 @@ SKIPPED [1] tests/api/test_api_live.py:173: needs podman on PATH or in $SPROUT_P
 SKIPPED [1] tests/api/test_api_live.py:244: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
 SKIPPED [1] tests/cli/test_export.py:787: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
 SKIPPED [1] tests/cli/test_export.py:852: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
-SKIPPED [12] tests/extension/hosts.py:64: M1h live A/B disabled (SPROUT_M1H_CONFIG unset)
+SKIPPED [6] tests/extension/hosts.py:69: single worker disabled (SPROUT_M1H_CONFIG unset)
 SKIPPED [1] tests/harbor/test_live.py:213: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
 SKIPPED [1] tests/harbor/test_live.py:223: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
 SKIPPED [1] tests/harbor/test_live.py:237: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
@@ -208,7 +195,24 @@ SKIPPED [1] tests/support/test_fakes.py:267: needs podman on PATH or in $SPROUT_
 SKIPPED [1] tests/support/test_fakes.py:275: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
 SKIPPED [1] tests/support/test_fakes.py:284: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
 SKIPPED [1] tests/support/test_fakes.py:293: needs podman on PATH or in $SPROUT_PODMAN_BIN (ops/setup_podman.sh installs podman 6)
-1005 passed, 81 skipped, 76 warnings in 427.19s (0:07:07)
+1006 passed, 75 skipped, 76 warnings in 421.44s (0:07:01)
+exit=0
+```
+
+```bash
+./gate/run.sh
+echo "exit=$?"
+```
+
+```text
+gate: pass  gate/checks/comment_length.py
+gate: pass  gate/checks/doc_length.py
+gate: pass  gate/checks/docs_layout.py
+gate: pass  gate/checks/lint.py
+gate: pass  gate/checks/no_host_paths.py
+gate: pass  gate/checks/src_layout.py
+Success: no issues found in 54 source files
+gate: pass  gate/checks/type_hints.py
 exit=0
 ```
 
@@ -222,4 +226,12 @@ echo "exit=$?"
 exit=0
 ```
 
-Read the skip reasons separately. Twelve cases require the A/B opt-in. The other 69 require live Podman, unavailable in the isolated PATH. Harbor reports 76 warnings for the deprecated Task.checksum property. No stage 2 case contributed a pass.
+## Publication check
+
+Keep the private list outside the checkout. Use one literal identifier per line. Include all account, host, alias, instance and address variants and any identifying hardware labels. The scanner rejects a missing list, missing evidence, symlinks and direct matches regardless of case. It additionally rejects dotted IPv4 strings. Review the text manually for identifiers absent from the list. Never publish the list or print matching values.
+
+```bash
+python3 -m tests.extension.hosts "$PRIVATE_LIST" "$PR_BODY"
+```
+
+The publication check covers all files under this evidence directory and the entire PR body, including SVG text and the raw transcript file. A clean run must exit zero and print zero matches. Recheck the body fetched from GitHub after every update.

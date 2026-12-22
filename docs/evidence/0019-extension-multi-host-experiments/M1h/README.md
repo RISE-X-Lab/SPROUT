@@ -1,81 +1,78 @@
-# M1h · Capacity admission and the two-worker test harness
+# M1h · Validate one worker on one machine
 
 ## What Changed
 
-**Draft · Live C1–C3 evidence has not been collected.**
+A researcher could lose a capacity reading after image preparation and still see a claim. The worker used to call cache admission directly. Now `Worker.run_once()` obtains a fresh M1f reservation through `reserve(task)` and uses `Reservation.admission` for each lease operation. A missing or low reading before claim leaves the root queued. After recovery a new poll can run that same root once.
 
-A researcher could lose a space reading after an image was pinned and still see a claim. The old worker used the preparation policy to acquire pins, then called cache admission directly. The new `Worker.run_once()` takes a real M1f reservation through `reserve(task)`. It checks the hold before staging, prepares images under it and uses `Reservation.admission` before each lease operation.
+The [live harness](hosts.md) runs one worker on one machine. It submits a temporary Harbor task, exits the publisher, checks the private store and pulls verified bytes. The public `sprout.run` executes a scripted trial in rootless Podman. A fresh reader reopens one result by experiment ID. On a refused pull, the operator sees the digest, reason and recovery steps. Restoring access to the private registry allows preparation of the same digest.
 
-When space is low or unknown before claim, the caller sees `Paused`. The same root stays queued with zero starts. Once readings recover, calling `run_once()` again acquires a fresh reservation and can finish that root once. The worker never reclaims automatically. A separate owner may authorize M1f to remove only verified idle rebuildable objects.
+[ADR-0023](https://github.com/RISE-X-Lab/SPROUT/blob/e9f3725277834cfe821daa281c03494eafd279c0/docs/decisions/0023-one-machine-validation.md) changes live validation for [ADR-0019 C1–C3](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md#L99-L103). [ADR-0021 D3](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) requires PostgreSQL.
 
-The [two-worker harness](hosts.md) keeps PostgreSQL and Service on the controller. A and B use separately addressed accounts and disposable stores. The test adapter carries typed operations over SSH standard streams. It does not expose SQL to workers or deploy a production endpoint. The local runs used private PostgreSQL and fixture storage. No live machine, mirror, model provider or trainer participated.
-
-[ADR-0019 · C1–C3](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md) defines the cases. [ADR-0021 · D3](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) requires PostgreSQL.
-
-![Local admission and proposed A and B connections](context.svg)
+![One machine, one worker and a fresh reader](context.svg)
 
 ## Invariants
 
-1. Bind the reservation to the exact worker cache. Hold pins through trial shutdown.
-2. Recheck capacity and the existing admission guard. A stale hold cannot authorize a new claim.
-3. Keep cleanup outside the claim path. A veto or uncertain reference protects the object.
-4. A skip supplies no evidence about either host. Require one winner and one sealed result in the live race.
+1. Keep the worker graph, btrfs store, locks and working directory separate from Run Store data.
+2. Keep pins and reservations through shutdown. Only a new hold can restart admission after a pause.
+3. A cache owner must confirm an idle rebuildable entry under the existing locks. The worker never reclaims automatically.
+4. A trial exit alone cannot prove success. Verify overlay output, scripted dispatches and one sealed result.
 
-![Reservation failure and a fresh attempt on the same queued root](flow.svg)
+![Admission and failure paths](flow.svg)
 
 ## Quick Demo
 
-From the SPROUT root use unprivileged Linux, Python 3.12, `.[harbor,dev]`, `sprout_ext/requirements.txt` and PostgreSQL 16 server tools on PATH. Follow [Reproduce](verification.md#reproduce) for local isolation. The test submits `study/root` from the Harbor shell fixture. It removes the store reading just after the fake base is pinned and restores 100 data bytes and 20 metadata bytes before the second poll. The trial double returns reward 1.
+From the SPROUT root use Python 3.12, `.[harbor,dev]`, `sprout_ext/requirements.txt`, a private PostgreSQL 16 socket, rootless Podman 6, btrfs and two local OCI layouts. Set `SPROUT_M1H_CONFIG` to the private [single-worker configuration](hosts.md#configuration) with fresh directories. The primary input is a slim Python 3.11 image pinned by the local index. This case denies access to its manifest, restores it and retries.
 
 ```bash
-unset SPROUT_M1H_CONFIG
-python3 -m pytest -q -s -rs 'tests/extension/test_submission.py::test_m1h_reservation[after_pin]'
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_cache.py::test_m1h_live_denial
 echo "exit=$?"
 ```
 
 ```text
-after_pin pause=unknown filesystem or metadata queued=1 starts=0 fresh_hold=1 finished=1 released=1  <-- new: pause before claim, then finish with a new hold
+publisher_exit=0 source=gone digest=787d0c5aa2b8
+store_id=048cde1f1b6b2b4f bytes 3992829952 metadata 774930432
+credential=checked rootless=true cold=absent
+image@sha256:4fe1e2a1e2068a93c8c5992a0a2e3edadacbfaa75ee1301bf6cd577a86b990a2 (linux/amd64): registry access denied. Restore pull access for the worker account in its configured registry or mirror, then retry prepare with the same pinned image.  <-- new: identify the refused image and recovery action
+ready 179b34bd0da8 ro=true platform=linux/amd64
+access=restored digest=sha256:4fe1e2a1e2068a93c8c5992a0a2e3edadacbfaa75ee1301bf6cd577a86b990a2  <-- new: same digest after restoring access
+verified=true overlay=replayed scripted_requests=2
+reopen finished {'reward': 1.0} leases=1 receipts=1  <-- new: one result from the verified trial
 .
-1 passed in 1.22s
+1 passed, 1 warning in 51.30s
 exit=0
 ```
 
-The `<-- new:` suffix is an annotation. A pin keeps a cache entry in use. A hold reserves projected growth. Check the queued state and zero starts together, then the single finish and release. Elapsed time varies. [Before the change](checks.md#red-and-green), this case failed because the worker did not raise `Paused`.
+The `<-- new:` notes are annotations. The image label replaces the private registry location. The digest must match after recovery. The store ID is a one-way fingerprint. The two counts after it are free data and metadata bytes. `ro` means read-only. IDs, timing and free space vary.
 
-![Fixture data and metadata plan](input.svg)
-
-## Integration
-
-Pass `reserve=lambda task: manager.reserve(plan_for(task))` to the existing worker constructor. Use the same cache for `Capacity` and `Worker`. Include projected pull, extraction, sandbox and upload costs. Handle `Paused` at the caller. Do not reuse the hold. A pause after claim does not undo a lease or schedule a retry.
-
-The controller's test adapter uses the same guarded `WorkerLeases.record` operation as the local worker. The public trial API and the M1f capacity, cache and reclaim modules are unchanged.
+![Primary and auxiliary inputs with the observed pull timeline](input.svg)
 
 ## Verification
 
-[Local checks and skip reasons](checks.md) · [Stage 2 preparation and configuration](hosts.md#configuration)
+[Reproduce](verification.md#reproduce) · [Sanitized live transcripts](live.txt) · [Failed attempts and local checks](checks.md) · [Operator checklist](hosts.md#isolation)
 
-| Independent command | Evidence |
+| Case | Surface |
 | --- | --- |
-| [Reading lost after pin](verification.md#reading-lost-after-pin) | Local |
+| [Live pickup](verification.md#live-pickup) | Live |
+| [Live declared image](verification.md#live-declared-image) | Live |
+| [Live Dockerfile only](verification.md#live-dockerfile-only) | Live |
+| [Live registry recovery](verification.md#live-registry-recovery) | Live |
+| [Live contention](verification.md#live-contention) | Live |
+| [Live pressure](verification.md#live-pressure) | Live |
+| [Lost reading after pin](verification.md#lost-reading-after-pin) | Local |
 | [One byte short](verification.md#one-byte-short) | Local |
-| [Unknown at entry](verification.md#unknown-at-entry) | Local |
+| [Unknown capacity](verification.md#unknown-capacity) | Local |
 | [Configuration](verification.md#configuration) | Local |
-| [Idle cache control](verification.md#idle-cache-control) | Local |
-| [C1 B only](verification.md#c1-b-only) | Disabled only |
-| [C1 two claims](verification.md#c1-two-claims) | Disabled only |
-| [C2 A registry](verification.md#c2-a-registry) | Disabled only |
-| [C2 B registry](verification.md#c2-b-registry) | Disabled only |
-| [C2 A warm declared image](verification.md#c2-a-warm-declared-image) | Disabled only |
-| [C2 A warm Dockerfile only](verification.md#c2-a-warm-dockerfile-only) | Disabled only |
-| [C2 B warm declared image](verification.md#c2-b-warm-declared-image) | Disabled only |
-| [C2 B warm Dockerfile only](verification.md#c2-b-warm-dockerfile-only) | Disabled only |
-| [C3 A contention](verification.md#c3-a-contention) | Disabled only |
-| [C3 B contention](verification.md#c3-b-contention) | Disabled only |
-| [C3 A pressure](verification.md#c3-a-pressure) | Disabled only |
-| [C3 B pressure](verification.md#c3-b-pressure) | Disabled only |
+| [Redaction control](verification.md#redaction-control) | Local |
+| [Claim exclusivity](verification.md#claim-exclusivity) | Local |
+
+## Limits
+
+The live run excludes handoff to a second worker, a two-worker claim race and preference between warm and cold workers. The existing PostgreSQL concurrency test covers claim exclusivity separately. One machine cannot establish independent disks, clock skew or a network partition between machines. M2 recovery, external mirrors, paid models and training are outside these results.
+
+The registry served local OCI layouts. Stale inventory uses a controlled age. Pressure comes from an unavailable measurement and an oversized projected reservation on measured storage. No disk was filled. Sentinel files represent protected input, trial and pending upload content. The sandbox and retained snapshot are real.
 
 ## Progress
 
-- [x] Reproduce the missing capacity check and verify recovery with a fresh hold.
-- [x] Check configuration offline and observe all twelve live cases skip without activation.
-- [ ] Select A/B, provision disposable resources and collect C1–C3 on both accounts. Keep the PR in Draft until then.
+- [x] Connect capacity admission and demonstrate the regression before and after the fix.
+- [x] Run six independent live cases with zero skips and verify the local PostgreSQL race separately.
+- [x] Check the evidence and pull request text against private identifiers.

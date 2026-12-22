@@ -1,37 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" font-family="DejaVu Sans, sans-serif" role="img"><title>A pin alone cannot authorize a claim</title><desc>Observed in the after_pin fixture. A lost reading leaves the same root queued until the next reservation.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" font-family="DejaVu Sans, sans-serif" role="img"><title>From a queued root to one sealed result</title><desc>The worker checks its graph and capacity before claiming. A pin alone cannot authorize a start.</desc>
 <defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#698398"/></marker></defs>
 <rect width="1120" height="540" fill="#f1f5f9"/><rect width="1120" height="128" fill="#122c45"/>
-<text x="36" y="30" font-size="16" font-weight="700" fill="#8edfd4">SPROUT    /    M1h     •     02     /     STAGE 1</text>
-<text x="36" y="74" font-size="32" font-weight="700" fill="white">A pin alone cannot authorize a claim</text>
-<text x="36" y="108" font-size="19" font-weight="400" fill="#d6e5ff">Observed in the after_pin fixture. A lost reading leaves the same root queued until the next reservation.</text>
-<rect x="36" y="155" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
-<text x="54" y="189" font-size="22" font-weight="700" fill="#955018">PostgreSQL</text>
-<text x="54" y="223" font-size="19" font-weight="400" fill="#213a54">1 queued root</text>
-<text x="54" y="249" font-size="19" font-weight="400" fill="#213a54">No running trial</text>
-<path d="M360,217 L394,217" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
-<rect x="398" y="155" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
-<text x="416" y="189" font-size="22" font-weight="700" fill="#955018">Reserve + prepare</text>
-<text x="416" y="223" font-size="19" font-weight="400" fill="#213a54">Pin the verified base</text>
-<text x="416" y="249" font-size="19" font-weight="400" fill="#213a54">Space becomes unknown</text>
-<path d="M722,217 L756,217" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
-<rect x="760" y="155" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
-<text x="778" y="189" font-size="22" font-weight="700" fill="#955018">Admission pauses</text>
-<text x="778" y="223" font-size="19" font-weight="400" fill="#213a54">0 starts • 0 results</text>
-<text x="778" y="249" font-size="19" font-weight="400" fill="#213a54">Release pin and hold</text>
-<path d="M920,280 L920,311" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
-<rect x="760" y="316" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
-<text x="778" y="350" font-size="22" font-weight="700" fill="#006d68">New reservation</text>
-<text x="778" y="384" font-size="19" font-weight="400" fill="#213a54">Restore 100 data bytes</text>
-<text x="778" y="410" font-size="19" font-weight="400" fill="#213a54">Recheck before claim</text>
-<rect x="398" y="316" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
-<text x="416" y="350" font-size="22" font-weight="700" fill="#006d68">Worker.run_once</text>
-<text x="416" y="384" font-size="19" font-weight="400" fill="#213a54">1 trial double</text>
-<text x="416" y="410" font-size="19" font-weight="400" fill="#213a54">1 sealed result</text>
-<rect x="36" y="316" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
-<text x="54" y="350" font-size="22" font-weight="700" fill="#006d68">Reader</text>
-<text x="54" y="384" font-size="19" font-weight="400" fill="#213a54">Reopen by experiment</text>
-<text x="54" y="410" font-size="19" font-weight="400" fill="#213a54">finished • reward 1</text>
-<path d="M758,378 L724,378" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
-<path d="M396,378 L362,378" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
-<text x="36" y="512" font-size="18" font-weight="700" fill="#122c45">Boundary    /    No sample delivery, training consumer or paid execution in this stage.</text>
+<text x="36" y="30" font-size="16" font-weight="700" fill="#8edfd4">SPROUT    /    M1h     •     02     /     STAGE 2</text>
+<text x="36" y="74" font-size="32" font-weight="700" fill="white">From a queued root to one sealed result</text>
+<text x="36" y="108" font-size="19" font-weight="400" fill="#d6e5ff">The worker checks its graph and capacity before claiming. A pin alone cannot authorize a start.</text>
+<rect x="36" y="156" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="54" y="190" font-size="22" font-weight="700" fill="#006d68">Queued in PostgreSQL</text>
+<text x="54" y="224" font-size="19" font-weight="400" fill="#213a54">Check session and input</text>
+<text x="54" y="250" font-size="19" font-weight="400" fill="#213a54">Check space and cache</text>
+<path d="M360,218 L394,218" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="398" y="156" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="416" y="190" font-size="22" font-weight="700" fill="#006d68">One leased root</text>
+<text x="416" y="224" font-size="19" font-weight="400" fill="#213a54">Recheck before launch</text>
+<text x="416" y="250" font-size="19" font-weight="400" fill="#213a54">Run the public trial API</text>
+<path d="M722,218 L756,218" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="760" y="156" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="778" y="190" font-size="22" font-weight="700" fill="#006d68">Finished in PostgreSQL</text>
+<text x="778" y="224" font-size="19" font-weight="400" fill="#213a54">Commit result digest</text>
+<text x="778" y="250" font-size="19" font-weight="400" fill="#213a54">Read the verified reward</text>
+<path d="M196,281 L196,320" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<path d="M305,281 L485,320" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<path d="M923,281 L923,320" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="36" y="327" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
+<text x="54" y="361" font-size="22" font-weight="700" fill="#955018">Failed preflight</text>
+<text x="54" y="395" font-size="19" font-weight="400" fill="#213a54">0 requests • still queued</text>
+<text x="54" y="421" font-size="19" font-weight="400" fill="#213a54">Retry with a new hold</text>
+<rect x="398" y="327" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
+<text x="416" y="361" font-size="22" font-weight="700" fill="#955018">Registry refusal</text>
+<text x="416" y="395" font-size="19" font-weight="400" fill="#213a54">Show digest and remedy</text>
+<text x="416" y="421" font-size="19" font-weight="400" fill="#213a54">Restore access and retry</text>
+<rect x="760" y="327" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
+<text x="778" y="361" font-size="22" font-weight="700" fill="#955018">Future consumer</text>
+<text x="778" y="395" font-size="19" font-weight="400" fill="#213a54">Training and delivery</text>
+<text x="778" y="421" font-size="19" font-weight="400" fill="#213a54">Outside this test</text>
+<text x="36" y="512" font-size="18" font-weight="700" fill="#122c45">One machine cannot establish independent clock behavior or a network partition across machines.</text>
 </svg>
