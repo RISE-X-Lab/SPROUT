@@ -11,7 +11,7 @@ import secrets
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from decimal import Decimal, InvalidOperation
 from http import HTTPStatus
 from threading import Event, Lock
@@ -58,17 +58,19 @@ def _receipt(usage: Any, request_id: str | None, dimensions: Units) -> Receipt:
 class _Handoff(httpx.BaseTransport):
     """Signal HTTPX transport entry separately from the provider response."""
 
-    def __init__(self, downstream: httpx.BaseTransport) -> None:
+    def __init__(self, downstream: httpx.BaseTransport, local: AbstractContextManager[None]) -> None:
+        self.local = local
         self.downstream = downstream
         self.ready = Event()
         self.accepted = False
         self.deadline = 0.0
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        if time.monotonic() >= self.deadline:
-            raise LeaseLost
-        self.accepted = True
-        self.ready.set()
+        with self.local:
+            if time.monotonic() >= self.deadline:
+                raise LeaseLost
+            self.accepted = True
+            self.ready.set()
         return self.downstream.handle_request(request)
 
     def close(self) -> None:
@@ -245,7 +247,9 @@ class Meter:
         }
         request_id = None
         try:
-            transport = _Handoff(self._transport or httpx.HTTPTransport(retries=0, trust_env=False))
+            transport = _Handoff(
+                self._transport or httpx.HTTPTransport(retries=0, trust_env=False), self._leases._handoff()
+            )
             with httpx.Client(transport=transport, trust_env=False, follow_redirects=False) as client:
                 request = client.build_request("POST", self._url, content=body, headers=headers)
                 response = send(client, request, transport)

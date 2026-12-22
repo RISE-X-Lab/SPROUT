@@ -17,8 +17,8 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -708,7 +708,16 @@ class Isolation:
                 is not None
             )
 
-        return FundedLeases(api._service, admitted, api.book, api.ceiling)
+        @contextmanager
+        def handoff() -> Iterator[None]:
+            if not self.allowed():
+                raise LeaseLost
+            with self._watch._handoff():
+                yield
+
+        scoped = FundedLeases(api._service, admitted, api.book, api.ceiling)
+        scoped._handoff = handoff
+        return scoped
 
     def acknowledge(self, grant: Grant, sent: float) -> bool:
         with self._lock:

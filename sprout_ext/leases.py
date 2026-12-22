@@ -8,7 +8,7 @@ import math
 import secrets
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from threading import Lock, Timer
 
@@ -124,6 +124,7 @@ class Leases:
     def __init__(self, service: Service, admit: Admission):
         self._service = service
         self._admit = admit
+        self._handoff: Callable[[], AbstractContextManager[None]] = nullcontext
 
     def _on_claim(self, db: Connection, lease: Lease) -> None:
         """Attach new-attempt state before commit. Raising rolls back the entire claim."""
@@ -305,6 +306,14 @@ class Watchdog:
                 return
             self._close()
         self._stop()
+
+    @contextmanager
+    def _handoff(self) -> Iterator[None]:
+        """Order local closure against transport acceptance only. Never hold this over provider I/O."""
+        with self._lock:
+            if self._closed or self._clock() >= self._deadline:
+                raise LeaseLost
+            yield
 
     def running(self) -> bool:
         """Check just before starting work. A late timer cannot extend authority."""
