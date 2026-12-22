@@ -3,10 +3,15 @@
 import hashlib
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from decimal import Decimal
 
 import pytest
+
+from sprout._run.events import CHECKPOINT_CAPTURED, FORK_ORIGIN, GATEWAY_RAW, RUN_FINISHED
+from sprout._run.export import EXPORT_KEYS, export_records
+from sprout._run.journal import JournalWriter, encode_json
 from sprout_ext.history import (
     Chunk,
     Conflict,
@@ -17,10 +22,6 @@ from sprout_ext.history import (
     Withheld,
     initialize_history,
 )
-
-from sprout._run.events import CHECKPOINT_CAPTURED, FORK_ORIGIN, GATEWAY_RAW, RUN_FINISHED
-from sprout._run.export import EXPORT_KEYS, export_records
-from sprout._run.journal import JournalWriter, encode_json
 from sprout_ext.service import Forbidden, Service
 from sprout_ext.store import Store
 from tests.extension.test_claims import Study
@@ -134,7 +135,7 @@ def test_offline(lab, socket_dir):
     dbkeys = lab.study.keys
     shutil.rmtree(lab.root / "source")
     lab.store.close()
-    with Store(socket_dir) as reopened:
+    with closing(Store(socket_dir)) as reopened:
         sample = History(Service(reopened, dbkeys), "study").export(lab.reader, child)
     assert len(sample.records) == len(local) == 6
     assert all(tuple(row) == EXPORT_KEYS for row in sample.records)
