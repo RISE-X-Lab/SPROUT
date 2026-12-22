@@ -704,8 +704,11 @@ class Parents:
                 if status == required:
                     bundle = self._bundle(db, parent)
             except Rejected as exc:
-                if status == required and status.state == "released":
-                    self._invalidate(db, branch, status.version)
+                if status == required:
+                    issues = str(exc).removeprefix("enrollment mismatch: ").split(", ")
+                    db.execute("UPDATE parent_branches SET issues=%s WHERE id=%s", (issues, branch))
+                    if status.state == "released":
+                        self._invalidate(db, branch, status.version)
                 failure = exc
             else:
                 yield db, session, parent, bundle
