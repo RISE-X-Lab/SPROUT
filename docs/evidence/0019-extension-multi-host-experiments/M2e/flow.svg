@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>One decision survives three competing requests</title><desc>The database locks the original branch. Repeating the same choice returns the recorded receipt.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-4    •    C5      /      M2e       02</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">One decision survives three competing requests</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">The database locks the original branch. Repeating the same choice returns the recorded receipt.</text>
+<rect x="32" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="189" fill="#00665f" font-size="22" font-weight="700">PostgreSQL</text>
+<text x="49" y="223" fill="#122c43" font-size="19" font-weight="400">Branch · version 2</text>
+<text x="49" y="251" fill="#122c43" font-size="19" font-weight="400">State needs_choice</text>
+<text x="357" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="415" y="189" fill="#00665f" font-size="22" font-weight="700">Submitter decision</text>
+<text x="415" y="223" fill="#122c43" font-size="19" font-weight="400">Check version and actor</text>
+<text x="415" y="251" fill="#122c43" font-size="19" font-weight="400">Verify alternate if selected</text>
+<text x="723" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="155" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="781" y="189" fill="#2750a0" font-size="22" font-weight="700">One transaction</text>
+<text x="781" y="223" fill="#122c43" font-size="19" font-weight="400">Save one receipt</text>
+<text x="781" y="251" fill="#122c43" font-size="19" font-weight="400">Retire the old branch</text>
+<text x="32" y="316" fill="#486178" font-size="21" font-weight="700">Read the original history after resolution</text>
+<rect x="32" y="330" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="364" fill="#00665f" font-size="22" font-weight="700">Run Store</text>
+<text x="49" y="398" fill="#122c43" font-size="19" font-weight="400">Sealed attempt and run</text>
+<text x="49" y="426" fill="#122c43" font-size="19" font-weight="400">5 journal events</text>
+<text x="357" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="330" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="364" fill="#2750a0" font-size="22" font-weight="700">History export</text>
+<text x="415" y="398" fill="#122c43" font-size="19" font-weight="400">1 scripted call record</text>
+<text x="415" y="426" fill="#122c43" font-size="19" font-weight="400">Original step 1</text>
+<text x="723" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="330" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="364" fill="#8a440b" font-size="22" font-weight="700">Future integration</text>
+<text x="781" y="398" fill="#122c43" font-size="19" font-weight="400">Funding and execution</text>
+<text x="781" y="426" fill="#122c43" font-size="19" font-weight="400">Delivery to training</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">The fixture verifies the exported record. No training or paid execution runs here.</text>
+</svg>

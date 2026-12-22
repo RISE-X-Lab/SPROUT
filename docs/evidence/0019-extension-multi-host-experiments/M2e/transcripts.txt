@@ -1,0 +1,104 @@
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_deletion[snapshot]'
+deleted snapshot needs_choice history=5 step=1 calls=0 charges=0 leases=0
+.
+1 passed in 1.00s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_deletion[trial]'
+deleted trial needs_choice history=5 step=1 calls=0 charges=0 leases=0
+.
+1 passed in 1.02s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_absence
+missing=config,snapshot,sidecar waiting_for_parent calls=0 charges=0 leases=0
+submitter confirmed permanent loss needs_choice history=5 calls=0 charges=0 leases=0
+.
+1 passed in 1.01s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_identity
+same display label: installation mismatch denied; store id, filesystem rejected calls=0 charges=0 leases=0
+.
+1 passed in 0.97s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_unproven
+unchanged=denied missing=trial path waiting_for_parent calls=0 charges=0 leases=0
+.
+1 passed in 0.96s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_resolve[cancel]'
+before needs_choice history=5 step=1 calls=0 charges=0 leases=0
+after cancel step None budget None actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
+.
+1 passed in 0.98s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_resolve[replace]'
+before needs_choice history=5 step=1 calls=0 charges=0 leases=0
+after replace step 2 budget None actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
+.
+1 passed in 0.99s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_resolve[root]'
+before needs_choice history=5 step=1 calls=0 charges=0 leases=0
+after root step None budget 12.3401 actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
+.
+1 passed in 0.98s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_alternate_checks
+invalid step, original, absent, writable, missing sidecar rejected receipts=0 calls=0 charges=0 leases=0
+.
+1 passed in 0.97s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_gate
+invalid budget, mixed choices, stale version, wrong role and stale session denied calls=0 charges=0 leases=0
+.
+1 passed in 1.01s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_once[cancel]'
+before calls=0 charges=0 leases=0
+cancel requests=3 receipts=1 after calls=0 charges=0 leases=0
+.
+1 passed in 0.99s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_once[replace]'
+before calls=0 charges=0 leases=0
+replace requests=3 receipts=1 after calls=0 charges=0 leases=0
+.
+1 passed in 0.98s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_once[root]'
+before calls=0 charges=0 leases=0
+root requests=3 receipts=1 after calls=0 charges=0 leases=0
+.
+1 passed in 0.97s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_once[mixed]'
+before calls=0 charges=0 leases=0
+mixed requests=3 receipts=1 after calls=0 charges=0 leases=0
+.
+1 passed in 0.97s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_session_race
+premature choice denied session changed during proof receipts=0 calls=0 charges=0 leases=0
+.
+1 passed in 0.96s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_control
+blocked calls=0 charges=0 leases=0
+independent control calls=1 scripted units=0.25
+.
+1 passed in 0.96s
+exit=0
