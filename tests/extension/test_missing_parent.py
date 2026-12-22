@@ -66,10 +66,14 @@ def inspect(c):
     return report
 
 
-def probe(c, *tasks):
+def dispatch(c, *tasks):
     for task in tasks:
         if task and c.leases.claim(c.token, c.experiment, task, uuid4().hex):
             c.calls.append(Decimal("0.25"))
+
+
+def probe(c, *tasks):
+    dispatch(c, *tasks)
     with c.store.transaction() as db:
         assert db.execute(
             "SELECT count(*) FROM task_leases WHERE task_id=ANY(%s)", (list(tasks),)
@@ -142,6 +146,7 @@ def test_identity(lost):
     with pytest.raises(Rejected, match="store id.*filesystem"):
         asyncio.run(changed.prove(c.token, c.old, 1, c.local))
     assert inspect(c).status.state == WAIT
+    assert inspect(c).issues == ("store id", "filesystem")
     print("same display label: installation mismatch denied; store id, filesystem rejected", probe(c, c.old))
 
 
@@ -294,3 +299,13 @@ def test_session_race(lost):
         resolve(c, "replace", **(alternate(c) | {"local": replace(c.local, subvolume=rotate)}))
     assert inspect(c).receipt is None
     print("premature choice denied session changed during proof receipts=0", probe(c, c.old))
+
+
+def test_control(lost):
+    c = lost
+    confirm(c)
+    print("blocked", probe(c, c.old))
+    control = submit(c.service, c.write, c.experiment, "control", c.bundle)
+    dispatch(c, control.task_id)
+    assert c.calls == [Decimal("0.25")]
+    print("independent control calls=1 scripted units=0.25")
