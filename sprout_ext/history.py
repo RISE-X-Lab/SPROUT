@@ -268,16 +268,19 @@ class History:
         return row
 
     def confirmed(self, token: str, stream: Stream) -> list[str]:
-        """Return only hashes up to the first hole, never the stored journal bodies."""
+        """Check bytes in PostgreSQL and return hashes only up to the first gap or mismatch."""
         with self.service.authorized(token, role="worker", experiment=self.experiment) as (db, session):
             if self._owned(db, session.principal.subject, stream)[3]:
                 raise Conflict("stream quarantined")
             hashes: list[str] = []
-            for seq, digest in db.execute(
-                "SELECT seq,digest FROM history_chunks WHERE attempt=%s AND run=%s ORDER BY seq",
+            for seq, digest, actual in db.execute(
+                """
+                SELECT seq,digest,encode(sha256(body),'hex') FROM history_chunks
+                WHERE attempt=%s AND run=%s ORDER BY seq
+                """,
                 (stream.attempt, stream.run),
             ):
-                if seq != len(hashes) + 1:
+                if seq != len(hashes) + 1 or actual != digest:
                     break
                 hashes.append(digest)
             return hashes
@@ -298,10 +301,22 @@ class History:
                 if not _positive(item.seq) or item.digest != _hash(item.body):
                     raise ValueError("chunk integrity")
                 row = db.execute(
-                    "SELECT body FROM history_chunks WHERE attempt=%s AND run=%s AND seq=%s", (*key, item.seq)
+                    """
+                    SELECT body,digest FROM history_chunks
+                    WHERE attempt=%s AND run=%s AND seq=%s FOR UPDATE
+                    """,
+                    (*key, item.seq),
                 ).fetchone()
-                if row and row[0] == item.body:
-                    return
+                if row and row[1] == item.digest:
+                    if row[0] == item.body:
+                        return
+                    # Only restore damaged bytes to the original commitment. Never replace a valid body.
+                    if _hash(row[0]) != row[1]:
+                        db.execute(
+                            "UPDATE history_chunks SET body=%s WHERE attempt=%s AND run=%s AND seq=%s",
+                            (item.body, *key, item.seq),
+                        )
+                        return
                 if not row and (final is None or item.seq <= final):
                     event = _decode(item.body, stream.run, item.seq)
                     if event["type"] == FORK_ORIGIN:
@@ -496,11 +511,12 @@ class Uploader:
                     self.api.put(token, self.stream, Chunk(seq, body, checksum))
                 self.sent = seq
                 self.offset = source.tell()
-        if not closed:
-            return self.sent
-        if self.sent < len(hashes):
-            raise Conflict("journal shortened")
-        self.api.put(token, self.stream, Manifest(self.sent, count, sha.hexdigest()))
-        if self.api.verified(token, self.stream):
-            self.pin.unlink(missing_ok=True)
-        return self.sent
+        if closed:
+            if self.sent < len(hashes):
+                raise Conflict("journal shortened")
+            self.api.put(token, self.stream, Manifest(self.sent, count, sha.hexdigest()))
+            if self.api.verified(token, self.stream):
+                self.pin.unlink(missing_ok=True)
+                return self.sent
+        # The local cursor can be ahead of the intact prefix if bytes changed during this sync.
+        return len(self.api.confirmed(token, self.stream))
