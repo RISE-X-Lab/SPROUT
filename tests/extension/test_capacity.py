@@ -126,6 +126,46 @@ def test_before_extract(cache, tmp_path):
     asyncio.run(scenario())
 
 
+def test_m1h_unallocated(cache, tmp_path):
+    """Replay the two outstanding holds and the last warm-up on the same store."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from tests.extension import hosts
+
+    def probe(command, **kwargs):
+        if command[0] == "findmnt":
+            return "btrfs fs1"
+        if command[2] == "df":
+            return (
+                "Data, single: total=5377097728, used=2984124416\n"
+                "Metadata, DUP: total=1073741824, used=240926720\n"
+            )
+        return (
+            "Device unallocated: 314581188608\nDevice missing: 0\nMultiple profiles: no\n"
+            "Data,single: Size:5377097728, Used:2984124416 (55.50%)\n"
+            "Metadata,DUP: Size:1073741824, Used:240926720 (22.44%)\n"
+        )
+
+    def measure(path):
+        if path == tmp_path:
+            return Volume("graph", 2**36, None)
+        return hosts.measure_linux(path)
+
+    async def scenario():
+        manager = Capacity(cache, tmp_path, hosts.FLOOR, 1, measure=measure)
+        warm = replace(hosts.PLAN, sandbox=Space(0, 0), upload=Space(0, 0))
+        async with manager.reserve(hosts.PLAN), manager.reserve(warm):
+            async with manager.reserve(warm) as last:
+                await last.check()
+                assert last.eligible
+                print("pool_free=2392973312 required=2415919104 holds=3 admitted")
+
+    stat = SimpleNamespace(f_bavail=316973113344, f_frsize=1)
+    with patch("subprocess.check_output", side_effect=probe), patch("os.statvfs", return_value=stat):
+        asyncio.run(scenario())
+
+
 def test_linux_probe(tmp_path):
     from sprout_ext.capacity import measure_linux
 
