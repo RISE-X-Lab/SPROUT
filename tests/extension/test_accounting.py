@@ -533,6 +533,7 @@ class Script:
 
     def __init__(self, study):
         import httpx
+
         from sprout_ext.meter import Meter
 
         self.s = study
@@ -768,3 +769,51 @@ def test_meter_unavailable(meter):
     meter.s.store.close()
     assert meter.send().status_code == 503 and not meter.calls
     print("store unavailable, no dispatch")
+
+
+def test_meter_closed_during_bounds(meter, monkeypatch):
+    route = meter.meter.gateway(meter.s.worker, meter.lease)
+    key = route.__enter__().resolve_key()
+
+    def close(payload):
+        route.__exit__(None, None, None)
+        return Script.bounds(payload)
+
+    monkeypatch.setattr(meter.meter, "_bounds", close)
+    meter.replies.append({"cost_usd": "0.12"})
+    response = meter.send(key)
+    assert response.status_code == 401 and not meter.calls
+    meter.s.check("0", ".30", ".70")
+    print("route closed during sizing, no reservation or send")
+
+
+def test_meter_parallel(meter):
+    barrier = Barrier(2)
+    meter.replies.append({})
+
+    def ask():
+        barrier.wait(timeout=5)
+        return meter.send(max_tokens=28).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        requests = [pool.submit(ask) for _ in range(2)]
+        assert sorted(f.result(timeout=10) for f in requests) == [200, 400]
+    meter.verify("0", ".60")
+    print("two concurrent requests for 0.60 each, one send, one rejection")
+
+
+def test_meter_dimensions(meter, monkeypatch):
+    for limit in [None, units(4, 7), {"input": 4, "output": 8}, units(0, 8)]:
+        monkeypatch.setattr(meter.meter, "_bounds", lambda payload, bound=limit: bound)
+        assert meter.send().status_code == 400
+    assert not meter.calls
+    meter.s.check("0", ".30", ".70")
+    print("absent, understated, partial and empty input ceilings refused")
+
+
+def test_meter_provider_echo(meter):
+    meter.replies.append({"cost_usd": "0.07", "detail": meter.key})
+    response = meter.send()
+    assert response.status_code == 502 and meter.key not in response.text
+    meter.verify(".07", "0")
+    print("unsafe response withheld, charge recorded once")
