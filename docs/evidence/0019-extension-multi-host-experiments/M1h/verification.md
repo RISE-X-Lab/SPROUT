@@ -1,6 +1,6 @@
 # Reproduce
 
-Run each scenario from the SPROUT repository root in a clean checkout of this PR. The individual runs used [implementation feec3c6](https://github.com/RISE-X-Lab/SPROUT/commit/feec3c6c3470cf78349fce017281dbc9c243ebb2) on 2026-12-21. The evidence revision adds documentation. [Integration base 7f1227d](https://github.com/RISE-X-Lab/SPROUT/tree/7f1227d867c15722ec20c59a2a1c782c9ad57b4c) supplies the previously accepted capacity, cache, lease and submission code.
+Run each scenario from the SPROUT repository root in a clean checkout of this PR. The individual runs used [implementation feec3c6](https://github.com/RISE-X-Lab/SPROUT/commit/feec3c6c3470cf78349fce017281dbc9c243ebb2) on 2026-12-21. These six isolated examples predate the capacity correction. Their original byte readings count only allocated pools. The two F1 checks below use [e68d237](https://github.com/RISE-X-Lab/SPROUT/commit/e68d23716064f090ac94d3205b1503e3e7f23faf). Use the [group protocol](hosts.md#repeat-both-orders) for repeatability on the published head. [Integration base 7f1227d](https://github.com/RISE-X-Lab/SPROUT/tree/7f1227d867c15722ec20c59a2a1c782c9ad57b4c) supplies the previously accepted capacity, cache, lease and submission code.
 
 ## Environment
 
@@ -26,6 +26,50 @@ For live commands, prepare [private storage, the service and two OCI layouts](ho
 Store IDs are anonymous filesystem and inode hashes. The two byte counts are the store's measured data and metadata headroom at entry. Digests, identities, timing and available capacity vary. The six live commands show warning totals without lengthy warning details. A skip or missing business assertion never establishes live behavior. The local commands explicitly disable live activation. No command needs objects left by a previous case.
 
 ![Image inputs and observed pull timeline](input.svg)
+
+## Third reservation
+
+**Question** · Can a second warm-up join an active trial and first warm-up when the allocated data pool is temporarily short?
+
+**Expected behavior** · With the captured single data and DUP metadata profile, admit and recheck the third hold. Use the original growth estimates and floors. This local replay uses real hold files and substitutes the filesystem readings. It requires no live configuration.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s tests/extension/test_capacity.py::test_m1h_unallocated
+echo "exit=$?"
+```
+
+```text
+pool_free=2392973312 required=2415919104 holds=3 admitted
+.
+1 passed in 0.17s
+exit=0
+```
+
+**How to check** · The required data exceeds the allocated headroom by 22,945,792 bytes. Three simultaneous holds must survive the recheck. See the [original refusal and fix](checks.md#f1-capacity-refusal).
+
+## Profile accounting
+
+**Question** · Can the probe count the same physical space twice or accept an ambiguous layout?
+
+**Expected behavior** · With 401 spare physical bytes, single data gains 200 logical bytes and DUP metadata gains 100. Round down the odd byte. Limit data to the filesystem reading. Reject mixed, missing, duplicate, inconsistent and unsupported profiles.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s tests/extension/test_capacity.py::test_linux_probe
+echo "exit=$?"
+```
+
+```text
+usage data=100 metadata=20 spare=401 split=300/120 statfs_cap=48 ambiguous=unknown
+.
+1 passed in 0.17s
+exit=0
+```
+
+**How to check** · The two original headrooms of 100 and 20 become 300 and 120. The cap case must return 48. The test separately checks both single and DUP and the blocked cases.
 
 ## Live pickup
 

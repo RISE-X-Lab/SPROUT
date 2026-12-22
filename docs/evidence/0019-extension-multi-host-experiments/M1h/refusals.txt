@@ -1,0 +1,36 @@
+F1 diagnostic replay on 96bab01d, default order, one worker on one machine
+Volume observations before and after the six tests, in bytes
+start
+    Device unallocated:		      314581188608
+    Free (estimated):		      317886062592	(min: 160595468288)
+Data,single: Size:5377097728, Used:2072223744 (38.54%)
+Metadata,DUP: Size:1073741824, Used:165560320 (15.42%)
+end
+    Device unallocated:		      314581188608
+    Free (estimated):		      316974002176	(min: 159683407872)
+Data,single: Size:5377097728, Used:2984284160 (55.50%)
+Metadata,DUP: Size:1073741824, Used:242024448 (22.54%)
+remaining_holds=0
+
+Rejection snapshots in observation order. Each line includes the live btrfs
+holds as data and metadata bytes, followed by filesystem usage. Empty brackets
+mean no live holds. Oversized estimates and the unavailable path are expected
+controls. The unexpected shortage is the overlap reservation.
+orig-declared foreground reserve data 2350379008 < 4611686020038000640 [] ['Device unallocated:\t\t      315654930432', 'Free (estimated):\t\t      318005309440\t(min: 160177844224)', 'Data,single: Size:4303355904, Used:1952976896 (45.38%)', 'Metadata,DUP: Size:1073741824, Used:159055872 (14.81%)']
+orig-declared foreground reserve data 2350379008 < 4611686020038000640 [] ['Device unallocated:\t\t      315654930432', 'Free (estimated):\t\t      318005309440\t(min: 160177844224)', 'Data,single: Size:4303355904, Used:1952976896 (45.38%)', 'Metadata,DUP: Size:1073741824, Used:159055872 (14.81%)']
+orig-declared foreground reserve data 2350379008 < 4611686020038000640 [] ['Device unallocated:\t\t      315654930432', 'Free (estimated):\t\t      318005309440\t(min: 160177844224)', 'Data,single: Size:4303355904, Used:1952976896 (45.38%)', 'Metadata,DUP: Size:1073741824, Used:159055872 (14.81%)']
+orig-declared foreground reserve data 2350379008 < 4611686020038000640 [] ['Device unallocated:\t\t      315654930432', 'Free (estimated):\t\t      318005309440\t(min: 160177844224)', 'Data,single: Size:4303355904, Used:1952976896 (45.38%)', 'Metadata,DUP: Size:1073741824, Used:159055872 (14.81%)']
+orig-declared foreground reserve data 2349682688 < 4611686020038000640 [] ['Device unallocated:\t\t      315654930432', 'Free (estimated):\t\t      318004613120\t(min: 160177147904)', 'Data,single: Size:4303355904, Used:1953673216 (45.40%)', 'Metadata,DUP: Size:1073741824, Used:159236096 (14.83%)']
+orig-dockerfile foreground reserve data 3423502336 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      318004690944\t(min: 160714096640)', 'Data,single: Size:5377097728, Used:1953595392 (36.33%)', 'Metadata,DUP: Size:1073741824, Used:158908416 (14.80%)']
+orig-dockerfile foreground reserve data 3423502336 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      318004690944\t(min: 160714096640)', 'Data,single: Size:5377097728, Used:1953595392 (36.33%)', 'Metadata,DUP: Size:1073741824, Used:158908416 (14.80%)']
+orig-dockerfile foreground reserve data 3423502336 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      318004690944\t(min: 160714096640)', 'Data,single: Size:5377097728, Used:1953595392 (36.33%)', 'Metadata,DUP: Size:1073741824, Used:158908416 (14.80%)']
+orig-dockerfile foreground reserve data 3423502336 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      318004690944\t(min: 160714096640)', 'Data,single: Size:5377097728, Used:1953595392 (36.33%)', 'Metadata,DUP: Size:1073741824, Used:158908416 (14.80%)']
+orig-dockerfile foreground reserve data 3422724096 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      318003912704\t(min: 160713318400)', 'Data,single: Size:5377097728, Used:1954373632 (36.35%)', 'Metadata,DUP: Size:1073741824, Used:159121408 (14.82%)']
+orig-pressure foreground reserve space or reservation [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      317092626432\t(min: 159802032128)', 'Data,single: Size:5377097728, Used:2865659904 (53.29%)', 'Metadata,DUP: Size:1073741824, Used:233930752 (21.79%)']
+orig-pressure foreground reserve data 2511437824 < 4611686019232694272 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      317092626432\t(min: 159802032128)', 'Data,single: Size:5377097728, Used:2865659904 (53.29%)', 'Metadata,DUP: Size:1073741824, Used:233930752 (21.79%)']
+orig-pressure foreground reserve data 2392604672 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      316973793280\t(min: 159683198976)', 'Data,single: Size:5377097728, Used:2984493056 (55.50%)', 'Metadata,DUP: Size:1073741824, Used:243580928 (22.69%)']
+orig-pressure foreground reserve data 2392604672 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      316973793280\t(min: 159683198976)', 'Data,single: Size:5377097728, Used:2984493056 (55.50%)', 'Metadata,DUP: Size:1073741824, Used:243580928 (22.69%)']
+orig-pressure foreground reserve data 2392604672 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      316973793280\t(min: 159683198976)', 'Data,single: Size:5377097728, Used:2984493056 (55.50%)', 'Metadata,DUP: Size:1073741824, Used:243580928 (22.69%)']
+orig-pressure foreground reserve data 2392604672 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      316973793280\t(min: 159683198976)', 'Data,single: Size:5377097728, Used:2984493056 (55.50%)', 'Metadata,DUP: Size:1073741824, Used:243580928 (22.69%)']
+orig-pressure foreground reserve data 2392604672 < 4611686020038000640 [] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      316973793280\t(min: 159683198976)', 'Data,single: Size:5377097728, Used:2984493056 (55.50%)', 'Metadata,DUP: Size:1073741824, Used:243580928 (22.69%)']
+orig-overlap foreground reserve data 2392973312 < 2415919104 [[{'data': 1342177280, 'metadata': 33554432}], [{'data': 268435456, 'metadata': 16777216}]] ['Device unallocated:\t\t      314581188608', 'Free (estimated):\t\t      316974161920\t(min: 159683567616)', 'Data,single: Size:5377097728, Used:2984124416 (55.50%)', 'Metadata,DUP: Size:1073741824, Used:240926720 (22.44%)']

@@ -2,7 +2,9 @@
 
 ## What Changed
 
-A researcher could lose a capacity reading after image preparation and still see a claim. The worker used to call cache admission directly. Now `Worker.run_once()` obtains a fresh M1f reservation through `reserve(task)` and uses `Reservation.admission` for each lease operation. A missing or low reading before claim leaves the root queued. After recovery a new poll can run that same root once.
+A researcher could see a warm-up refused even with more than 300 billion bytes available on the device. The worker counted only already allocated btrfs pools. When a third participant was refused, the other two timed out. [F1](https://github.com/RISE-X-Lab/SPROUT/pull/33#issuecomment-7939299804) reproduces this order-dependent failure.
+
+`Worker.run_once()` acquires a fresh space reservation before preparing images or claiming a root. `measure_linux()` now reads both pools and unallocated bytes from one usage report. It splits the physical budget between data and metadata, then accounts for duplicate copies. An unsupported profile, a missing measurement or insufficient headroom still leaves the task queued. Recovery requires a new hold. A failed recheck prevents a stale write.
 
 The [live harness](hosts.md) runs one worker on one machine. It submits a temporary Harbor task, exits the publisher, checks the private store and pulls verified bytes. The public `sprout.run` executes a scripted trial in rootless Podman. A fresh reader reopens one result by experiment ID. On a refused pull, the operator sees the digest, reason and recovery steps. Restoring access to the private registry allows preparation of the same digest.
 
@@ -16,10 +18,31 @@ The [live harness](hosts.md) runs one worker on one machine. It submits a tempor
 2. Keep pins and reservations through shutdown. Only a new hold can restart admission after a pause.
 3. A cache owner must confirm an idle rebuildable entry under the existing locks. The worker never reclaims automatically.
 4. A trial exit alone cannot prove success. Verify overlay output, scripted dispatches and one sealed result.
+5. Preserve the 512 MiB data and 64 MiB metadata floors. Never offer the same unallocated byte to both pools.
 
 ![Admission and failure paths](flow.svg)
 
 ## Quick Demo
+
+From the repository root use Python 3.12 with `.[harbor,dev]` and `sprout_ext/requirements.txt` installed. The replay substitutes the captured volume readings and uses real local reservation files. No live configuration or registry is required. One trial and one warm-up already hold space. The next warm-up crosses the old pool limit.
+
+```bash
+python3 -m pytest -q -s tests/extension/test_capacity.py::test_m1h_unallocated
+echo "exit=$?"
+```
+
+```text
+pool_free=2392973312 required=2415919104 holds=3 admitted  <-- new: third hold passes admission and recheck
+.
+1 passed in 0.17s
+exit=0
+```
+
+The annotation marks the change. Counts are bytes. The [old probe](checks.md#f1-capacity-refusal) refused this request despite 314,581,188,608 unallocated bytes. See the [profile check](verification.md#profile-accounting) for duplication and the filesystem cap.
+
+### Live registry example
+
+The independent transcript below is from [feec3c6](https://github.com/RISE-X-Lab/SPROUT/commit/feec3c6c3470cf78349fce017281dbc9c243ebb2) before F1. It documents registry behavior. Its entry readings exclude unallocated space. The timeline in the input diagram also comes from this earlier isolated run.
 
 From the SPROUT root use Python 3.12, `.[harbor,dev]`, `sprout_ext/requirements.txt`, a private PostgreSQL 16 socket, rootless Podman 6, btrfs and two local OCI layouts. Set `SPROUT_M1H_CONFIG` to the private [single-worker configuration](hosts.md#configuration) with fresh directories. The primary input is a slim Python 3.11 image pinned by the local index. This case denies access to its manifest, restores it and retries.
 
@@ -46,12 +69,20 @@ The `<-- new:` notes are annotations. The image label replaces the private regis
 
 ![Primary and auxiliary inputs with the observed pull timeline](input.svg)
 
+![Physical allocation and the captured three-hold budget](allocation.svg)
+
 ## Verification
 
-[Reproduce](verification.md#reproduce) · [Sanitized live transcripts](live.txt) · [Failed attempts and local checks](checks.md) · [Operator checklist](hosts.md#isolation)
+[Repeat both orders](hosts.md#repeat-both-orders) · [F1 root cause](checks.md#f1-capacity-refusal) · [Captured rejections](refusals.txt)
+
+The six individual live examples establish behavior on one machine before F1. For acceptance on the updated revision, require three consecutive runs in discovery order and one in the explicit order. The PR records the published revision, group results and usage readings separately.
+
+[Reproduce](verification.md#reproduce) · [Original isolated transcripts](live.txt) · [Failed attempts and local checks](checks.md) · [Operator checklist](hosts.md#isolation)
 
 | Case | Surface |
 | --- | --- |
+| [Third reservation](verification.md#third-reservation) | F1 replay |
+| [Profile accounting](verification.md#profile-accounting) | F1 replay |
 | [Live pickup](verification.md#live-pickup) | Live |
 | [Live declared image](verification.md#live-declared-image) | Live |
 | [Live Dockerfile only](verification.md#live-dockerfile-only) | Live |
@@ -74,5 +105,6 @@ The registry served local OCI layouts. Stale inventory uses a controlled age. Pr
 ## Progress
 
 - [x] Connect capacity admission and demonstrate the regression before and after the fix.
+- [x] Reproduce the rejected third hold and verify the profile-aware probe.
 - [x] Run six independent live cases with zero skips and verify the local PostgreSQL race separately.
 - [x] Check the evidence and pull request text against private identifiers.

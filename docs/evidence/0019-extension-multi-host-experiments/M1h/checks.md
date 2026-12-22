@@ -1,6 +1,106 @@
 # Checks and corrections
 
-The [manual](verification.md#reproduce) shows the setup and the final [live logs](live.txt) show each individual command. No result from a failed run is included in the six live passes.
+The [manual](verification.md#reproduce) shows the setup and the pre-F1 [individual live logs](live.txt) show each individual command. No result from a failed run is included in the six live passes.
+
+## F1 capacity refusal
+
+The [first review](https://github.com/RISE-X-Lab/SPROUT/pull/33#issuecomment-7939299804) found two default-order failures and a 2/6 result in the explicit order. At [96bab01](https://github.com/RISE-X-Lab/SPROUT/commit/96bab01d50fbede9f05eba63785fa968a341e2d3) we reproduced the default failure on one machine with one worker. In an isolated diagnostic copy we wrapped `Capacity._check` to record the active hold files and `btrfs filesystem usage -b` on each rejection before re-raising. [Refusal records](refusals.txt) include expected pressure controls. The diagnostic observer was absent from the acceptance runs.
+
+```bash
+python3 -m pytest -q -s -rs --disable-warnings tests/extension -k m1h_live
+echo "exit=$?"
+```
+
+```text
+sprout_ext.capacity._Shortage: btrfs:volume data 2392973312 < 2415919104
+/usr/lib64/python3.12/threading.py:763: BrokenBarrierError
+1 failed, 5 passed, 253 deselected, 5 warnings in 391.13s (0:06:31)
+exit=1
+```
+
+The excerpt replaces the filesystem identifier with `volume`. Only two current holds were active. Their store charges were 1,342,177,280 and 268,435,456 bytes. Adding another 268,435,456 and the 536,870,912 floor requires 2,415,919,104 bytes. The old probe subtracted 2,984,124,416 used from 5,377,097,728 allocated. It missed 314,581,188,608 unallocated bytes. Estimated free was 316,974,161,920. Metadata used 240,926,720 of 1,073,741,824 bytes. The other participants timed out at the barrier after the refusal. No previous case held a reservation. Zero hold files remained at group exit.
+
+This is a measurement error. The first pass at [96bab01](https://github.com/RISE-X-Lab/SPROUT/commit/96bab01d50fbede9f05eba63785fa968a341e2d3) started overlap with 4,908,019,712 allocated bytes free. The reviewer saw 2,271,858,688 and 2,391,220,224. The same volume grew its data pool from 5,377,097,728 to 11,819,548,672 during the review budget check. Our replay also recorded both 4,303,355,904 and 5,377,097,728. The order changes when the probe samples an elastic pool. Enough physical space remained throughout the observed refusal.
+
+### Inactive reservation
+
+In the review the Dockerfile-only trial started with 2,395,123,712 data bytes. The next readings included 1,484,079,104, below the 1,879,048,192 trial requirement. The monitor sets the pause flag on a failed check. The later write guard sees that flag and reports `reservation inactive`. The review trace did not capture the monitor's initial exception. The following controlled replay verifies that mechanism, without attributing an unobserved measurement to the original monitor.
+
+```bash
+python3 - <<'PYTHON'
+import asyncio
+from types import SimpleNamespace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from sprout_ext.capacity import Capacity, Volume, Paused
+from tests.extension.hosts import PLAN, FLOOR
+
+
+async def main(root):
+    store = root / "store"
+    cache = SimpleNamespace(
+        graph_root=root, locks=root / "locks", pool=SimpleNamespace(store=SimpleNamespace(path=store))
+    )
+    free = 2395123712
+
+    def measure(p):
+        return Volume("store", free, 833404928) if p == store else Volume("other", 2**36, None)
+
+    man = Capacity(cache, root, FLOOR, 1, measure=measure, interval=0.05)
+    async with man.reserve(PLAN) as hold:
+        print("start", free, "active", hold.eligible)
+        free = 1484079104
+        await asyncio.wait_for(hold.paused.wait(), 1)
+        print("monitor", free, "active", hold.eligible)
+        try:
+            await hold.check()
+        except Paused as error:
+            print("recheck", error)
+
+
+with TemporaryDirectory() as d:
+    asyncio.run(main(Path(d)))
+PYTHON
+echo "exit=$?"
+```
+
+```text
+start 2395123712 active True
+monitor 1484079104 active False
+recheck reservation inactive
+exit=0
+```
+
+### Regression history
+
+[0fdc919](https://github.com/RISE-X-Lab/SPROUT/commit/0fdc91977dc376b3009aee27db2d2ed83857497c) adds the regression against unchanged production code. The excerpt omits the stack. [e68d237](https://github.com/RISE-X-Lab/SPROUT/commit/e68d23716064f090ac94d3205b1503e3e7f23faf) changes the probe to share unallocated physical bytes between pools and account for duplication before admitting work. The worker estimates and floors are unchanged.
+
+```bash
+python3 -m pytest -q -s tests/extension/test_capacity.py::test_m1h_unallocated
+echo "exit=$?"
+```
+
+```text
+E               sprout_ext.capacity._Shortage: btrfs:fs1 data 2392973312 < 2415919104
+
+sprout_ext/capacity.py:201: _Shortage
+1 failed in 0.24s
+exit=1
+```
+
+Run the same command at [e68d237](https://github.com/RISE-X-Lab/SPROUT/commit/e68d23716064f090ac94d3205b1503e3e7f23faf).
+
+```bash
+python3 -m pytest -q -s tests/extension/test_capacity.py::test_m1h_unallocated
+echo "exit=$?"
+```
+
+```text
+pool_free=2392973312 required=2415919104 holds=3 admitted
+.
+1 passed in 0.17s
+exit=0
+```
 
 ## Before and after
 
@@ -86,9 +186,9 @@ exit=1
 
 The [corrected warm-up](verification.md#live-contention) charges only pull and extraction. The worker still reserves all four components. The floor, pull limit and acceptance assertions did not change. The live pressure control still exercises actual refusal.
 
-## Local commands
+## Local commands before F1
 
-Local shell checks used an isolated environment with unavailable Podman paths and the live configuration unset. These counts overlap. Success lists are omitted. The full suite reports the six disabled live cases plus 69 tests that require Podman. The warnings come from Harbor's deprecated task checksum property.
+Historical comparison at [96bab01](https://github.com/RISE-X-Lab/SPROUT/commit/96bab01d50fbede9f05eba63785fa968a341e2d3). The current run totals appear in the PR. Local shell checks used an isolated environment with unavailable Podman paths and the live configuration unset. These counts overlap. Success lists are omitted. The full suite reports the six disabled live cases plus 69 tests that require Podman. The warnings come from Harbor's deprecated task checksum property.
 
 ```bash
 python3 -m pytest -q -s -rs tests/extension -k m1h
