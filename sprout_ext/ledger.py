@@ -225,6 +225,29 @@ class Ledger:
                 for key, bounds, reserved, actual, pending, receipt, evidence, conflict in rows
             ]
 
+    def reconcile_unused(self, attempt: str) -> bool:
+        """Close an expired or sealed attempt only if the hold never funded a forward."""
+        with self.store.transaction() as db:
+            # Take the same task lock as renew before checking expiry in a fresh statement.
+            db.execute(
+                """SELECT t.task_id FROM submitted_tasks t JOIN task_leases l USING(task_id)
+                        WHERE l.attempt=%s FOR UPDATE OF t""",
+                (attempt,),
+            )
+            self._lock(db)
+            return (
+                db.execute(
+                    """
+                UPDATE ledger_attempts a SET hold=NULL,closed=TRUE
+                FROM task_leases l WHERE a.attempt=l.attempt AND a.account=%s AND a.attempt=%s
+                    AND a.hold IS NOT NULL AND (l.result_digest IS NOT NULL
+                    OR l.expires_at<=extract(epoch FROM clock_timestamp()))
+            """,
+                    (self.account, attempt),
+                ).rowcount
+                == 1
+            )
+
     def settle(self, attempt: str, call_id: str, receipt: Receipt) -> str:
         """Trusted meter ingestion. The original attempt survives lease expiry and replacement."""
         return self._apply(attempt, call_id, receipt, resolve=False)
@@ -262,18 +285,21 @@ class Ledger:
                 db.execute(
                     "UPDATE ledger_calls SET evidence=%s WHERE attempt=%s AND call_id=%s", (Jsonb(raw), *key)
                 )
-                if charge is None:
-                    return "pending" if actual is None else "unpriced"
-                if actual is not None:
+                different_request = receipt.request_id is not None and any(
+                    item.request_id and item.request_id != receipt.request_id for item in seen
+                )
+                if conflict or different_request or (actual is not None and charge is not None):
                     db.execute(
                         """
                         UPDATE ledger_calls SET conflict=TRUE,
-                            pending=greatest(pending,greatest(reserved,%s)-actual)
+                            pending=greatest(pending,greatest(reserved,%s)-coalesce(actual,0))
                         WHERE attempt=%s AND call_id=%s
                     """,
                         (charge, *key),
                     )
                     return "conflict"
+                if charge is None:
+                    return "pending" if actual is None else "unpriced"
             db.execute(
                 """
                 UPDATE ledger_calls SET receipt=%s,actual=%s,pending=0,conflict=FALSE
@@ -281,7 +307,7 @@ class Ledger:
             """,
                 (Jsonb(receipt.encode()), charge, *key),
             )
-            if charge > reserved or self._totals(db)[2] < 0:
+            if charge > reserved:
                 db.execute("UPDATE ledger_accounts SET frozen=TRUE WHERE id=%s", (self.account,))
             return "settled"
 
@@ -298,7 +324,10 @@ class FundedLeases(Leases):
 
     def _on_claim(self, db: Connection, lease: Lease) -> None:
         rates = self.book._lock(db, lease)
-        bounds = self.ceiling(lease)
+        ceiling = self.ceiling(lease)
+        if not isinstance(ceiling, dict):
+            raise Denied("missing initial ceiling")
+        bounds = ceiling.copy()
         cost = _price(db, rates, bounds, ceiling=True)
         self.book._fund(db, cost)
         db.execute(
@@ -310,7 +339,7 @@ class FundedLeases(Leases):
     def reserve(self, bearer: str, lease: Lease, call_id: str, bounds: Units) -> bool:
         if not isinstance(bounds, dict):
             raise Denied("missing bounds")
-        return self._record(bearer, lease, call_id, bounds)
+        return self._record(bearer, lease, call_id, bounds.copy())
 
     def inserted(self, bearer: str, lease: Lease, call_id: str) -> bool:
         """A local reply cannot authorize a forward or consume the next-call hold."""
