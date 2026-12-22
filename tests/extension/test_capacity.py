@@ -169,16 +169,31 @@ def test_m1h_unallocated(cache, tmp_path):
 def test_linux_probe(tmp_path):
     from sprout_ext.capacity import measure_linux
 
-    def sample(df):
-        with patch("subprocess.check_output", side_effect=["btrfs fs1", df]):
+    def sample(rows, spare=0, missing=0, multiple="no"):
+        output = (
+            f"Device unallocated: {spare}\nDevice missing: {missing}\nMultiple profiles: {multiple}\n{rows}"
+        )
+        with patch("subprocess.check_output", side_effect=["btrfs fs1", output]):
             return measure_linux(tmp_path)
 
-    pools = "Data, single: total=120, used=20\nMetadata, DUP: total=50, used=30\n"
+    pools = "Data,single: Size:120, Used:20\nMetadata,DUP: Size:50, Used:30\n"
     assert sample(pools) == Volume("btrfs:fs1", 100, 20)
     assert sample(pools.splitlines()[0]) is None
     assert sample(pools * 2) is None
-    assert sample("Data+Metadata, single: total=120, used=20") is None
-    print("df data=100 metadata=20 missing/duplicate/mixed=unknown")
+    assert sample("Data+Metadata,single: Size:120, Used:20") is None
+    assert sample(pools, 401) == Volume("btrfs:fs1", 300, 120)
+    assert sample(pools.replace("single", "DUP"), 400) == Volume("btrfs:fs1", 200, 120)
+    assert sample(pools.replace("DUP", "single"), 400) == Volume("btrfs:fs1", 300, 220)
+    assert sample(pools.replace("single", "RAID1"), 400) is None
+    assert sample(pools.replace("DUP", "unknown"), 400) is None
+    assert sample(pools.replace("Used:30", "Used:51"), 400) is None
+    assert sample(pools, "unknown") is None
+    assert sample(pools, 400, missing=1) is None
+    assert sample(pools, 400, multiple="yes") is None
+    with patch("os.statvfs") as stat:
+        stat.return_value.f_bavail, stat.return_value.f_frsize = 12, 4
+        assert sample(pools, 400) == Volume("btrfs:fs1", 48, 120)
+    print("usage data=100 metadata=20 spare=401 split=300/120 statfs_cap=48 ambiguous=unknown")
 
 
 def image(key):
