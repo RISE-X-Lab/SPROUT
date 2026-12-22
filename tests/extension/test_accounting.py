@@ -817,3 +817,129 @@ def test_meter_provider_echo(meter):
     assert response.status_code == 502 and meter.key not in response.text
     meter.verify(".07", "0")
     print("unsafe response withheld, charge recorded once")
+
+
+def _no_send(meter, response, status=403, *, committed=True):
+    rows = meter.s.book.entries(meter.lease.attempt)
+    view = meter.s.book.balance()
+    print(
+        f"status={response.status_code} sends={len(meter.calls)} "
+        f"confirmed={view.confirmed} pending={view.pending}"
+    )
+    assert response.status_code == status and not meter.calls
+    assert view.confirmed == 0 and view.calls[meter.lease.attempt] == 0
+    if committed:
+        (row,) = rows
+        assert row.receipt.source == "unsent" and row.reserved == D(".20")
+        assert row.actual == row.pending == view.pending == 0 and view.available == 1
+        print(f"call={row.call_id} unsent released={row.reserved} available={view.available}")
+    else:
+        assert not rows and view.pending == D(".30")
+
+
+@pytest.mark.parametrize("phase", ["immediate", "deferred"])
+def test_meter_commit_expiry(meter, phase):
+    with meter.s.store.transaction() as db:
+        db.execute("""CREATE FUNCTION slow_insert() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$""")
+        db.execute(f"""CREATE CONSTRAINT TRIGGER lag AFTER INSERT ON ledger_calls
+            DEFERRABLE INITIALLY {phase} FOR EACH ROW EXECUTE FUNCTION slow_insert()""")
+        db.execute("UPDATE task_leases SET expires_at=extract(epoch FROM clock_timestamp()) + 0.5")
+    meter.replies.append({"cost_usd": "0.07"})
+    _no_send(meter, meter.send(), committed=phase == "deferred")
+
+
+@pytest.mark.parametrize("change", ["expire", "finish", "lost", "close", "rotate", "revoke"])
+def test_meter_after_commit(meter, monkeypatch, change):
+    from contextlib import ExitStack
+
+    s = meter.s
+    original = FundedLeases.reserve
+    with ExitStack() as contexts:
+        token = contexts.enter_context(meter.meter.gateway(s.worker, meter.lease)).resolve_key()
+
+        def reserve(*args):
+            assert original(*args)
+            assert s.book.balance().pending == D(".20")
+            if change == "close":
+                contexts.close()
+            elif change == "rotate":
+                contexts.enter_context(meter.meter.gateway(s.worker, meter.lease))
+            elif change == "finish":
+                s.leases.finish(s.worker, meter.lease, "accepted")
+            else:
+                with s.store.transaction() as db:
+                    if change == "expire":
+                        db.execute("UPDATE task_leases SET expires_at=0")
+                    elif change == "lost":
+                        db.execute("UPDATE task_leases SET generation=generation+1")
+                    else:
+                        db.execute("UPDATE sessions SET token_hash=NULL WHERE role='worker'")
+            return True
+
+        monkeypatch.setattr(FundedLeases, "reserve", reserve)
+        meter.replies.append({"cost_usd": "0.07"})
+        _no_send(meter, meter.send(token), 401 if change in {"close", "rotate", "revoke"} else 403)
+
+
+@pytest.mark.parametrize("delay", ["sizing", "lock"])
+def test_meter_lease_wait(meter, monkeypatch, delay):
+    from threading import Event
+
+    sized = Event()
+    store = meter.s.store
+
+    def sizing(payload):
+        sized.set()
+        if delay == "sizing":
+            with store.transaction() as db:
+                db.execute("SELECT pg_sleep(0.6)")
+        return Script.bounds(payload)
+
+    monkeypatch.setattr(meter.meter, "_bounds", sizing)
+    with store.transaction() as db:
+        db.execute("UPDATE task_leases SET expires_at=extract(epoch FROM clock_timestamp())+0.4")
+    with ThreadPoolExecutor(1) as pool:
+        with store.transaction() as db:
+            db.execute("SELECT id FROM ledger_accounts FOR UPDATE")
+            send = pool.submit(meter.send)
+            assert sized.wait(5)
+            if delay == "lock":
+                db.execute("SELECT pg_sleep(0.6)")
+        _no_send(meter, send.result(5), committed=False)
+
+
+def test_meter_unmounted(s):
+    import httpx
+
+    with httpx.Client(transport=httpx.WSGITransport(app=s.service)) as client:
+        response = client.post("https://meter.invalid/v1/chat/completions", json={})
+    assert response.status_code == 404 and not s.book.balance().calls
+    print("unmounted status=404 no calls")
+
+
+def test_meter_deadline(meter, monkeypatch):
+    from contextlib import contextmanager
+
+    store = meter.s.store
+    reserve = FundedLeases.reserve
+    transaction = store.transaction
+
+    @contextmanager
+    def slow_return():
+        with transaction() as db:
+            yield db
+        monkeypatch.setattr(store, "transaction", transaction)
+        with transaction() as db:
+            db.execute("SELECT pg_sleep(1)")
+
+    def arm(*args):
+        assert reserve(*args)
+        with transaction() as db:
+            db.execute("UPDATE task_leases SET expires_at=extract(epoch FROM clock_timestamp())+0.5")
+        monkeypatch.setattr(store, "transaction", slow_return)
+        return True
+
+    monkeypatch.setattr(FundedLeases, "reserve", arm)
+    meter.replies.append({"cost_usd": "0.07"})
+    _no_send(meter, meter.send())
