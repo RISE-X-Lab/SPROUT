@@ -353,3 +353,159 @@ def test_smaller(s):
     assert other.balance().confirmed == 0
     s.check("0", ".04", ".96")
     print("incomplete request denied, smaller bound returned 0.26, cross-account receipt denied")
+
+
+def _dispute(s):
+    lease = s.claim()
+    assert s.reserve(lease)
+    key = (lease.attempt, "1")
+    first, chosen, late = [Receipt("provider", D(amount), request_id="p") for amount in (".10", ".12", ".29")]
+    assert s.book.settle(*key, first) == "settled"
+    assert s.book.settle(*key, chosen) == "conflict"
+    return lease, key, chosen, late
+
+
+def _denied_next(s, lease):
+    try:
+        return not s.reserve(lease, "2", units(5, 40))
+    except Denied:
+        return True
+
+
+def test_lost_reply(s):
+    lease, key, chosen, late = _dispute(s)
+    assert s.book.reconcile(*key, chosen)
+    assert s.book.settle(*key, late) == "conflict"
+    s.check(".12", ".18", ".70")
+    assert _denied_next(s, lease)
+    changed = s.book.reconcile(*key, chosen)
+    view = s.book.balance()
+    denied = _denied_next(s, lease)
+    print(
+        f"old replay changed={changed} pending={view.pending} available={view.available} denied 0.85={denied}"
+    )
+    assert denied and not changed
+    assert s.book.entries(lease.attempt)[0].conflict
+    assert s.check(".12", ".18", ".70").calls == {lease.attempt: 1}
+
+
+@pytest.mark.parametrize("kind", ["amount", "identity"])
+def test_interleaved_dispute(s, kind):
+    from threading import Event
+
+    lease, key, chosen, late = _dispute(s)
+    if kind == "identity":
+        late = Receipt("unknown", request_id="different")
+    assert s.book.reconcile(*key, chosen)
+    locked = Event()
+    retrying = Event()
+    connections = set()
+
+    class Reporter(Ledger):
+        def _lock(self, db, lease=None):
+            rates = super()._lock(db, lease)
+            connections.add(db.info.backend_pid)
+            locked.set()
+            assert retrying.wait(5)
+            return rates
+
+    class Reconciler(Ledger):
+        def _lock(self, db, lease=None):
+            connections.add(db.info.backend_pid)
+            retrying.set()
+            return super()._lock(db, lease)
+
+    with ThreadPoolExecutor(2) as pool:
+        report = pool.submit(Reporter(s.store, s.book.account).settle, *key, late)
+        assert locked.wait(5)
+        retry = pool.submit(Reconciler(s.store, s.book.account).reconcile, *key, chosen)
+        assert report.result(timeout=10) == "conflict"
+        changed = retry.result(timeout=10)
+    assert len(connections) == 2
+    (row,) = s.book.entries(lease.attempt)
+    print(kind, "connections=2 conflict", row.conflict, "pending", row.pending)
+    assert not changed and row.conflict and len(row.evidence) == 3
+    assert _denied_next(s, lease)
+    s.check(".12", ".18", ".70")
+
+
+def test_restart_dispute(s, socket_dir, cluster):
+    from contextlib import closing
+
+    from sprout_ext.store import Store
+
+    lease, key, chosen, late = _dispute(s)
+    assert s.book.reconcile(*key, chosen)
+    s.store.close()
+    cluster.stop()
+    cluster.start()
+    with closing(Store(socket_dir)) as reopened:
+        book = Ledger(reopened, s.book.account)
+        assert book.settle(*key, late) == "conflict"
+        book.reconcile(*key, chosen)
+        assert book.settle(*key, late) == "duplicate"
+        applied = book.reconcile(*key, late)
+        (row,) = book.entries(lease.attempt)
+        print("after restart fresh applied", applied, "confirmed", row.actual)
+        assert applied and row.actual == D(".29") and not row.conflict
+
+
+def test_hold_guard(s):
+    lease, key, chosen, late = _dispute(s)
+    assert s.book.reconcile(*key, chosen)
+    assert s.book.settle(*key, late) == "conflict"
+    assert not s.leases.release_unused(s.worker, lease)
+    assert s.book.settle(*key, chosen) == "duplicate"
+    with s.store.transaction() as db:
+        db.execute("UPDATE task_leases SET expires_at=0 WHERE attempt=%s", (lease.attempt,))
+    assert not s.book.reconcile_unused(lease.attempt)
+    assert s.book.entries(lease.attempt)[0].conflict
+    s.check(".12", ".18", ".70")
+    print("duplicate observation, live release and expired release preserve dispute")
+
+
+def test_versioned_acknowledgement(s, socket_dir, cluster):
+    from contextlib import closing
+
+    from sprout_ext.store import Store
+
+    lease, key, chosen, late = _dispute(s)
+    revision = s.book.entries(lease.attempt)[0].revision
+    assert revision == 2
+    first = s.book.reconcile(*key, chosen, revision=revision)
+    assert first is True
+    assert s.book.settle(*key, late) == "conflict"
+    before = s.book.entries(lease.attempt)
+    assert before[0].revision == 3
+    s.store.close()
+    cluster.stop()
+    cluster.start()
+    with closing(Store(socket_dir)) as reopened:
+        book = Ledger(reopened, s.book.account)
+        replay = book.reconcile(*key, chosen, revision=revision)
+        assert replay is first and book.entries(lease.attempt) == before
+        view = book.balance()
+        assert (view.confirmed, view.pending, view.available) == (D(".12"), D(".18"), D(".70"))
+        assert not book.reconcile(*key, before[0].evidence[0], revision=revision)
+        assert book.reconcile(*key, late, revision=3)
+        assert book.reconcile(*key, chosen, revision=2) is first
+        assert book.reconcile(*key, late, revision=3)
+        assert not book.reconcile(*key, chosen, revision=3)
+        assert book.balance().confirmed == D(".29") and book.balance().pending == 0
+        print("restart revision=2 first=True replay=True pending=0.18 available=0.70")
+        print("revision=3 confirmed=0.29 pending=0 old and current acknowledgements stable")
+
+
+def test_reviewed_evidence(s):
+    lease, key, chosen, late = _dispute(s)
+    (row,) = s.book.entries(lease.attempt)
+    assert s.book.settle(*key, late) == "conflict"
+    assert not s.book.reconcile(*key, chosen, revision=row.revision)
+    assert s.book.settle(*key, late) == "duplicate"
+    (current,) = s.book.entries(lease.attempt)
+    assert current.revision == 3 and current.conflict
+    s.check(".10", ".20", ".70")
+    assert _denied_next(s, lease)
+    assert s.book.reconcile(*key, chosen, revision=current.revision)
+    s.check(".12", "0", ".88")
+    print("uncommitted revision 2 refused, revision 3 chose the earlier 0.12 receipt")
