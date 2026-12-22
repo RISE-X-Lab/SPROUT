@@ -136,6 +136,7 @@ def install(store: Store) -> None:
                 UNIQUE(attempt,step)
             )
         """)
+        db.execute("ALTER TABLE parent_inputs ADD COLUMN IF NOT EXISTS loss_reason TEXT")
         db.execute("""
             CREATE TABLE IF NOT EXISTS parent_branches (
                 id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES parent_inputs,
@@ -401,7 +402,7 @@ class Parents:
                 if current != session:
                     raise Unauthorized
                 db.execute(
-                    """INSERT INTO parent_inputs VALUES (%s,%s,%s,%s,%s)
+                    """INSERT INTO parent_inputs(id,experiment,attempt,step,proof) VALUES (%s,%s,%s,%s,%s)
                            ON CONFLICT(attempt,step) DO NOTHING""",
                     (uuid4().hex, experiment, parent.attempt, step, Jsonb(asdict(parent))),
                 )
@@ -416,8 +417,9 @@ class Parents:
         branch = uuid4().hex
         with self.service.authorized(token, role="submitter", experiment=self.worker.experiment) as (db, _):
             if not db.execute(
-                """INSERT INTO parent_branches(id,parent_id)
-                SELECT %s,id FROM parent_inputs WHERE id=%s AND experiment=%s""",
+                """INSERT INTO parent_branches(id,parent_id,needs_choice,loss_reason)
+                SELECT %s,id,loss_reason IS NOT NULL,loss_reason FROM parent_inputs
+                WHERE id=%s AND experiment=%s FOR SHARE""",
                 (branch, parent_id, self.worker.experiment),
             ).rowcount:
                 raise Rejected("missing parent")
@@ -466,21 +468,42 @@ class Parents:
         with self.service.authorized(token, role="reader", experiment=self.worker.experiment) as (db, _):
             return self._load(db, branch)[1]
 
+    def _lock_input(self, db: Connection, branch: str) -> str:
+        """Serialize loss and new dependents on the input before locking any branch."""
+        row = db.execute(
+            """SELECT p.id FROM parent_inputs p JOIN parent_branches b ON b.parent_id=p.id
+               WHERE b.id=%s AND p.experiment=%s FOR UPDATE OF p""",
+            (branch, self.worker.experiment),
+        ).fetchone()
+        if not row:
+            raise Rejected("missing branch")
+        return str(row[0])
+
+    @staticmethod
+    def _lose(db: Connection, parent_id: str, reason: str) -> bool:
+        if not db.execute(
+            "UPDATE parent_inputs SET loss_reason=%s WHERE id=%s AND loss_reason IS NULL",
+            (reason, parent_id),
+        ).rowcount:
+            return False
+        db.execute(
+            """UPDATE parent_branches SET needs_choice=TRUE,proof_epoch=NULL,
+                   loss_reason=%s,version=version+1
+               WHERE parent_id=%s AND loss_reason IS NULL AND NOT needs_choice""",
+            (reason, parent_id),
+        )
+        return True
+
     def confirm_loss(self, token: str, branch: str, version: int) -> bool:
         """The submitter confirms deletion or permanent loss. Absence alone cannot do this."""
         with self.service.authorized(token, role="submitter", experiment=self.worker.experiment) as (db, _):
-            parent, _ = self._load(db, branch)
+            parent_id = self._lock_input(db, branch)
+            parent, state = self._load(db, branch)
             if not self._same_store(parent):
                 raise Rejected("enrollment mismatch")
-            return (
-                db.execute(
-                    """UPDATE parent_branches SET needs_choice=TRUE,proof_epoch=NULL,
-                 loss_reason='permanent loss confirmed',version=version+1
-                 WHERE id=%s AND version=%s AND NOT needs_choice AND loss_reason IS NULL""",
-                    (branch, version),
-                ).rowcount
-                == 1
-            )
+            if state.version != version or state.state not in ("waiting_for_parent", "released"):
+                return False
+            return self._lose(db, parent_id, "permanent loss confirmed")
 
     @staticmethod
     def _receipt(db: Connection, branch: str) -> Receipt | None:
@@ -519,28 +542,66 @@ class Parents:
             bundle = self._bundle(db, parent)
         trial = local.root / parent.trial
         path = trial if item == "trial" else local.store / "snapshots" / parent.snapshot
-        with local.pin(exclusive=True):
-            await _inspect(local, bundle, trial, parent.step, parent, self.store_id, self.filesystem)
-            directory = path.parent.stat()
-            yield path
+        missing = "missing snapshot" if item == "snapshot" else "trial path"
+
+        def report(issues: list[str], *, deleted: bool = False) -> None:
+            with self._worker(token) as (db, current):
+                if current != session:
+                    raise Unauthorized
+                parent_id = self._lock_input(db, branch)
+                db.execute(
+                    """UPDATE parent_branches SET issues=%s, proof_epoch=NULL,
+                           version=version+CASE WHEN proof_epoch IS NULL THEN 0 ELSE 1 END
+                       WHERE parent_id=%s AND NOT needs_choice AND loss_reason IS NULL""",
+                    (issues, parent_id),
+                )
+                if deleted:
+                    self._lose(db, parent_id, "deleted " + item)
+
+        with local.pin(exclusive=True), ExitStack() as stack:
+            try:
+                await _inspect(local, bundle, trial, parent.step, parent, self.store_id, self.filesystem)
+                directory = path.parent.stat()
+                fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+                stack.callback(os.close, fd)
+            except (Rejected, OSError) as exc:
+                report(str(exc).split(", ") if isinstance(exc, Rejected) else [missing])
+                raise
+            # Recheck after acquiring the pin. No proof can be refreshed until we release it.
+            with self._worker(token) as (db, current):
+                if current != session:
+                    raise Unauthorized
+                parent_id = self._lock_input(db, branch)
+                if self._load(db, branch) != (parent, state):
+                    raise Rejected("stale branch")
+                db.execute(
+                    """UPDATE parent_branches SET issues=%s,proof_epoch=NULL,version=version+1
+                       WHERE parent_id=%s AND proof_epoch IS NOT NULL""",
+                    ([item + " cleanup"], parent_id),
+                )
+            try:
+                yield path
+            except BaseException:
+                report(
+                    [missing, item + " cleanup interrupted"]
+                    if not path.exists()
+                    else [item + " cleanup interrupted"]
+                )
+                raise
             if not _safe(path) or not os.path.samestat(directory, path.parent.stat()):
+                report([item + " directory changed"])
                 raise Rejected("directory changed")
             try:
                 path.lstat()
             except FileNotFoundError:
-                pass
+                # Renames keep the original directory linked even when its former name is absent.
+                if os.fstat(fd).st_nlink == 0:
+                    report([missing], deleted=True)
+                else:
+                    report([missing, item + " deletion unverified"])
             else:
+                report([item + " deletion unverified"])
                 raise Rejected("deletion unverified")
-            with self._worker(token) as (db, current):
-                if current != session:
-                    raise Unauthorized
-                if not db.execute(
-                    """UPDATE parent_branches SET needs_choice=TRUE,proof_epoch=NULL,
-                        loss_reason=%s,version=version+1
-                       WHERE id=%s AND version=%s AND NOT needs_choice""",
-                    ("deleted " + item, branch, version),
-                ).rowcount:
-                    raise Rejected("stale branch")
 
     def _alternate(self, db: Connection, parent_id: str, step: int, original: Parent) -> Parent:
         row = db.execute(
@@ -548,7 +609,8 @@ class Parents:
                JOIN task_leases l ON l.attempt=p.attempt AND l.experiment=p.experiment
                JOIN scripted_results r ON r.attempt=l.attempt AND r.digest=l.result_digest
                JOIN submitted_tasks t ON t.task_id=l.task_id AND t.experiment=l.experiment
-               WHERE p.id=%s AND p.step=%s AND p.experiment=%s AND t.state='finished'
+               WHERE p.id=%s AND p.step=%s AND p.experiment=%s AND p.loss_reason IS NULL
+                 AND t.state='finished'
                  AND l.subject=%s AND l.task_id=p.proof->>'task' AND l.attempt=p.proof->>'attempt'
                FOR SHARE""",
             (parent_id, step, self.worker.experiment, self.worker.subject),
