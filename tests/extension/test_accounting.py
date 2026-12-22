@@ -1028,6 +1028,7 @@ def test_meter_return(meter, monkeypatch, event):
 
 @pytest.mark.parametrize("event", ["finish", "renew", "generation"])
 def test_meter_handoff_lock(meter, monkeypatch, event):
+    from contextlib import contextmanager
     from threading import Event
     from time import monotonic
 
@@ -1037,6 +1038,19 @@ def test_meter_handoff_lock(meter, monkeypatch, event):
 
     boundary, accept, provider, reply = (Event() for _ in range(4))
     original = _Handoff.handle_request
+    owner = FundedLeases._owner
+    windows = []
+
+    @contextmanager
+    def timed_owner(leases, *args, **kwargs):
+        start = monotonic()
+        with owner(leases, *args, **kwargs) as state:
+            acquired = monotonic()
+            yield state
+        if leases is not meter.s.leases:
+            windows.append((start, acquired, monotonic()))
+
+    monkeypatch.setattr(FundedLeases, "_owner", timed_owner)
 
     def pause(transport, request):
         boundary.set()
@@ -1079,6 +1093,9 @@ def test_meter_handoff_lock(meter, monkeypatch, event):
             accept.set()
             reply.set()
         assert sending.result(5).status_code == 200
+    begin, locked, end = windows[-1]
+    assert begin <= locked <= start < unlocked <= end
+    print(f"ownership_window_ms={(end - begin) * 1000:.1f} includes forced handoff pause")
     meter.verify(".07", "0")
 
 

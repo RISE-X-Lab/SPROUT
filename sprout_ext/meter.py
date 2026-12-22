@@ -10,10 +10,11 @@ import json
 import secrets
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from http import HTTPStatus
-from threading import Lock
+from threading import Event, Lock
 from typing import Any
 from uuid import uuid4
 from wsgiref.types import StartResponse, WSGIEnvironment
@@ -52,6 +53,26 @@ def _receipt(usage: Any, request_id: str | None, dimensions: Units) -> Receipt:
     if units is not None:
         return Receipt("usage", units=units, request_id=request_id)
     return unknown
+
+
+class _Handoff(httpx.BaseTransport):
+    """Signal HTTPX transport entry separately from the provider response."""
+
+    def __init__(self, downstream: httpx.BaseTransport) -> None:
+        self.downstream = downstream
+        self.ready = Event()
+        self.accepted = False
+        self.deadline = 0.0
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if time.monotonic() >= self.deadline:
+            raise LeaseLost
+        self.accepted = True
+        self.ready.set()
+        return self.downstream.handle_request(request)
+
+    def close(self) -> None:
+        self.downstream.close()
 
 
 class Meter:
@@ -159,22 +180,44 @@ class Meter:
         if not scoped.reserve(bearer, lease, call, bounds):
             raise Denied
 
-        def before_send(request: httpx.Request) -> None:
-            # HTTPX runs this hook after request preparation and before transport handoff.
-            try:
-                start = time.monotonic()
-                with scoped._owner(bearer, lease) as (_, grant, session_end):
-                    remaining = min(grant.expires_at, session_end) - grant.server_time
-                with self._lock:
-                    if verifier not in self._active:
-                        raise Unauthorized
-                    if time.monotonic() >= start + remaining:
-                        raise LeaseLost
-            except (LeaseLost, Forbidden, Unauthorized, Denied, Error, RuntimeError):
-                self._unsent(lease.attempt, call)
-                raise
+        def send(client: httpx.Client, request: httpx.Request, transport: _Handoff) -> httpx.Response:
+            with ThreadPoolExecutor(max_workers=1) as network:
+                try:
+                    # Check the committed call before taking the final ownership locks.
+                    with leases.book.store.transaction() as db:
+                        if not db.execute(
+                            """SELECT 1 FROM ledger_calls WHERE attempt=%s AND call_id=%s
+                               AND actual IS NULL AND pending=reserved AND evidence='[]'""",
+                            (lease.attempt, call),
+                        ).fetchone():
+                            raise Denied("reservation no longer open")
 
-        return self._forward(lease.attempt, call, bounds, body, before_send)
+                    # The task lock orders finish and renew. Also lock the generation itself.
+                    start = time.monotonic()
+                    with scoped._owner(bearer, lease) as (db, current, session_end):
+                        lifetime = min(current.expires_at, session_end) - current.server_time
+                        transport.deadline = start + lifetime
+                        if not db.execute(
+                            """SELECT 1 FROM task_leases WHERE attempt=%s AND generation=%s
+                               AND result_digest IS NULL AND expires_at=%s FOR SHARE""",
+                            (lease.attempt, lease.generation, current.expires_at),
+                        ).fetchone():
+                            raise LeaseLost
+                        with self._lock:
+                            if verifier not in self._active:
+                                raise Unauthorized
+                            response = network.submit(client.send, request)
+                            response.add_done_callback(lambda _: transport.ready.set())
+                            transport.ready.wait()
+                            if not transport.accepted:
+                                response.result()
+                except (LeaseLost, Forbidden, Unauthorized, Denied, Error, RuntimeError):
+                    if not transport.accepted:
+                        self._unsent(lease.attempt, call)
+                    raise
+                return response.result()
+
+        return self._forward(lease.attempt, call, bounds, body, send)
 
     def _unsent(self, attempt: str, call: str) -> None:
         """Retain this ID as a non-forward. Never release a call with provider evidence."""
@@ -193,7 +236,7 @@ class Meter:
         call: str,
         bounds: Units,
         body: bytes,
-        before_send: Callable[[httpx.Request], None],
+        send: Callable[[httpx.Client, httpx.Request, _Handoff], httpx.Response],
     ) -> bytes:
         headers = {
             "Authorization": "Bearer " + self._key,
@@ -202,13 +245,10 @@ class Meter:
         }
         request_id = None
         try:
-            with httpx.Client(
-                transport=self._transport,
-                trust_env=False,
-                follow_redirects=False,
-                event_hooks={"request": [before_send]},
-            ) as client:
-                response = client.post(self._url, content=body, headers=headers)
+            transport = _Handoff(self._transport or httpx.HTTPTransport(retries=0, trust_env=False))
+            with httpx.Client(transport=transport, trust_env=False, follow_redirects=False) as client:
+                request = client.build_request("POST", self._url, content=body, headers=headers)
+                response = send(client, request, transport)
             request_id = response.headers.get("x-request-id", "").strip() or None
             if request_id and self._key in request_id:
                 request_id = None
