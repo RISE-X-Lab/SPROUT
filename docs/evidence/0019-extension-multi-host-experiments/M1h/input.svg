@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" font-family="DejaVu Sans, sans-serif" role="img"><title>Two image inputs share one pull slot</title><desc>Recorded overlap case. Times are milliseconds from the first pull on the monotonic clock.</desc>
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#698398"/></marker></defs>
+<rect width="1120" height="540" fill="#f1f5f9"/><rect width="1120" height="128" fill="#122c45"/>
+<text x="36" y="30" font-size="16" font-weight="700" fill="#8edfd4">SPROUT    /    M1h     •     03     /     STAGE 2</text>
+<text x="36" y="74" font-size="32" font-weight="700" fill="white">Two image inputs share one pull slot</text>
+<text x="36" y="108" font-size="19" font-weight="400" fill="#d6e5ff">Recorded overlap case. Times are milliseconds from the first pull on the monotonic clock.</text>
+<rect x="36" y="154" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="54" y="188" font-size="22" font-weight="700" fill="#006d68">Primary layout</text>
+<text x="54" y="222" font-size="19" font-weight="400" fill="#213a54">Python 3.11 slim</text>
+<text x="54" y="248" font-size="19" font-weight="400" fill="#213a54">Warm-up + execution</text>
+<rect x="398" y="154" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="416" y="188" font-size="22" font-weight="700" fill="#006d68">Auxiliary layout</text>
+<text x="416" y="222" font-size="19" font-weight="400" fill="#213a54">Python 3.12 slim</text>
+<text x="416" y="248" font-size="19" font-weight="400" fill="#213a54">Independent warm-up</text>
+<rect x="760" y="154" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="778" y="188" font-size="22" font-weight="700" fill="#006d68">Private btrfs store</text>
+<text x="778" y="222" font-size="19" font-weight="400" fill="#213a54">ID   f85d66bfce2c5fb1</text>
+<text x="778" y="248" font-size="19" font-weight="400" fill="#213a54">2 exports • peak 1</text>
+<text x="38" y="343" font-size="19" font-weight="700" fill="#213a54">Auxiliary</text>
+<rect x="180.0" y="322" width="288.8" height="32" rx="6" fill="#006d68"/>
+<text x="190.0" y="344" font-size="16" font-weight="700" fill="white">0 – 1444</text>
+<circle cx="618.4000000000001" cy="338" r="7" fill="#955018"/>
+<text x="632.4000000000001" y="344" font-size="18" font-weight="700" fill="#955018">Export 2192</text>
+<text x="38" y="416" font-size="19" font-weight="700" fill="#213a54">Primary</text>
+<rect x="476.8" y="395" width="156.0" height="32" rx="6" fill="#122c45"/>
+<text x="486.8" y="417" font-size="16" font-weight="700" fill="white">1484 – 2264</text>
+<circle cx="926.2" cy="411" r="7" fill="#955018"/>
+<text x="940.2" y="417" font-size="18" font-weight="700" fill="#955018">Export 3731</text>
+<text x="36" y="512" font-size="18" font-weight="700" fill="#122c45">Colored bars show actual pulls. Each export marker records one extraction start.</text>
+</svg>

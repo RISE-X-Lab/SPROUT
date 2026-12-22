@@ -81,7 +81,7 @@ class Volume:
 
 
 def measure_linux(path: Path) -> Volume | None:
-    """Count allocated btrfs pools conservatively. Mixed or ambiguous profiles stay unknown."""
+    """Measure btrfs pools and their share of unallocated device bytes in one sample."""
 
     def read(*args: str) -> str:
         return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=5)
@@ -95,13 +95,29 @@ def measure_linux(path: Path) -> Volume | None:
         return Volume(f"dev:{path.stat().st_dev}", free, None)
     if len(mount) != 2:
         return None
+    usage = read("btrfs", "filesystem", "usage", "-b", str(path))
+    lines = [" ".join(line.split()) for line in usage.splitlines()]
+    if "Device missing: 0" not in lines or "Multiple profiles: no" not in lines:
+        return None
+    unallocated = re.findall(r"Device unallocated:\s*(\d+)$", usage, re.MULTILINE)
+    if len(unallocated) != 1:
+        return None
+    # Split physical bytes before converting each half to logical bytes. A DUP
+    # block consumes two physical copies. Never offer the same byte to both pools.
+    share = int(unallocated[0]) // 2
     pools: dict[str, int] = {}
-    for line in read("btrfs", "filesystem", "df", "-b", str(path)).splitlines():
-        if line.startswith(("Data", "Metadata")):
-            match = re.fullmatch(r"(Data|Metadata), [^:]+: total=(\d+), used=(\d+)", line)
-            if not match or match[1] in pools:
-                return None
-            pools[match[1]] = int(match[2]) - int(match[3])
+    for line in lines:
+        if not line.startswith(("Data,", "Metadata,", "Data+", "Metadata+")):
+            continue
+        match = re.fullmatch(
+            r"(Data|Metadata),(single|DUP):\s+Size:(\d+),\s+Used:(\d+)(?:\s+\([\d.]+%\))?", line
+        )
+        if not match or match[1] in pools:
+            return None
+        remaining = int(match[3]) - int(match[4])
+        if remaining < 0:
+            return None
+        pools[match[1]] = remaining + share // (2 if match[2] == "DUP" else 1)
     if pools.keys() != {"Data", "Metadata"}:
         return None
     return Volume("btrfs:" + mount[1], min(free, pools["Data"]), pools["Metadata"])

@@ -1,0 +1,76 @@
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_submission.py::test_m1h_live_pickup
+publisher_exit=0 source=gone digest=99ecebdf156b
+store_id=6c830898d3700c3b bytes 3995955200 metadata 775077888
+credential=checked rootless=true cold=absent
+bad_graph refused queued=1 requests=0
+verified=true overlay=replayed scripted_requests=2
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 50.47s
+exit=0
+
+python3 -m pytest -q -s -rs --disable-warnings 'tests/extension/test_cache.py::test_m1h_live_inventory[declared]'
+publisher_exit=0 source=gone digest=4b886b6883b1
+store_id=106a9de5001c63c4 bytes 3874697216 metadata 770113536
+credential=checked rootless=true cold=absent
+ready 179b34bd0da8 ro=true platform=linux/amd64
+ready 179b34bd0da8 ro=true platform=linux/amd64
+verified=true overlay=replayed scripted_requests=2
+owner_veto=kept removed ['base']
+aged=61 ttl=60 coverage=unknown evicted=image-only
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 51.32s
+exit=0
+
+python3 -m pytest -q -s -rs --disable-warnings 'tests/extension/test_cache.py::test_m1h_live_inventory[dockerfile]'
+publisher_exit=0 source=gone digest=51ad781d3f82
+store_id=8ed560f07d93bccb bytes 3995848704 metadata 774946816
+credential=checked rootless=true cold=absent
+ready 179b34bd0da8 ro=true platform=linux/amd64
+ready 179b34bd0da8 ro=true platform=linux/amd64
+verified=true overlay=replayed scripted_requests=2
+owner_veto=kept removed ['base']
+aged=61 ttl=60 coverage=unknown evicted=image-only
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 51.80s
+exit=0
+
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_cache.py::test_m1h_live_denial
+publisher_exit=0 source=gone digest=787d0c5aa2b8
+store_id=048cde1f1b6b2b4f bytes 3992829952 metadata 774930432
+credential=checked rootless=true cold=absent
+image@sha256:4fe1e2a1e2068a93c8c5992a0a2e3edadacbfaa75ee1301bf6cd577a86b990a2 (linux/amd64): registry access denied. Restore pull access for the worker account in its configured registry or mirror, then retry prepare with the same pinned image.
+ready 179b34bd0da8 ro=true platform=linux/amd64
+access=restored digest=sha256:4fe1e2a1e2068a93c8c5992a0a2e3edadacbfaa75ee1301bf6cd577a86b990a2
+verified=true overlay=replayed scripted_requests=2
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 51.30s
+exit=0
+
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_capacity.py::test_m1h_live_overlap
+publisher_exit=0 source=gone digest=20cb41936583
+store_id=f85d66bfce2c5fb1 bytes 4908019712 metadata 851361792
+credential=checked rootless=true cold=absent
+verified=true overlay=replayed scripted_requests=2
+timeline_ms [(0, 'pull', 'auxiliary'), (1444, 'end', 'auxiliary'), (1484, 'pull', 'warm'), (2192, 'export', 'auxiliary'), (2264, 'end', 'warm'), (3731, 'export', 'warm')]
+peak 1 exports ['auxiliary', 'warm']
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 50.72s
+exit=0
+
+python3 -m pytest -q -s -rs --disable-warnings tests/extension/test_capacity.py::test_m1h_live_pressure
+publisher_exit=0 source=gone digest=ea3fc698d126
+store_id=c8ec5d556618d013 bytes 3883823104 metadata 769769472
+credential=checked rootless=true cold=absent
+unknown refused queued=1 requests=0
+low refused queued=1 requests=0
+owner_veto=kept idle=removed protected=sandbox,snapshot,input,trial,upload unchanged=true 74516c750a8cb1a9
+verified=true overlay=replayed scripted_requests=2
+reopen finished {'reward': 1.0} leases=1 receipts=1
+.
+1 passed, 1 warning in 59.48s
+exit=0

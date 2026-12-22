@@ -21,10 +21,11 @@ from uuid import uuid4
 from harbor.publisher.packager import Packager
 
 import sprout
-from sprout_ext.cache import Cache, Observation, PreparationPolicy, required_images
+from sprout_ext.cache import Cache, required_images
+from sprout_ext.capacity import Reservation
 from sprout_ext.client import Task, initialize_submissions, read_input
 from sprout_ext.inputs import Bundle, stage_task
-from sprout_ext.leases import HEARTBEAT_SECONDS, Admission, Grant, LeaseLost, Leases, Watchdog, install
+from sprout_ext.leases import HEARTBEAT_SECONDS, Admission, Grant, Lease, LeaseLost, Leases, Watchdog, install
 from sprout_ext.service import Forbidden, Principal, Service, Session
 from sprout_ext.store import Store
 
@@ -143,6 +144,16 @@ def _timeout(run: dict[str, Any]) -> float:
     return float(value)
 
 
+class WorkerLeases(Leases):
+    """Keep the result write inside the trusted lease boundary."""
+
+    def record(self, bearer: str, lease: Lease, payload: bytes) -> None:
+        with self.writing(bearer, lease) as db:
+            db.execute(
+                "INSERT INTO scripted_results VALUES (%s,%s,%s)", (lease.attempt, _digest(payload), payload)
+            )
+
+
 class Worker:
     """One local slot for a trusted Run Store adapter and an operator-owned loopback script."""
 
@@ -156,7 +167,7 @@ class Worker:
         cache: Cache,
         platform: str,
         scripted_url: str,
-        reserve: Callable[[Task], AbstractAsyncContextManager[PreparationPolicy]],
+        reserve: Callable[[Task], AbstractAsyncContextManager[Reservation]],
         can_stage: Callable[[Session, Task], bool],
         guard: Admission,
     ) -> None:
@@ -197,11 +208,9 @@ class Worker:
         return None
 
     @asynccontextmanager
-    async def _authority(self, task: Task, bundle: Bundle, pins: list[Observation]) -> AsyncIterator[Leases]:
-        async with self._cache.admission(
-            self.session, task, bundle, pins, self._guard, ttl=HEARTBEAT_SECONDS
-        ) as admit:
-            yield Leases(self._service, admit)
+    async def _authority(self, task: Task, bundle: Bundle, hold: Reservation) -> AsyncIterator[WorkerLeases]:
+        async with hold.admission(self.session, task, bundle, self._guard, ttl=HEARTBEAT_SECONDS) as admit:
+            yield WorkerLeases(self._service, admit)
 
     async def run_once(self, task_id: str | None = None) -> Result | None:
         """Poll once. A busy slot, absent candidate or lost race returns None."""
@@ -216,18 +225,20 @@ class Worker:
             if manifest["run"]["platform"] != self._platform:
                 raise NotReady("worker platform mismatch")
             timeout = _timeout(manifest["run"])
-            async with self._reserve(task) as policy:
+            async with self._reserve(task) as hold:
+                if hold.manager.cache is not self._cache:
+                    raise NotReady("reservation belongs to a different cache")
+                await hold.check()
                 path = stage(self._root / "inputs", bundle, task.digest)
-                pins = [
-                    await self._cache.prepare(image, policy=policy) for image in required_images(manifest)
-                ]
-                async with self._authority(task, bundle, pins) as leases:
+                for image in required_images(manifest):
+                    await self._cache.prepare(image, policy=hold)
+                async with self._authority(task, bundle, hold) as leases:
                     _verify(path, bundle.manifest["execution"])
                     sent = time.monotonic()
                     grant = leases.claim(self._token, task.experiment, task.task_id, uuid4().hex)
                 if grant is None:
                     return None
-                return await self._execute(task, bundle, path, pins, timeout, grant, sent)
+                return await self._execute(task, bundle, path, hold, timeout, grant, sent)
 
     async def _trial(self, path: Path, name: str, timeout: float, bundle: Bundle, grant: Grant) -> Result:
         pool = self._cache.pool
@@ -253,7 +264,7 @@ class Worker:
         task: Task,
         bundle: Bundle,
         path: Path,
-        pins: list[Observation],
+        hold: Reservation,
         timeout: float,
         grant: Grant,
         sent: float,
@@ -270,7 +281,7 @@ class Worker:
 
         async def start() -> Result:
             name = "root-" + lease.attempt
-            async with self._authority(task, bundle, pins) as leases:
+            async with self._authority(task, bundle, hold) as leases:
                 _verify(path, bundle.manifest["execution"])
                 with leases.writing(self._token, lease):
                     pass
@@ -284,7 +295,7 @@ class Worker:
                 done, _ = await asyncio.wait({trial}, timeout=HEARTBEAT_SECONDS)
                 if done:
                     break
-                async with self._authority(task, bundle, pins) as leases:
+                async with self._authority(task, bundle, hold) as leases:
                     sent = time.monotonic()
                     grant = leases.renew(self._token, lease, grant.sequence + 1)
                 if not watch.acknowledge(grant, sent):
@@ -294,12 +305,9 @@ class Worker:
             result = trial.result()
             payload = json.dumps(asdict(result), allow_nan=False, sort_keys=True).encode()
             digest = _digest(payload)
-            async with self._authority(task, bundle, pins) as leases:
-                with leases.writing(self._token, lease) as db:
-                    db.execute(
-                        "INSERT INTO scripted_results VALUES (%s,%s,%s)", (lease.attempt, digest, payload)
-                    )
-            async with self._authority(task, bundle, pins) as leases:
+            async with self._authority(task, bundle, hold) as leases:
+                leases.record(self._token, lease, payload)
+            async with self._authority(task, bundle, hold) as leases:
                 if not watch.running():
                     raise LeaseLost
                 leases.finish(self._token, lease, digest)

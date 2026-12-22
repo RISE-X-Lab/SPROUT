@@ -581,3 +581,44 @@ def test_pull_lifetime(cache, tmp_path, mode):
     assert first_inspect == ("absent" if mode == "cancel-denied" else "present")
     assert pulls == (2 if mode == "cancel-denied" else 1)
     assert exports == (["store", "two"] if mode == "control" else ["two"])
+
+
+@pytest.mark.parametrize("kind", ["declared", "dockerfile"])
+def test_m1h_live_inventory(kind):
+    from tests.extension.hosts import live
+
+    with live(kind) as host:
+        first = host.warm()
+        assert first.state == "ready" and host.warm().image_id == first.image_id
+        host.run()
+        host.evict(first)
+        current = host.inspect()
+        assert current.state != "ready"
+        stale = replace(first, observed_at=10)
+        poll = Poll("worker", 71, True, True, None, (stale,))
+        choice = choose_worker((first.image,), [poll], now=71, ttl=60)
+        assert choice.candidates[0].coverage == ("unknown",)
+        print("aged=61 ttl=60 coverage=unknown evicted=" + current.state)
+        host.finished()
+
+
+def test_m1h_live_denial():
+    from tests.extension.hosts import live
+
+    with live("denial") as host:
+        host.registry.denied = True
+        with pytest.raises(CacheError) as failure:
+            host.warm()
+        error = failure.value
+        assert host.registry.refusals > 0 and error.image == host.image
+        assert error.image.reference in str(error) and error.reason == "registry access denied"
+        assert "Restore pull access" in error.recovery and "retry prepare" in error.recovery
+        print(str(error).replace(error.image.reference, "image@" + host.digest))
+        assert host.inspect().state == "absent"
+        host.queued()
+        host.registry.denied = False
+        ready = host.warm()
+        assert ready.image == host.image and ready.state == "ready" and ready.image_id
+        print("access=restored digest=" + host.digest)
+        host.run()
+        host.finished()

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" font-family="DejaVu Sans, sans-serif" role="img"><title>Why the third reservation stalled</title><desc>One worker and two warm-ups   /   Observed refusal before F1   /   All byte counts are logical unless marked</desc>
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#698398"/></marker></defs>
+<rect width="1120" height="540" fill="#f1f5f9"/><rect width="1120" height="128" fill="#122c45"/>
+<text x="36" y="30" font-size="16" font-weight="700" fill="#8edfd4">SPROUT    /    M1h     •     04     /     STAGE 2</text>
+<text x="36" y="74" font-size="32" font-weight="700" fill="white">Why the third reservation stalled</text>
+<text x="36" y="108" font-size="19" font-weight="400" fill="#d6e5ff">One worker and two warm-ups   /   Observed refusal before F1   /   All byte counts are logical unless marked</text>
+<rect x="36" y="150" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="54" y="184" font-size="22" font-weight="700" fill="#006d68">Active holds</text>
+<text x="54" y="218" font-size="19" font-weight="400" fill="#213a54">Trial       1,342,177,280</text>
+<text x="54" y="244" font-size="19" font-weight="400" fill="#213a54">Warm       268,435,456</text>
+<rect x="398" y="150" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="416" y="184" font-size="22" font-weight="700" fill="#006d68">Next request</text>
+<text x="416" y="218" font-size="19" font-weight="400" fill="#213a54">Warm       268,435,456</text>
+<text x="416" y="244" font-size="19" font-weight="400" fill="#213a54">Floor         536,870,912</text>
+<rect x="760" y="150" width="322" height="124" rx="12" fill="#fff" stroke="#955018" stroke-width="2"/>
+<text x="778" y="184" font-size="22" font-weight="700" fill="#955018">Required data</text>
+<text x="778" y="218" font-size="19" font-weight="400" fill="#213a54">2,415,919,104 bytes</text>
+<text x="778" y="244" font-size="19" font-weight="400" fill="#213a54">Old pool short 22,945,792</text>
+<path d="M360,212 L394,212" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<path d="M722,212 L756,212" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<text x="36" y="317" font-size="23" font-weight="700" fill="#122c45">314,581,188,608 unallocated physical bytes</text>
+<rect x="36" y="340" width="514" height="108" rx="10" fill="#006d68"/>
+<text x="54" y="379" font-size="22" font-weight="700" fill="white">Data   /   single</text>
+<text x="54" y="418" font-size="20" font-weight="400" fill="white">157,290,594,304 more logical bytes</text>
+<rect x="570" y="340" width="514" height="108" rx="10" fill="#122c45"/>
+<text x="588" y="379" font-size="22" font-weight="700" fill="white">Metadata   /   DUP</text>
+<text x="588" y="418" font-size="20" font-weight="400" fill="white">78,645,297,152 more logical bytes</text>
+<text x="36" y="512" font-size="18" font-weight="700" fill="#122c45">Each pool gets half the physical bytes. DUP uses two copies. The filesystem still caps data.</text>
+</svg>

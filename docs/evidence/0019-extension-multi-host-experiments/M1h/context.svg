@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" font-family="DejaVu Sans, sans-serif" role="img"><title>One worker on one machine</title><desc>One disposable experiment per test. The submitter exits before the worker opens its session.</desc>
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#698398"/></marker></defs>
+<rect width="1120" height="540" fill="#f1f5f9"/><rect width="1120" height="128" fill="#122c45"/>
+<text x="36" y="30" font-size="16" font-weight="700" fill="#8edfd4">SPROUT    /    M1h     •     01     /     STAGE 2</text>
+<text x="36" y="74" font-size="32" font-weight="700" fill="white">One worker on one machine</text>
+<text x="36" y="108" font-size="19" font-weight="400" fill="#d6e5ff">One disposable experiment per test. The submitter exits before the worker opens its session.</text>
+<rect x="36" y="156" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="54" y="190" font-size="22" font-weight="700" fill="#006d68">Publisher</text>
+<text x="54" y="224" font-size="19" font-weight="400" fill="#213a54">Pack shell task + proof</text>
+<text x="54" y="250" font-size="19" font-weight="400" fill="#213a54">Exit and remove source</text>
+<path d="M360,218 L394,218" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="398" y="156" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="416" y="190" font-size="22" font-weight="700" fill="#006d68">Run Store</text>
+<text x="416" y="224" font-size="19" font-weight="400" fill="#213a54">PostgreSQL 16.16</text>
+<text x="416" y="250" font-size="19" font-weight="400" fill="#213a54">One queued root</text>
+<path d="M722,218 L756,218" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="760" y="156" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="778" y="190" font-size="22" font-weight="700" fill="#006d68">Worker</text>
+<text x="778" y="224" font-size="19" font-weight="400" fill="#213a54">Verify staged bytes</text>
+<text x="778" y="250" font-size="19" font-weight="400" fill="#213a54">Reserve space and pin</text>
+<path d="M920,280 L920,320" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<rect x="760" y="327" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="778" y="361" font-size="22" font-weight="700" fill="#006d68">Rootless Podman</text>
+<text x="778" y="395" font-size="19" font-weight="400" fill="#213a54">Private graph and store</text>
+<text x="778" y="421" font-size="19" font-weight="400" fill="#213a54">Read-only base + overlay</text>
+<rect x="398" y="327" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="416" y="361" font-size="22" font-weight="700" fill="#006d68">Scripted trial</text>
+<text x="416" y="395" font-size="19" font-weight="400" fill="#213a54">One terminal reply</text>
+<text x="416" y="421" font-size="19" font-weight="400" fill="#213a54">One final reply</text>
+<rect x="36" y="327" width="322" height="124" rx="12" fill="#fff" stroke="#006d68" stroke-width="2"/>
+<text x="54" y="361" font-size="22" font-weight="700" fill="#006d68">Fresh reader</text>
+<text x="54" y="395" font-size="19" font-weight="400" fill="#213a54">1 receipt • reward 1</text>
+<text x="54" y="421" font-size="19" font-weight="400" fill="#213a54">Reopen by experiment</text>
+<path d="M758,389 L724,389" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<path d="M396,389 L362,389" stroke="#698398" stroke-width="3" marker-end="url(#tip)" fill="none"/>
+<text x="36" y="512" font-size="18" font-weight="700" fill="#122c45">Excluded    /    Handoff to a second worker, two-worker races and warm-over-cold placement</text>
+</svg>

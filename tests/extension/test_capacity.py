@@ -126,19 +126,74 @@ def test_before_extract(cache, tmp_path):
     asyncio.run(scenario())
 
 
+def test_m1h_unallocated(cache, tmp_path):
+    """Replay the two outstanding holds and the last warm-up on the same store."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from tests.extension import hosts
+
+    def probe(command, **kwargs):
+        if command[0] == "findmnt":
+            return "btrfs fs1"
+        if command[2] == "df":
+            return (
+                "Data, single: total=5377097728, used=2984124416\n"
+                "Metadata, DUP: total=1073741824, used=240926720\n"
+            )
+        return (
+            "Device unallocated: 314581188608\nDevice missing: 0\nMultiple profiles: no\n"
+            "Data,single: Size:5377097728, Used:2984124416 (55.50%)\n"
+            "Metadata,DUP: Size:1073741824, Used:240926720 (22.44%)\n"
+        )
+
+    def measure(path):
+        if path == tmp_path:
+            return Volume("graph", 2**36, None)
+        return hosts.measure_linux(path)
+
+    async def scenario():
+        manager = Capacity(cache, tmp_path, hosts.FLOOR, 1, measure=measure)
+        warm = replace(hosts.PLAN, sandbox=Space(0, 0), upload=Space(0, 0))
+        async with manager.reserve(hosts.PLAN), manager.reserve(warm):
+            async with manager.reserve(warm) as last:
+                await last.check()
+                assert last.eligible
+                print("pool_free=2392973312 required=2415919104 holds=3 admitted")
+
+    stat = SimpleNamespace(f_bavail=316973113344, f_frsize=1)
+    with patch("subprocess.check_output", side_effect=probe), patch("os.statvfs", return_value=stat):
+        asyncio.run(scenario())
+
+
 def test_linux_probe(tmp_path):
     from sprout_ext.capacity import measure_linux
 
-    def sample(df):
-        with patch("subprocess.check_output", side_effect=["btrfs fs1", df]):
+    def sample(rows, spare=0, missing=0, multiple="no"):
+        output = (
+            f"Device unallocated: {spare}\nDevice missing: {missing}\nMultiple profiles: {multiple}\n{rows}"
+        )
+        with patch("subprocess.check_output", side_effect=["btrfs fs1", output]):
             return measure_linux(tmp_path)
 
-    pools = "Data, single: total=120, used=20\nMetadata, DUP: total=50, used=30\n"
+    pools = "Data,single: Size:120, Used:20\nMetadata,DUP: Size:50, Used:30\n"
     assert sample(pools) == Volume("btrfs:fs1", 100, 20)
     assert sample(pools.splitlines()[0]) is None
     assert sample(pools * 2) is None
-    assert sample("Data+Metadata, single: total=120, used=20") is None
-    print("df data=100 metadata=20 missing/duplicate/mixed=unknown")
+    assert sample("Data+Metadata,single: Size:120, Used:20") is None
+    assert sample(pools, 401) == Volume("btrfs:fs1", 300, 120)
+    assert sample(pools.replace("single", "DUP"), 400) == Volume("btrfs:fs1", 200, 120)
+    assert sample(pools.replace("DUP", "single"), 400) == Volume("btrfs:fs1", 300, 220)
+    assert sample(pools.replace("single", "RAID1"), 400) is None
+    assert sample(pools.replace("DUP", "unknown"), 400) is None
+    assert sample(pools.replace("Used:30", "Used:51"), 400) is None
+    assert sample(pools, "unknown") is None
+    assert sample(pools, 400, missing=1) is None
+    assert sample(pools, 400, multiple="yes") is None
+    with patch("os.statvfs") as stat:
+        stat.return_value.f_bavail, stat.return_value.f_frsize = 12, 4
+        assert sample(pools, 400) == Volume("btrfs:fs1", 48, 120)
+    print("usage data=100 metadata=20 spare=401 split=300/120 statfs_cap=48 ambiguous=unknown")
 
 
 def image(key):
@@ -744,3 +799,40 @@ def test_writable_failure(graph, tmp_path, fault):
         assert state == ("ro=false" if changed else "ro=true")
 
     asyncio.run(scenario())
+
+
+def test_m1h_live_pressure():
+    from tests.extension.hosts import live
+
+    with live("pressure") as host:
+        for reason in ("unknown", "low"):
+            host.run(reason)
+            host.queued()
+        host.protect()
+        host.queued()
+        host.run()
+        host.finished()
+
+
+def test_m1h_live_overlap():
+    from tests.extension.hosts import live
+
+    with live("overlap") as host:
+        events = host.overlap()
+        active = peak = 0
+        pulls = []
+        exports = []
+        for _stamp, op, actor, image_ref in events:
+            if op == "pull":
+                active += 1
+                peak = max(peak, active)
+                pulls.append(image_ref)
+            elif op == "end":
+                active -= 1
+            elif op == "export":
+                exports.append(actor)
+            assert 0 <= active <= 1
+        assert sorted(pulls) == sorted([host.image.reference, host.auxiliary.reference])
+        assert peak == 1 and active == 0 and len(exports) == 2 and exports.count("auxiliary") == 1
+        print("peak", peak, "exports", exports)
+        host.finished()
