@@ -10,6 +10,7 @@ import subprocess
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -56,6 +57,27 @@ class Parent:
 class Status:
     state: str
     version: int
+
+
+@dataclass(frozen=True)
+class Receipt:
+    branch: str
+    version: int
+    action: str
+    actor: str
+    task: str | None
+    parent_id: str | None
+    step: int | None
+    budget: Decimal | None
+
+
+@dataclass(frozen=True)
+class Report:
+    parent: Parent
+    status: Status
+    issues: tuple[str, ...]
+    reason: str | None
+    receipt: Receipt | None
 
 
 @dataclass(frozen=True)
@@ -119,6 +141,26 @@ def install(store: Store) -> None:
                 id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES parent_inputs,
                 version BIGINT NOT NULL DEFAULT 1, proof_epoch BIGINT,
                 needs_choice BOOLEAN NOT NULL DEFAULT FALSE
+            )
+        """)
+
+        db.execute("""
+            ALTER TABLE parent_branches
+            ADD COLUMN IF NOT EXISTS issues TEXT[] NOT NULL DEFAULT '{}',
+            ADD COLUMN IF NOT EXISTS loss_reason TEXT
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS parent_choices (
+                branch TEXT PRIMARY KEY REFERENCES parent_branches,
+                version BIGINT NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL,
+                task TEXT UNIQUE, parent_id TEXT REFERENCES parent_inputs, step INTEGER,
+                budget NUMERIC CHECK (budget > 0),
+                CHECK ((action='cancel' AND task IS NULL AND parent_id IS NULL AND step IS NULL
+                        AND budget IS NULL)
+                    OR (action='replace' AND task IS NOT NULL AND parent_id IS NOT NULL
+                        AND step IS NOT NULL AND budget IS NULL)
+                    OR (action='root' AND task IS NOT NULL AND parent_id IS NULL AND step IS NULL
+                        AND budget IS NOT NULL))
             )
         """)
 
@@ -306,7 +348,7 @@ class Parents:
             session,
         ):
             if session.principal != self.worker:
-                raise Forbidden
+                raise Forbidden("installation mismatch")
             yield db, session
 
     async def record(self, token: str, task: str, step: int, local: Local) -> str:
@@ -383,19 +425,24 @@ class Parents:
 
     def _load(self, db: Connection, branch: str) -> tuple[Parent, Status]:
         row = db.execute(
-            """SELECT p.proof,b.version,b.proof_epoch,b.needs_choice
+            """SELECT p.proof,b.version,b.proof_epoch,b.needs_choice,b.loss_reason
             FROM parent_branches b JOIN parent_inputs p ON p.id=b.parent_id
             WHERE b.id=%s AND p.experiment=%s FOR UPDATE OF b""",
             (branch, self.worker.experiment),
         ).fetchone()
         if not row:
             raise Rejected("missing branch")
-        proof, version, epoch, lost = row
+        proof, version, epoch, pending, reason = row
         parent = Parent(**proof)
         if parent.installation != self.worker.subject:
-            raise Forbidden
-        if lost:
+            raise Forbidden("installation mismatch")
+        if pending:
             return parent, Status("needs_choice", version)
+        if reason:
+            choice = self._receipt(db, branch)
+            if not choice:
+                raise Rejected("missing decision")
+            return parent, Status("cancelled" if choice.action == "cancel" else "replaced", version)
         if epoch is not None:
             if self._same_store(parent) and self.service._session_current(db, self.worker, epoch):
                 return parent, Status("released", version)
@@ -427,12 +474,197 @@ class Parents:
                 raise Rejected("enrollment mismatch")
             return (
                 db.execute(
-                    """UPDATE parent_branches SET needs_choice=TRUE,proof_epoch=NULL,version=version+1
-                 WHERE id=%s AND version=%s AND NOT needs_choice""",
+                    """UPDATE parent_branches SET needs_choice=TRUE,proof_epoch=NULL,
+                 loss_reason='permanent loss confirmed',version=version+1
+                 WHERE id=%s AND version=%s AND NOT needs_choice AND loss_reason IS NULL""",
                     (branch, version),
                 ).rowcount
                 == 1
             )
+
+    @staticmethod
+    def _receipt(db: Connection, branch: str) -> Receipt | None:
+        row = db.execute(
+            """SELECT branch,version,action,actor,task,parent_id,step,budget
+               FROM parent_choices WHERE branch=%s""",
+            (branch,),
+        ).fetchone()
+        return Receipt(*row) if row else None
+
+    def describe(self, token: str, branch: str) -> Report:
+        """Read the original result and the last failed checks, even after resolution."""
+        with self.service.authorized(token, role="reader", experiment=self.worker.experiment) as (db, _):
+            parent, status = self._load(db, branch)
+            row = db.execute(
+                """SELECT issues,COALESCE(loss_reason,CASE WHEN needs_choice THEN 'confirmed loss' END)
+                   FROM parent_branches WHERE id=%s""",
+                (branch,),
+            ).fetchone()
+            assert row
+            return Report(parent, status, tuple(row[0]), row[1], self._receipt(db, branch))
+
+    @asynccontextmanager
+    async def witness_deletion(
+        self, token: str, branch: str, version: int, local: Local, item: str
+    ) -> AsyncIterator[Path]:
+        """Wrap a trusted owner's deletion. An absent path on first inspection proves nothing."""
+        if item not in ("snapshot", "trial"):
+            raise Rejected("deletion target")
+        with self._worker(token) as (db, session):
+            parent, state = self._load(db, branch)
+            if state.version != version or state.state not in ("waiting_for_parent", "released"):
+                raise Rejected("stale branch")
+            if not self._same_store(parent):
+                raise Rejected("enrollment mismatch")
+            bundle = self._bundle(db, parent)
+        trial = local.root / parent.trial
+        path = trial if item == "trial" else local.store / "snapshots" / parent.snapshot
+        with local.pin(exclusive=True):
+            await _inspect(local, bundle, trial, parent.step, parent, self.store_id, self.filesystem)
+            directory = path.parent.stat()
+            yield path
+            if not _safe(path) or not os.path.samestat(directory, path.parent.stat()):
+                raise Rejected("directory changed")
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise Rejected("deletion unverified")
+            with self._worker(token) as (db, current):
+                if current != session:
+                    raise Unauthorized
+                if not db.execute(
+                    """UPDATE parent_branches SET needs_choice=TRUE,proof_epoch=NULL,
+                        loss_reason=%s,version=version+1
+                       WHERE id=%s AND version=%s AND NOT needs_choice""",
+                    ("deleted " + item, branch, version),
+                ).rowcount:
+                    raise Rejected("stale branch")
+
+    def _alternate(self, db: Connection, parent_id: str, step: int, original: Parent) -> Parent:
+        row = db.execute(
+            """SELECT p.proof,r.payload FROM parent_inputs p
+               JOIN task_leases l ON l.attempt=p.attempt AND l.experiment=p.experiment
+               JOIN scripted_results r ON r.attempt=l.attempt AND r.digest=l.result_digest
+               JOIN submitted_tasks t ON t.task_id=l.task_id AND t.experiment=l.experiment
+               WHERE p.id=%s AND p.step=%s AND p.experiment=%s AND t.state='finished'
+                 AND l.subject=%s AND l.task_id=p.proof->>'task' AND l.attempt=p.proof->>'attempt'
+               FOR SHARE""",
+            (parent_id, step, self.worker.experiment, self.worker.subject),
+        ).fetchone()
+        if not row:
+            raise Rejected("missing sealed parent or step")
+        parent = Parent(**row[0])
+        if (
+            parent == original
+            or parent.step != step
+            or parent.result != _digest(row[1])
+            or parent.installation != self.worker.subject
+            or not self._same_store(parent)
+        ):
+            raise Rejected("alternate parent mismatch")
+        return parent
+
+    async def resolve(
+        self,
+        token: str,
+        branch: str,
+        version: int,
+        action: str,
+        *,
+        budget: Decimal | None = None,
+        parent_id: str | None = None,
+        step: int | None = None,
+        worker_token: str | None = None,
+        local: Local | None = None,
+    ) -> Receipt:
+        """Record one submitter decision. A root authorization has no lease or spending authority."""
+        if type(version) is not int or action not in ("cancel", "root", "replace"):
+            raise Rejected("invalid choice")
+        if action == "root":
+            if not isinstance(budget, Decimal) or not budget.is_finite() or budget <= 0:
+                raise Rejected("positive decimal budget required")
+        elif budget is not None:
+            raise Rejected("unexpected budget")
+        if action == "replace":
+            if (
+                not isinstance(parent_id, str)
+                or not parent_id
+                or type(step) is not int
+                or not 0 < step < 2**31
+                or not worker_token
+                or not local
+            ):
+                raise Rejected("verified parent and step required")
+        elif any(arg is not None for arg in (parent_id, step, worker_token, local)):
+            raise Rejected("unexpected parent")
+
+        experiment = self.worker.experiment
+
+        def pending(db: Connection, session: Session) -> Parent | Receipt:
+            original, state = self._load(db, branch)
+            old = self._receipt(db, branch)
+            if old:
+                if old == Receipt(
+                    branch, version, action, session.principal.subject, old.task, parent_id, step, budget
+                ):
+                    return old
+                raise Rejected("already resolved")
+            if state != Status("needs_choice", version) or not self._same_store(original):
+                raise Rejected("choice unavailable")
+            return original
+
+        with ExitStack() as pins:
+            if action == "replace":
+                assert parent_id and step and worker_token and local
+                with self.service.authorized(token, role="submitter", experiment=experiment) as (db, user):
+                    original = pending(db, user)
+                    if isinstance(original, Receipt):
+                        return original
+                    worker = self.service._authenticate(db, worker_token)
+                    if worker.principal != self.worker:
+                        raise Forbidden("installation mismatch")
+                    candidate = self._alternate(db, parent_id, step, original)
+                    bundle = self._bundle(db, candidate)
+                pins.enter_context(local.pin())
+                await _inspect(
+                    local,
+                    bundle,
+                    local.root / candidate.trial,
+                    step,
+                    candidate,
+                    self.store_id,
+                    self.filesystem,
+                )
+
+            with self.service.authorized(token, role="submitter", experiment=experiment) as (db, session):
+                original = pending(db, session)
+                if isinstance(original, Receipt):
+                    return original
+                actor = session.principal.subject
+                task = None if action == "cancel" else uuid4().hex
+                if action == "replace":
+                    assert parent_id and step and worker_token
+                    if session != user or self.service._authenticate(db, worker_token) != worker:
+                        raise Unauthorized
+                    if (
+                        self._alternate(db, parent_id, step, original) != candidate
+                        or self._bundle(db, candidate) != bundle
+                    ):
+                        raise Rejected("parent changed")
+                    db.execute("INSERT INTO parent_branches(id,parent_id) VALUES (%s,%s)", (task, parent_id))
+                db.execute(
+                    """INSERT INTO parent_choices(branch,version,action,actor,task,parent_id,step,budget)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (branch, version, action, actor, task, parent_id, step, budget),
+                )
+                db.execute(
+                    """UPDATE parent_branches SET version=version+1,needs_choice=FALSE,
+                       loss_reason=COALESCE(loss_reason,'confirmed loss') WHERE id=%s""",
+                    (branch,),
+                )
+                return Receipt(branch, version, action, actor, task, parent_id, step, budget)
 
     def _bundle(self, db: Connection, parent: Parent) -> Bundle:
         try:
@@ -460,7 +692,15 @@ class Parents:
             bundle = None
             try:
                 if not self._same_store(parent):
-                    raise Rejected("enrollment mismatch")
+                    fields = [
+                        name
+                        for name, old, new in (
+                            ("store id", parent.store_id, self.store_id),
+                            ("filesystem", parent.filesystem, self.filesystem),
+                        )
+                        if old != new
+                    ]
+                    raise Rejected("enrollment mismatch: " + ", ".join(fields))
                 if status == required:
                     bundle = self._bundle(db, parent)
             except Rejected as exc:
@@ -486,9 +726,17 @@ class Parents:
             try:
                 stack.enter_context(local.pin())
                 await _inspect(local, bundle, trial, parent.step, parent, self.store_id, self.filesystem)
-            except (Rejected, OSError):
-                if not release:
-                    with self._worker(token) as (db, _):
+            except (Rejected, OSError) as exc:
+                with self._worker(token) as (db, _):
+                    issues = (
+                        str(exc).split(", ") if isinstance(exc, Rejected) else ["local inspection failed"]
+                    )
+                    db.execute(
+                        """UPDATE parent_branches SET issues=%s WHERE id=%s AND version=%s
+                           AND NOT needs_choice AND (proof_epoch IS NULL OR proof_epoch=%s)""",
+                        (issues, branch, version, None if release else session.epoch),
+                    )
+                    if not release:
                         self._invalidate(db, branch, version)
                 raise
             with self._matching(token, branch, required) as (db, current, observed, checked):
@@ -498,7 +746,7 @@ class Parents:
                 if same and release:
                     same = (
                         db.execute(
-                            """UPDATE parent_branches SET proof_epoch=%s
+                            """UPDATE parent_branches SET proof_epoch=%s,issues='{}'
                         WHERE id=%s AND version=%s AND proof_epoch IS NULL AND NOT needs_choice""",
                             (session.epoch, branch, version),
                         ).rowcount
