@@ -363,3 +363,51 @@ def test_handback(exp, tmp_path):
     assert all(row["stop"]["confirmed"] for row in rows)
     assert exp.book.balance().pending == 0
     print("confirmed handback: two fresh directories, same frozen parent, unused holds=0")
+
+
+def test_heartbeat(exp, tmp_path, monkeypatch):
+    run = worker.Isolation(exp.first, time.monotonic(), tmp_path, CHILD, CLEAN)
+    wait_file(run.path / "running")
+    renew = exp.api.renew
+    calls = []
+
+    def lose_reply(token, lease, seq):
+        calls.append(seq)
+        grant = renew(token, lease, seq)
+        if len(calls) == 1:
+            raise TimeoutError
+        return grant
+
+    monkeypatch.setattr(exp.api, "renew", lose_reply)
+    initial = run.deadline
+    assert not run.heartbeat(exp.api, exp.token) and run.deadline == initial
+    assert run.heartbeat(exp.api, exp.token) and calls == [1, 1]
+    exp.lab.study.budget = False
+    with pytest.raises(LeaseLost):
+        run.heartbeat(exp.api, exp.token)
+    assert not run.allowed() and run.stop()["confirmed"]
+    exp.lab.study.budget = True
+    assert run.complete(exp.api, exp.token, worker.Evidence("completed", {"reward": 1})) == "late"
+    assert exp.retry() is None
+    assert exp.rows()[0]["cause"] is None
+    print(
+        "lost reply preserved deadline, sequence=1 replayed, rejection stopped group, post-stop output archived"
+    )
+
+
+def test_local_dispatch(store, tmp_path):
+    s = Study(store)
+    api = worker.Recovery(s.service, lambda *_: True, s.book, lambda _: units(), parent=lambda *_: None)
+    s.leases = api
+    lease = s.claim()
+    grant = api.claim(s.worker, "study", lease.task, "root")
+    run = worker.Isolation(grant, time.monotonic(), tmp_path, CHILD, CLEAN)
+    wait_file(run.path / "running")
+    s.leases = run.dispatch(api)
+    script = Script(s)
+    with script.client, script.meter.gateway(s.worker, lease) as route:
+        script.route = route
+        assert run.stop()["confirmed"]
+        assert script.send().status_code >= 400 and not script.calls
+    assert api.renew(s.worker, lease, 1).sequence == 1
+    print("server lease still renewable, local admission closed before settlement, forwards=0")
