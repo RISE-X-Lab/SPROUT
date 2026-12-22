@@ -1,35 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>What survives a lost renewal reply?</title><desc>One scripted worker and a private PostgreSQL store. Times are seconds from the initial grant.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Can a reserved request still be stopped?</title><desc>One scripted worker, one live server lease and one 0.20 reservation. Read each row from left to right.</desc>
 <rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
 <text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-5    •    C6–C7      /      M2f       01</text>
-<text x="32" y="73" fill="white" font-size="33" font-weight="700">What survives a lost renewal reply?</text>
-<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">One scripted worker and a private PostgreSQL store. Times are seconds from the initial grant.</text>
-<rect x="32" y="149" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
-<text x="49" y="183" fill="#2750a0" font-size="22" font-weight="700">Worker sends</text>
-<text x="49" y="217" fill="#122c43" font-size="19" font-weight="400">Claim at 0</text>
-<text x="49" y="245" fill="#122c43" font-size="19" font-weight="400">Renew at 30</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">Can a reserved request still be stopped?</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">One scripted worker, one live server lease and one 0.20 reservation. Read each row from left to right.</text>
+<rect x="32" y="149" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="49" y="183" fill="#8a440b" font-size="22" font-weight="700">Stop first</text>
+<text x="49" y="217" fill="#122c43" font-size="19" font-weight="400">Local admission closes</text>
+<text x="49" y="245" fill="#122c43" font-size="19" font-weight="400">Cleanup may fail</text>
 <text x="357" y="221" fill="#486178" font-size="34" font-weight="400">→</text>
-<rect x="398" y="149" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="415" y="183" fill="#00665f" font-size="22" font-weight="700">Store commits</text>
-<text x="415" y="217" fill="#122c43" font-size="19" font-weight="400">Expiry moves to 630</text>
-<text x="415" y="245" fill="#122c43" font-size="19" font-weight="400">Reply goes missing</text>
+<rect x="398" y="149" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="415" y="183" fill="#8a440b" font-size="22" font-weight="700">HTTPX refuses</text>
+<text x="415" y="217" fill="#122c43" font-size="19" font-weight="400">No transport acceptance</text>
+<text x="415" y="245" fill="#122c43" font-size="19" font-weight="400">HTTP 403</text>
 <text x="723" y="221" fill="#486178" font-size="34" font-weight="400">→</text>
-<rect x="764" y="149" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
-<text x="781" y="183" fill="#8a440b" font-size="22" font-weight="700">Local cutoff</text>
-<text x="781" y="217" fill="#122c43" font-size="19" font-weight="400">Last acknowledged send 0</text>
-<text x="781" y="245" fill="#122c43" font-size="19" font-weight="400">Stop at 540</text>
-<rect x="32" y="309" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
-<text x="49" y="343" fill="#8a440b" font-size="22" font-weight="700">First pull at 600</text>
-<text x="49" y="377" fill="#122c43" font-size="19" font-weight="400">Old lease still valid</text>
-<text x="49" y="405" fill="#122c43" font-size="19" font-weight="400">No replacement</text>
+<rect x="764" y="149" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="781" y="183" fill="#00665f" font-size="22" font-weight="700">Keep the call ID</text>
+<text x="781" y="217" fill="#122c43" font-size="19" font-weight="400">Unsent · 0 forwards</text>
+<text x="781" y="245" fill="#122c43" font-size="19" font-weight="400">0 confirmed · 0 pending</text>
+<rect x="32" y="309" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="49" y="343" fill="#2750a0" font-size="22" font-weight="700">Accept first</text>
+<text x="49" y="377" fill="#122c43" font-size="19" font-weight="400">HTTPX takes ownership</text>
+<text x="49" y="405" fill="#122c43" font-size="19" font-weight="400">One forward</text>
 <text x="357" y="381" fill="#486178" font-size="34" font-weight="400">→</text>
-<rect x="398" y="309" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="415" y="343" fill="#00665f" font-size="22" font-weight="700">Second pull at 630</text>
-<text x="415" y="377" fill="#122c43" font-size="19" font-weight="400">New hold and token</text>
-<text x="415" y="405" fill="#122c43" font-size="19" font-weight="400">Generation 2</text>
+<rect x="398" y="309" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="343" fill="#2750a0" font-size="22" font-weight="700">Stop returns</text>
+<text x="415" y="377" fill="#122c43" font-size="19" font-weight="400">Provider reply still held</text>
+<text x="415" y="405" fill="#122c43" font-size="19" font-weight="400">No lock over the wait</text>
 <text x="723" y="381" fill="#486178" font-size="34" font-weight="400">→</text>
-<rect x="764" y="309" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
-<text x="781" y="343" fill="#2750a0" font-size="22" font-weight="700">One winner</text>
-<text x="781" y="377" fill="#122c43" font-size="19" font-weight="400">Generation 1 archived</text>
-<text x="781" y="405" fill="#122c43" font-size="19" font-weight="400">One exported record</text>
-<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">The server clock is scripted. A separate short-grant test measures a real process exit.</text>
+<rect x="764" y="309" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="781" y="343" fill="#00665f" font-size="22" font-weight="700">Receipt arrives</text>
+<text x="781" y="377" fill="#122c43" font-size="19" font-weight="400">Provider reports 0.07</text>
+<text x="781" y="405" fill="#122c43" font-size="19" font-weight="400">0.07 confirmed · 0 pending</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">An interruption after acceptance leaves 0.20 pending. Neither cleanup outcome changes that rule.</text>
 </svg>

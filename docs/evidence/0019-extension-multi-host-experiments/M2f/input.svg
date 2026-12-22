@@ -1,35 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Two generations of one task</title><desc>The late-charge test uses synthetic amounts. The original exposure stays pending until a receipt arrives.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>What backs the 0.20 reservation?</title><desc>Scripted input and output bounds for cases 23–28. Each case starts with a fresh 1.00 budget.</desc>
 <rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
 <text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-5    •    C6–C7      /      M2f       03</text>
-<text x="32" y="73" fill="white" font-size="33" font-weight="700">Two generations of one task</text>
-<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">The late-charge test uses synthetic amounts. The original exposure stays pending until a receipt arrives.</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">What backs the 0.20 reservation?</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">Scripted input and output bounds for cases 23–28. Each case starts with a fresh 1.00 budget.</text>
 <rect x="32" y="149" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
-<text x="49" y="183" fill="#2750a0" font-size="22" font-weight="700">Task input</text>
-<text x="49" y="217" fill="#122c43" font-size="19" font-weight="400">One submitted digest</text>
-<text x="49" y="245" fill="#122c43" font-size="19" font-weight="400">Limit 1.00</text>
+<text x="49" y="183" fill="#2750a0" font-size="22" font-weight="700">Input text</text>
+<text x="49" y="217" fill="#122c43" font-size="19" font-weight="400">Four characters</text>
+<text x="49" y="245" fill="#122c43" font-size="19" font-weight="400">4 × 0.01 = 0.04</text>
 <text x="357" y="221" fill="#486178" font-size="34" font-weight="400">→</text>
-<rect x="398" y="149" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
-<text x="415" y="183" fill="#8a440b" font-size="22" font-weight="700">Generation 1</text>
-<text x="415" y="217" fill="#122c43" font-size="19" font-weight="400">Call a pending 0.30</text>
-<text x="415" y="245" fill="#122c43" font-size="19" font-weight="400">Late settlement 0.10</text>
+<rect x="398" y="149" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="183" fill="#2750a0" font-size="22" font-weight="700">Output ceiling</text>
+<text x="415" y="217" fill="#122c43" font-size="19" font-weight="400">Eight units</text>
+<text x="415" y="245" fill="#122c43" font-size="19" font-weight="400">8 × 0.02 = 0.16</text>
 <text x="723" y="221" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="764" y="149" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="781" y="183" fill="#00665f" font-size="22" font-weight="700">Generation 2</text>
-<text x="781" y="217" fill="#122c43" font-size="19" font-weight="400">Call b settles 0.15</text>
-<text x="781" y="245" fill="#122c43" font-size="19" font-weight="400">Winning result</text>
-<rect x="32" y="309" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
-<text x="49" y="343" fill="#2750a0" font-size="22" font-weight="700">Ledger key</text>
-<text x="49" y="377" fill="#122c43" font-size="19" font-weight="400">Attempt + call ID</text>
-<text x="49" y="405" fill="#122c43" font-size="19" font-weight="400">Replay adds 0.00</text>
-<text x="357" y="381" fill="#486178" font-size="34" font-weight="400">→</text>
+<text x="781" y="183" fill="#00665f" font-size="22" font-weight="700">Call reservation</text>
+<text x="781" y="217" fill="#122c43" font-size="19" font-weight="400">0.04 + 0.16 = 0.20</text>
+<text x="781" y="245" fill="#122c43" font-size="19" font-weight="400">Replaces the 0.30 hold</text>
+<rect x="32" y="309" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="343" fill="#00665f" font-size="22" font-weight="700">Stop wins</text>
+<text x="49" y="377" fill="#122c43" font-size="19" font-weight="400">0.00 charged</text>
+<text x="49" y="405" fill="#122c43" font-size="19" font-weight="400">1.00 available</text>
 <rect x="398" y="309" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="415" y="343" fill="#00665f" font-size="22" font-weight="700">Reconcile</text>
-<text x="415" y="377" fill="#122c43" font-size="19" font-weight="400">0.10 + 0.15 = 0.25</text>
-<text x="415" y="405" fill="#122c43" font-size="19" font-weight="400">Pending 0.00</text>
-<text x="723" y="381" fill="#486178" font-size="34" font-weight="400">→</text>
-<rect x="764" y="309" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="781" y="343" fill="#00665f" font-size="22" font-weight="700">Available</text>
-<text x="781" y="377" fill="#122c43" font-size="19" font-weight="400">1.00 − 0.25 = 0.75</text>
-<text x="781" y="405" fill="#122c43" font-size="19" font-weight="400">Two distinct calls</text>
-<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Synthetic ledger entries only. No provider charges or model requests.</text>
+<text x="415" y="343" fill="#00665f" font-size="22" font-weight="700">Receipt arrives</text>
+<text x="415" y="377" fill="#122c43" font-size="19" font-weight="400">0.07 charged</text>
+<text x="415" y="405" fill="#122c43" font-size="19" font-weight="400">0.93 available</text>
+<rect x="764" y="309" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="343" fill="#8a440b" font-size="22" font-weight="700">Receipt missing</text>
+<text x="781" y="377" fill="#122c43" font-size="19" font-weight="400">0.20 still pending</text>
+<text x="781" y="405" fill="#122c43" font-size="19" font-weight="400">0.80 available</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Amounts are synthetic USD. The bottom row shows three alternative ledger balances.</text>
 </svg>

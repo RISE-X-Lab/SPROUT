@@ -1,35 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>From lease to exported history</title><desc>All state changes for a task take the same PostgreSQL row lock.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>From the Run Store to export</title><desc>One PostgreSQL task lock orders generations. The local watchdog orders shutdown and HTTPX acceptance.</desc>
 <rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
 <text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-5    •    C6–C7      /      M2f       02</text>
-<text x="32" y="73" fill="white" font-size="33" font-weight="700">From lease to exported history</text>
-<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">All state changes for a task take the same PostgreSQL row lock.</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">From the Run Store to export</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">One PostgreSQL task lock orders generations. The local watchdog orders shutdown and HTTPX acceptance.</text>
 <rect x="32" y="149" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
-<text x="49" y="183" fill="#2750a0" font-size="22" font-weight="700">1   Lock the task</text>
-<text x="49" y="217" fill="#122c43" font-size="19" font-weight="400">Expiry or clean return</text>
-<text x="49" y="245" fill="#122c43" font-size="19" font-weight="400">Fewer than 3 attempts</text>
+<text x="49" y="183" fill="#2750a0" font-size="22" font-weight="700">1   Claim or replace</text>
+<text x="49" y="217" fill="#122c43" font-size="19" font-weight="400">Server expiry or return</text>
+<text x="49" y="245" fill="#122c43" font-size="19" font-weight="400">At most 3 generations</text>
 <text x="357" y="221" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="398" y="149" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="415" y="183" fill="#00665f" font-size="22" font-weight="700">2   Check the inputs</text>
-<text x="415" y="217" fill="#122c43" font-size="19" font-weight="400">Frozen request and parent</text>
-<text x="415" y="245" fill="#122c43" font-size="19" font-weight="400">Reserve 0.30 for next call</text>
+<text x="415" y="183" fill="#00665f" font-size="22" font-weight="700">2   Reserve a call</text>
+<text x="415" y="217" fill="#122c43" font-size="19" font-weight="400">Check inputs and funds</text>
+<text x="415" y="245" fill="#122c43" font-size="19" font-weight="400">Keep the original call ID</text>
 <text x="723" y="221" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="764" y="149" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="781" y="183" fill="#00665f" font-size="22" font-weight="700">3   Start fresh</text>
-<text x="781" y="217" fill="#122c43" font-size="19" font-weight="400">New directory and token</text>
-<text x="781" y="245" fill="#122c43" font-size="19" font-weight="400">Supervisor owns group</text>
+<text x="781" y="183" fill="#00665f" font-size="22" font-weight="700">3   Enter HTTPX</text>
+<text x="781" y="217" fill="#122c43" font-size="19" font-weight="400">Check both deadlines</text>
+<text x="781" y="245" fill="#122c43" font-size="19" font-weight="400">Mark acceptance under lock</text>
 <rect x="32" y="309" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
-<text x="49" y="343" fill="#00665f" font-size="22" font-weight="700">4   Report once</text>
-<text x="49" y="377" fill="#122c43" font-size="19" font-weight="400">One sealed result</text>
-<text x="49" y="405" fill="#122c43" font-size="19" font-weight="400">Archive conflicting output</text>
+<text x="49" y="343" fill="#00665f" font-size="22" font-weight="700">4   Settle and report</text>
+<text x="49" y="377" fill="#122c43" font-size="19" font-weight="400">Wait outside the lock</text>
+<text x="49" y="405" fill="#122c43" font-size="19" font-weight="400">Archive late results</text>
 <text x="357" y="381" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="398" y="309" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
 <text x="415" y="343" fill="#00665f" font-size="22" font-weight="700">5   Export history</text>
-<text x="415" y="377" fill="#122c43" font-size="19" font-weight="400">Winning stream only</text>
-<text x="415" y="405" fill="#122c43" font-size="19" font-weight="400">One raw call in the demo</text>
+<text x="415" y="377" fill="#122c43" font-size="19" font-weight="400">One winning stream</text>
+<text x="415" y="405" fill="#122c43" font-size="19" font-weight="400">One raw record in case 01</text>
 <text x="723" y="381" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="764" y="309" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
 <text x="781" y="343" fill="#8a440b" font-size="22" font-weight="700">6   Training</text>
 <text x="781" y="377" fill="#122c43" font-size="19" font-weight="400">External delivery in M3</text>
 <text x="781" y="405" fill="#122c43" font-size="19" font-weight="400">No training run here</text>
-<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Late receipts still reach the original ledger. They never choose a winner.</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">The results table holds one winner. Late charges settle against the attempt that made the call.</text>
 </svg>

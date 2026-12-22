@@ -3,63 +3,63 @@ echo "exit=$?"
 initial expiry=600 committed expiry=630 reclaim@600=no reclaim@630=yes
 generations=1,2 token=fresh winner=2 archived=1 old exports=0 winning records=1
 .
-1 passed in 0.98s
+1 passed in 0.95s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_funded_limit
 echo "exit=$?"
 faults=3 generations=1,2,3 retired writes=0 attempts=3 fourth=denied state=exhausted
 .
-1 passed in 1.05s
+1 passed in 0.94s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_input_gate
 echo "exit=$?"
 closed gate, absent parent, different step and changed request denied before grant
 .
-1 passed in 0.96s
+1 passed in 0.94s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_race
 echo "exit=$?"
 two pulls → one replacement, two outcomes → one winner and one archive, forged report rejected
 .
-1 passed in 1.09s
+1 passed in 0.95s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_outcomes[completed-0-None-unsuccessful]'
 echo "exit=$?"
 worker=completed reward=0 exception=None cause=unsuccessful state=finished attempts=1
 .
-1 passed in 0.95s
+1 passed in 0.93s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_outcomes[configuration-None-ValueError-configuration]'
 echo "exit=$?"
 worker=configuration reward=None exception=ValueError cause=configuration state=blocked attempts=1
 .
-1 passed in 1.07s
+1 passed in 0.93s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_outcomes[unknown-None-None-ambiguous]'
 echo "exit=$?"
 worker=unknown reward=None exception=None cause=ambiguous state=blocked attempts=1
 .
-1 passed in 0.95s
+1 passed in 0.92s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_outcomes[infrastructure-1-ConnectionError-ambiguous]'
 echo "exit=$?"
 worker=infrastructure reward=1 exception=ConnectionError cause=ambiguous state=blocked attempts=1
 .
-1 passed in 0.93s
+1 passed in 0.96s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_outcomes[infrastructure-None-ValueError-configuration]'
 echo "exit=$?"
 worker=infrastructure reward=None exception=ValueError cause=configuration state=blocked attempts=1
 .
-1 passed in 0.92s
+1 passed in 0.94s
 exit=0
 
 python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_outcomes[completed-1-RuntimeError-ambiguous]'
@@ -73,7 +73,7 @@ python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_outcomes[budget-N
 echo "exit=$?"
 worker=budget reward=None exception=None cause=budget state=budget_exhausted attempts=1
 .
-1 passed in 0.93s
+1 passed in 0.92s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_budget
@@ -87,14 +87,14 @@ python3 -m pytest -q -s tests/extension/test_fencing.py::test_late_charge
 echo "exit=$?"
 original pending=0.30 winner=0.15 late=0.10 duplicate=0 confirmed=0.25 available=0.75
 .
-1 passed in 0.94s
+1 passed in 1.04s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_unacknowledged
 echo "exit=$?"
 fault closed writes immediately, no clean handback, replacement waited for server expiry
 .
-1 passed in 0.95s
+1 passed in 1.04s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_isolation
@@ -102,55 +102,105 @@ echo "exit=$?"
 heartbeat=30 isolation=540 lease=600 old and expired ACK ignored
 ownership lost: admission closed group forced down and container confirmed before expiry
 .
-1 passed in 2.28s
+1 passed in 2.36s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_timeout
 echo "exit=$?"
 short grant=65 missing ACK deadline=send+5 group and container stopped within margin=60
 .
-1 passed in 6.22s
+1 passed in 6.23s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_worker_exit
 echo "exit=$?"
 worker exited without teardown, supervisor confirmed group and container exit
 .
-1 passed in 1.63s
+1 passed in 1.61s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_uncertain
 echo "exit=$?"
-attempt=A call=ba5f988d01dd422e9d45fa5f37375c61 reserved=0.200
+attempt=A call=e97f34db80b94924b025619c723e99bd reserved=0.200
 cleanup unconfirmed, attempt blocked, forwards before=1 after=0 replacements=0
 .
-1 passed in 2.43s
+1 passed in 2.29s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_handback
 echo "exit=$?"
 confirmed handback: two fresh directories, same frozen parent, unused holds=0
 .
-1 passed in 3.64s
+1 passed in 3.62s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_heartbeat
 echo "exit=$?"
 lost ACK kept deadline, sequence=1 replayed, rejection stopped group, post-stop output archived
 .
-1 passed in 2.29s
+1 passed in 2.27s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_local_dispatch
 echo "exit=$?"
 server lease still renewable, local admission closed before settlement, forwards=0
 .
-1 passed in 2.27s
+1 passed in 2.34s
 exit=0
 
 python3 -m pytest -q -s tests/extension/test_fencing.py::test_monitor
 echo "exit=$?"
 short heartbeat loop renewed, clean group exit, unsuccessful=1 infrastructure=0
 .
-1 passed in 1.51s
+1 passed in 1.52s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_cutoff[stop-confirmed]'
+echo "exit=$?"
+first=stop cleanup=confirmed reserved=0.20 stop_before_response=True
+HTTP=403 forwards=0 confirmed=0 pending=0 receipt=unsent same_id=True
+.
+1 passed in 1.22s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_cutoff[stop-uncertain]'
+echo "exit=$?"
+first=stop cleanup=uncertain reserved=0.20 stop_before_response=True
+HTTP=403 forwards=0 confirmed=0 pending=0 receipt=unsent same_id=True
+.
+1 passed in 1.27s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_cutoff[accept-confirmed]'
+echo "exit=$?"
+attempt=A call=a740f2b50d1447e9b39c5ec903a35c25 reserved=0.200
+first=accept cleanup=confirmed reserved=0.20 stop_before_response=True
+HTTP=200 forwards=1 confirmed=0.07 pending=0 receipt=provider same_id=True
+.
+1 passed in 1.29s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_cutoff[accept-uncertain]'
+echo "exit=$?"
+attempt=A call=b137f035ef054698b2bb4a80be03a71c reserved=0.200
+first=accept cleanup=uncertain reserved=0.20 stop_before_response=True
+HTTP=200 forwards=1 confirmed=0.07 pending=0 receipt=provider same_id=True
+.
+1 passed in 1.35s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_cutoff[interrupted-confirmed]'
+echo "exit=$?"
+first=interrupted cleanup=confirmed reserved=0.20 stop_before_response=True
+HTTP=503 forwards=1 confirmed=0 pending=0.200 receipt=none same_id=True
+.
+1 passed in 1.32s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_fencing.py::test_cutoff[interrupted-uncertain]'
+echo "exit=$?"
+first=interrupted cleanup=uncertain reserved=0.20 stop_before_response=True
+HTTP=503 forwards=1 confirmed=0 pending=0.200 receipt=none same_id=True
+.
+1 passed in 1.33s
 exit=0
