@@ -1,6 +1,6 @@
 # Reproduce
 
-Run from the repository root at this revision, on one machine with an unprivileged Linux user, Python 3.12 and PostgreSQL server tools. Tested with Python 3.12.3, pytest 9.2.0, Harbor 0.22.0, PostgreSQL 16.16, psycopg 3.3.10 and psycopg-pool 3.3.4. The code and tests are from [9a7c8e6](https://github.com/RISE-X-Lab/SPROUT/commit/9a7c8e6dfafdf3ef666c00cc93496277733d7ce6). Later documentation does not change these inputs.
+Run from the repository root at this revision, on one machine with an unprivileged Linux user, Python 3.12 and PostgreSQL server tools. Tested with Python 3.12.3, pytest 9.2.0, Harbor 0.22.0, PostgreSQL 16.16, psycopg 3.3.10 and psycopg-pool 3.3.4. The code and tests are from [9fee433](https://github.com/RISE-X-Lab/SPROUT/commit/9fee4335e5c3cb38e4019783321ced14a5d54b75). Later documentation does not change these inputs.
 
 Use a fresh checkout and a disposable environment without provider credentials. The example uses Ubuntu 24.04 with the Python venv package, standard PostgreSQL runtime libraries and package indexes already available. Download and extract tools locally if absent. No system service or elevated privilege is needed.
 
@@ -22,7 +22,7 @@ Each command below creates a new PostgreSQL cluster on a private Unix socket wit
 
 ![Inputs](input.svg)
 
-The session clock jumps 661 seconds against a 600-second lease interval and 660-second session lifetime. The tests never sleep for a lease. A branch is separate from the root queue. Each negative proof case also asserts `waiting_for_parent`. The dot is pytest's pass marker. The harness appends the process exit code. Require one pass and exit 0 per command. Skips do not count.
+Case 01 advances the session clock by 661 seconds against a 600-second lease interval and 660-second session lifetime. The tests never sleep for a lease. A branch is separate from the root queue. Restart checks also sample offsets of 0, 300 and 600 seconds. They reopen the real store with the same database. Cases 04 through 19 assert `waiting_for_parent`. The dot is pytest's pass marker. The harness appends the process exit code. Require one pass and exit 0 per command. Skips do not count.
 
 ## 01 Reconnect
 
@@ -39,7 +39,7 @@ python3 -m pytest -q -s tests/extension/test_recovery.py::test_return
 expired past lease, waiting leases=0 independent=claimed
 version=2 concurrent releases=1 replay=0 pinned step=2 next=waiting version=3
 .
-1 passed in 1.18s
+1 passed in 1.09s
 exit=0
 ```
 
@@ -79,7 +79,7 @@ python3 -m pytest -q -s tests/extension/test_recovery.py::test_sealed
 ```text
 sealed input replay stable, overwrite and unsealed task rejected
 .
-1 passed in 1.10s
+1 passed in 1.04s
 exit=0
 ```
 
@@ -99,7 +99,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[marker]'
 ```text
 marker blocked marker
 .
-1 passed in 1.02s
+1 passed in 1.04s
 exit=0
 ```
 
@@ -119,7 +119,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[filesyste
 ```text
 filesystem blocked filesystem
 .
-1 passed in 1.02s
+1 passed in 1.04s
 exit=0
 ```
 
@@ -139,7 +139,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[config]'
 ```text
 config blocked config
 .
-1 passed in 0.99s
+1 passed in 1.11s
 exit=0
 ```
 
@@ -159,7 +159,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[journal]'
 ```text
 journal blocked journal
 .
-1 passed in 0.99s
+1 passed in 1.08s
 exit=0
 ```
 
@@ -179,7 +179,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[task cont
 ```text
 task content blocked task content
 .
-1 passed in 1.03s
+1 passed in 1.00s
 exit=0
 ```
 
@@ -199,7 +199,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[task path
 ```text
 task path blocked task path, trial name, config
 .
-1 passed in 1.02s
+1 passed in 1.05s
 exit=0
 ```
 
@@ -219,7 +219,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[run]'
 ```text
 run blocked checkpoint run, journal
 .
-1 passed in 1.06s
+1 passed in 1.07s
 exit=0
 ```
 
@@ -239,7 +239,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[step]'
 ```text
 step blocked step, unavailable checkpoint, journal
 .
-1 passed in 0.99s
+1 passed in 1.09s
 exit=0
 ```
 
@@ -259,7 +259,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[swept]'
 ```text
 swept blocked swept, unavailable checkpoint, journal
 .
-1 passed in 1.03s
+1 passed in 1.06s
 exit=0
 ```
 
@@ -279,7 +279,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[snapshot 
 ```text
 snapshot id blocked snapshot id, unavailable checkpoint, journal
 .
-1 passed in 1.07s
+1 passed in 1.01s
 exit=0
 ```
 
@@ -299,7 +299,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[snapshot 
 ```text
 snapshot uuid blocked snapshot uuid
 .
-1 passed in 1.05s
+1 passed in 1.06s
 exit=0
 ```
 
@@ -319,7 +319,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[sidecar]'
 ```text
 sidecar blocked sidecar
 .
-1 passed in 1.03s
+1 passed in 1.05s
 exit=0
 ```
 
@@ -339,7 +339,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[read-only
 ```text
 read-only blocked read-only
 .
-1 passed in 1.01s
+1 passed in 1.02s
 exit=0
 ```
 
@@ -359,7 +359,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[missing s
 ```text
 missing snapshot blocked unavailable checkpoint, missing snapshot, snapshot uuid
 .
-1 passed in 1.09s
+1 passed in 1.07s
 exit=0
 ```
 
@@ -399,7 +399,7 @@ python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_reject[missing i
 ```text
 missing inputs blocked config, journal, run, journal store, step, sidecar
 .
-1 passed in 1.01s
+1 passed in 1.08s
 exit=0
 ```
 
@@ -419,7 +419,7 @@ python3 -m pytest -q -s tests/extension/test_recovery.py::test_race
 ```text
 deleted after proof, starts=0 waiting version=2 confirmed loss=needs_choice
 .
-1 passed in 1.05s
+1 passed in 1.03s
 exit=0
 ```
 
@@ -439,7 +439,7 @@ python3 -m pytest -q -s tests/extension/test_recovery.py::test_waiting_poll
 ```text
 waiting polls=2 staging=0 reservations=0 starts=0 scripted calls=0 cost=0
 .
-1 passed in 1.08s
+1 passed in 1.04s
 exit=0
 ```
 
@@ -459,7 +459,7 @@ python3 -m pytest -q -s tests/extension/test_recovery.py::test_rotation_during_p
 ```text
 rotated during inspection, old report denied, fresh proof accepted, revoked version=2
 .
-1 passed in 1.03s
+1 passed in 1.00s
 exit=0
 ```
 
@@ -479,8 +479,285 @@ python3 -m pytest -q -s tests/extension/test_recovery.py::test_store_disappears
 ```text
 store unavailable before pin, waiting version=2
 .
-1 passed in 1.05s
+1 passed in 1.02s
 exit=0
 ```
 
 **Decision** — Check waiting at version 2. No permanent loss is inferred.
+
+## 24 Unchanged restart
+
+**Question** — Does reopening the same database alone invalidate a live proof?
+
+**Expected** — Keep the original enrollment, verifier and token. Allow step 2 at each offset.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_restart[same]'
+```
+```text
+same 0 released 1
+same 300 released 1
+same 600 released 1
+.
+1 passed in 1.06s
+exit=0
+```
+
+**Decision** — Read released version 1 at 0, 300 and 600 seconds.
+
+## 25 F1 rotated enrollment
+
+**Question** — Does replacing the worker enrollment invalidate a release even before expiry?
+
+**Expected** — Old authentication and use fail. The first reader observes waiting version 2. Later reads keep that version.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_restart[rotated]'
+```
+```text
+rotated 0 waiting_for_parent 2
+rotated 300 waiting_for_parent 2
+rotated 600 waiting_for_parent 2
+new session and proof required, step=2
+.
+1 passed in 1.09s
+exit=0
+```
+
+**Decision** — Check all three offsets and the successful step 2 only after a new session and fresh proof.
+
+## 26 F1 removed enrollment
+
+**Question** — Can a removed worker retain a release across restart?
+
+**Expected** — Refuse the old worker and advance the version exactly once.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_restart[removed]'
+```
+```text
+removed 0 waiting_for_parent 2
+removed 300 waiting_for_parent 2
+removed 600 waiting_for_parent 2
+new session and proof required, step=2
+.
+1 passed in 1.00s
+exit=0
+```
+
+**Decision** — Check waiting version 2 at all offsets. Re-enrollment still requires a fresh proof.
+
+## 27 Changed verifier
+
+**Question** — Can a modified verifier preserve availability?
+
+**Expected** — Fail authentication and invalidate the proof on the first read.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_restart[verifier]'
+```
+```text
+verifier 0 waiting_for_parent 2
+verifier 300 waiting_for_parent 2
+verifier 600 waiting_for_parent 2
+new session and proof required, step=2
+.
+1 passed in 1.02s
+exit=0
+```
+
+**Decision** — Check stable waiting version 2 before fresh authentication and proof.
+
+## 28 Missing verifier
+
+**Question** — Can a session row with no verifier count as live?
+
+**Expected** — Refuse authentication without a verifier and retire the old version.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_restart[missing_verifier]'
+```
+```text
+missing_verifier 0 waiting_for_parent 2
+missing_verifier 300 waiting_for_parent 2
+missing_verifier 600 waiting_for_parent 2
+new session and proof required, step=2
+.
+1 passed in 1.01s
+exit=0
+```
+
+**Decision** — Check all offsets at waiting version 2 and no exception outside the expected denial.
+
+## 29 F2 stored digest
+
+**Question** — Can restoring a damaged stored bundle revive an old proof?
+
+**Expected** — Change one byte. Refuse use twice. Require proof of version 2 after restoring the original bytes.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_repair[stored]'
+```
+```text
+stored refusals=2 waiting_for_parent 2 old step None
+fresh proof step=2
+.
+1 passed in 1.01s
+exit=0
+```
+
+**Decision** — Check old step None and then fresh proof step 2. No permanent loss is inferred.
+
+## 30 Local repair
+
+**Question** — Does restoring a damaged local task also require fresh proof?
+
+**Expected** — Apply the same conditional invalidation as the stored case.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_repair[local]'
+```
+```text
+local refusals=2 waiting_for_parent 2 old step None
+fresh proof step=2
+.
+1 passed in 0.99s
+exit=0
+```
+
+**Decision** — Check two refusals, waiting version 2, no old step and fresh step 2.
+
+## 31 Missing stored task
+
+**Question** — What if the task is no longer visible to the original experiment?
+
+**Expected** — Reject the missing lookup and retire the release even if visibility returns.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_repair[missing]'
+```
+```text
+missing refusals=2 waiting_for_parent 2 old step None
+fresh proof step=2
+.
+1 passed in 0.97s
+exit=0
+```
+
+**Decision** — Check waiting version 2 and a successful fresh proof only after restoration.
+
+## 32 Changed store
+
+**Question** — Can another registered store reuse a release for the original store?
+
+**Expected** — Reject use, invalidate the version and refuse proof from the changed registration.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_changed_store_registration[store_id]'
+```
+```text
+store_id changed, old proof invalid, reverified version=2
+.
+1 passed in 1.00s
+exit=0
+```
+
+**Decision** — Check that the original store can reverify version 2.
+
+## 33 Changed filesystem
+
+**Question** — Can enrollment point to another filesystem after release?
+
+**Expected** — Refuse the mismatch and make the old version unusable.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_changed_store_registration[filesystem]'
+```
+```text
+filesystem changed, old proof invalid, reverified version=2
+.
+1 passed in 0.99s
+exit=0
+```
+
+**Decision** — Check that the original registration must verify version 2.
+
+## 34 Change during proof
+
+**Question** — Does a stored bundle edit during local inspection prevent release?
+
+**Expected** — Change a byte from the volume probe. Recheck the stored bytes before committing proof.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_bundle_race[proof]'
+```
+```text
+proof changed during inspection, starts=0 waiting_for_parent 1
+.
+1 passed in 0.97s
+exit=0
+```
+
+**Decision** — Check zero starts and waiting version 1. No release ever committed.
+
+## 35 Change during use
+
+**Question** — What if the bundle changes during the final inspection before resume?
+
+**Expected** — Refuse entry and retire the current proof before reporting the mismatch.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_recovery.py::test_bundle_race[use]'
+```
+```text
+use changed during inspection, starts=0 waiting_for_parent 2
+.
+1 passed in 0.99s
+exit=0
+```
+
+**Decision** — Check zero starts and waiting version 2.
+
+## 36 Stale request
+
+**Question** — Can a stale request invalidate a newer proof?
+
+**Expected** — Reject version 1 before loading a temporarily damaged bundle for version 2. Repair it and use version 2.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s tests/extension/test_recovery.py::test_stale_refusal
+```
+```text
+stale version denied, current proof intact, step=2
+.
+1 passed in 1.00s
+exit=0
+```
+
+**Decision** — Check that only the current proof yields step 2.

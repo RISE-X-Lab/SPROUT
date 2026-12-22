@@ -12,20 +12,20 @@
 <rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="238" width="6" height="84" fill="#08665e" rx="3"/>
 <text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">2    Local checks</text>
-<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Lock the store, then check disk evidence</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Pin local inputs and check disk evidence</text>
 <text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Read the trial and task, list snapshots and match step 2.</text>
 <path d="M 143 322 h 16 l -8 10 z" fill="#435874"/>
 <rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
 <text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">3    PostgreSQL</text>
-<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Recheck session and version in one transaction</text>
-<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Only a waiting row can acquire the current proof epoch.</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Recheck session, version and stored digest</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Changed enrollment retires a released proof on first read.</text>
 <path d="M 143 418 h 16 l -8 10 z" fill="#435874"/>
 <rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="430" width="6" height="84" fill="#a64516" rx="3"/>
 <text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">4    Before use</text>
-<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Pin and inspect again    →    yield a target</text>
-<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A missing sidecar blocks entry. Confirmed loss needs a choice.</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Verify again before yielding a target</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A damaged bundle retires version 1. Repair requires fresh proof.</text>
 <path d="M 143 514 h 16 l -8 10 z" fill="#435874"/>
 <rect x="32" y="526" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="526" width="6" height="84" fill="#435874" rx="3"/>
