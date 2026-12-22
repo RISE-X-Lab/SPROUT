@@ -1,8 +1,8 @@
 # Reproduce
 
-Run from the SPROUT root at this PR revision. The individual runs used [548f633](https://github.com/RISE-X-Lab/SPROUT/commit/548f6332434466170ce79a691661f539cdeca982) on 2026-12-22. The following evidence commit changes documentation only. The comparison baseline [36decac](https://github.com/RISE-X-Lab/SPROUT/commit/36decac6c08ca9140afd63e923adb6692928cf9d) includes M2a history and M2b parent verification.
+Run from the SPROUT root at this PR revision. The individual runs used [8820573](https://github.com/RISE-X-Lab/SPROUT/commit/88205737fef1e01132df4e1a7865e6b8b5d94ea0) on 2026-12-22. The following evidence commit changes documentation only. The comparison baseline [1f2c372](https://github.com/RISE-X-Lab/SPROUT/commit/1f2c372c6c279386ed7d7efbaf3f04452b36a3ee) includes M2a history, M2b parent verification and M2c accounting.
 
-Use unprivileged Linux, Python 3.12.3, PostgreSQL 16.16 server tools on PATH, psycopg 3.3.10, pytest 9.2.0 and Harbor 0.22.0. Use private local storage supporting hard links and advisory locks. Start with a fresh environment.
+Use unprivileged Linux, Python 3.12.3, PostgreSQL 16.16 server tools on PATH, psycopg 3.3.10, pytest 9.2.0 and Harbor 0.22.0. Use private local storage supporting hard links, advisory locks and zero link counts on removed open directories. Start with a fresh environment.
 
 ```bash
 test "$(id -u)" -ne 0
@@ -17,7 +17,9 @@ pg_ctl --version
 
 Each case starts its own [private cluster](../../../../tests/extension/conftest.py) on a Unix socket with TCP disabled. The [fixture](../../../../tests/extension/test_missing_parent.py) submits the shell task twice and seals two results. It uploads five events for the original, including one scripted call and a step 1 checkpoint. The alternate has step 2. Only temporary copies are removed. Files and database transactions are real. Volume identities, read-only observations, provider calls and charges are scripted.
 
-The probes attempt real worker claims on the named branches and check the lease table. Each grant would record one simulated call at 0.25 units. Counts exclude baseline setup and historical events. The last test checks the counter with an independent eligible task. No budget ledger or actual provider runs. Each section requires one pass, no skip and exit 0. Times vary.
+The probes attempt real worker claims on the named branches and check the lease table. Each grant would record one simulated call at 0.25 units. Counts exclude baseline setup and historical events. The counter control checks the counter with an independent eligible task. No budget ledger or actual provider runs. Each section requires one pass, no skip and exit 0. Times vary.
+
+F1 stages an intact directory. F2 uses one registered input with multiple dependents, including a later arrival. F3 checks readers before a final use attempt. The restart case stops only its own disposable database. No live worker is required.
 
 ![Inputs and checks](input.svg)
 
@@ -59,7 +61,7 @@ echo "exit=$?"
 ```text
 deleted trial needs_choice history=5 step=1 calls=0 charges=0 leases=0
 .
-1 passed in 1.02s
+1 passed in 0.99s
 exit=0
 ```
 
@@ -82,7 +84,7 @@ echo "exit=$?"
 missing=config,snapshot,sidecar waiting_for_parent calls=0 charges=0 leases=0
 submitter confirmed permanent loss needs_choice history=5 calls=0 charges=0 leases=0
 .
-1 passed in 1.01s
+1 passed in 1.04s
 exit=0
 ```
 
@@ -104,7 +106,7 @@ echo "exit=$?"
 ```text
 same display label: installation mismatch denied; store id, filesystem rejected calls=0 charges=0 leases=0
 .
-1 passed in 0.97s
+1 passed in 0.99s
 exit=0
 ```
 
@@ -126,7 +128,7 @@ echo "exit=$?"
 ```text
 unchanged=denied missing=trial path waiting_for_parent calls=0 charges=0 leases=0
 .
-1 passed in 0.96s
+1 passed in 0.98s
 exit=0
 ```
 
@@ -149,7 +151,7 @@ echo "exit=$?"
 before needs_choice history=5 step=1 calls=0 charges=0 leases=0
 after cancel step None budget None actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
 .
-1 passed in 0.98s
+1 passed in 1.04s
 exit=0
 ```
 
@@ -172,7 +174,7 @@ echo "exit=$?"
 before needs_choice history=5 step=1 calls=0 charges=0 leases=0
 after replace step 2 budget None actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
 .
-1 passed in 0.99s
+1 passed in 1.07s
 exit=0
 ```
 
@@ -195,7 +197,7 @@ echo "exit=$?"
 before needs_choice history=5 step=1 calls=0 charges=0 leases=0
 after root step None budget 12.3401 actor=verified receipts=1 history=5 calls=0 charges=0 leases=0
 .
-1 passed in 0.98s
+1 passed in 1.03s
 exit=0
 ```
 
@@ -217,7 +219,7 @@ echo "exit=$?"
 ```text
 invalid step, original, absent, writable, missing sidecar rejected receipts=0 calls=0 charges=0 leases=0
 .
-1 passed in 0.97s
+1 passed in 1.07s
 exit=0
 ```
 
@@ -239,7 +241,7 @@ echo "exit=$?"
 ```text
 invalid budget, mixed choices, stale version, wrong role and stale session denied calls=0 charges=0 leases=0
 .
-1 passed in 1.01s
+1 passed in 1.05s
 exit=0
 ```
 
@@ -262,7 +264,7 @@ echo "exit=$?"
 before calls=0 charges=0 leases=0
 cancel requests=3 receipts=1 after calls=0 charges=0 leases=0
 .
-1 passed in 0.99s
+1 passed in 0.98s
 exit=0
 ```
 
@@ -285,7 +287,7 @@ echo "exit=$?"
 before calls=0 charges=0 leases=0
 replace requests=3 receipts=1 after calls=0 charges=0 leases=0
 .
-1 passed in 0.98s
+1 passed in 1.05s
 exit=0
 ```
 
@@ -308,7 +310,7 @@ echo "exit=$?"
 before calls=0 charges=0 leases=0
 root requests=3 receipts=1 after calls=0 charges=0 leases=0
 .
-1 passed in 0.97s
+1 passed in 1.07s
 exit=0
 ```
 
@@ -331,7 +333,7 @@ echo "exit=$?"
 before calls=0 charges=0 leases=0
 mixed requests=3 receipts=1 after calls=0 charges=0 leases=0
 .
-1 passed in 0.97s
+1 passed in 1.06s
 exit=0
 ```
 
@@ -353,7 +355,7 @@ echo "exit=$?"
 ```text
 premature choice denied session changed during proof receipts=0 calls=0 charges=0 leases=0
 .
-1 passed in 0.96s
+1 passed in 1.03s
 exit=0
 ```
 
@@ -376,8 +378,259 @@ echo "exit=$?"
 blocked calls=0 charges=0 leases=0
 independent control calls=1 scripted units=0.25
 .
-1 passed in 0.96s
+1 passed in 0.98s
 exit=0
 ```
 
 **How to check** · The blocked probe stays at zero. The control records one scripted call worth 0.25 fixture units. No provider receives a request.
+
+## F1 staged trial
+
+**Question** · Can a rename inside the deletion witness prove loss?
+
+**Expected behavior** · Move the trial under the exclusive lock, return normally and restore the same inode. Prove again with the new waiting version.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_staging[trial]'
+echo "exit=$?"
+```
+
+```text
+trial same inode waiting_for_parent None reproof True
+history=5 calls=0 charges=0 leases=0
+.
+1 passed in 1.03s
+exit=0
+```
+
+**How to check** · The report must show waiting_for_parent, no permanent reason and an issue. Reproof succeeds, clears the issue and preserves all five events.
+
+## F1 staged snapshot
+
+**Question** · Can a rename inside the deletion witness prove loss?
+
+**Expected behavior** · Move the snapshot under the exclusive lock, return normally and restore the same inode. Prove again with the new waiting version.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_staging[snapshot]'
+echo "exit=$?"
+```
+
+```text
+snapshot same inode waiting_for_parent None reproof True
+history=5 calls=0 charges=0 leases=0
+.
+1 passed in 1.00s
+exit=0
+```
+
+**How to check** · The report must show waiting_for_parent, no permanent reason and an issue. Reproof succeeds, clears the issue and preserves all five events.
+
+## F2 shared snapshot
+
+**Question** · Do current and future dependents see one loss but keep separate decisions?
+
+**Expected behavior** · Delete the snapshot inside the witness. Check a waiting branch, a released sibling, a later branch and an unrelated released input. Cancel the first, replace the second and authorize a root for the third.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_shared_loss[snapshot]'
+echo "exit=$?"
+```
+
+```text
+snapshot needs_choice needs_choice deleted snapshot calls=0 charges=0 leases=0
+late=needs_choice decisions=cancel,replace,root unrelated=released calls=0 charges=0 leases=0
+.
+1 passed in 1.03s
+exit=0
+```
+
+**How to check** · Look for needs_choice on all three affected branches. Each receives a separate decision and the unrelated branch stays released. Neither probe grants a lease.
+
+## F2 shared trial
+
+**Question** · Do current and future dependents see one loss but keep separate decisions?
+
+**Expected behavior** · Delete the trial inside the witness. Check a waiting branch, a released sibling, a later branch and an unrelated released input. Cancel the first, replace the second and authorize a root for the third.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_shared_loss[trial]'
+echo "exit=$?"
+```
+
+```text
+trial needs_choice needs_choice deleted trial calls=0 charges=0 leases=0
+late=needs_choice decisions=cancel,replace,root unrelated=released calls=0 charges=0 leases=0
+.
+1 passed in 1.04s
+exit=0
+```
+
+**How to check** · Look for needs_choice on all three affected branches. Each receives a separate decision and the unrelated branch stays released. Neither probe grants a lease.
+
+## F2 shared confirmation
+
+**Question** · Do current and future dependents see one loss but keep separate decisions?
+
+**Expected behavior** · Confirm permanent loss as the submitter. Check a waiting branch, a released sibling, a later branch and an unrelated released input. Cancel the first, replace the second and authorize a root for the third.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_shared_loss[confirmation]'
+echo "exit=$?"
+```
+
+```text
+confirmation needs_choice needs_choice permanent loss confirmed calls=0 charges=0 leases=0
+late=needs_choice decisions=cancel,replace,root unrelated=released calls=0 charges=0 leases=0
+.
+1 passed in 1.05s
+exit=0
+```
+
+**How to check** · Look for needs_choice on all three affected branches. Each receives a separate decision and the unrelated branch stays released. Neither probe grants a lease.
+
+## F3 interrupted snapshot
+
+**Question** · What can a reader see before anyone tries to use the input?
+
+**Expected behavior** · Remove the snapshot and raise an error inside the witness. Read both released branches immediately, deny cancellation and then separately confirm permanent loss.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_failure[interrupted-snapshot]'
+echo "exit=$?"
+```
+
+```text
+snapshot interrupted waiting_for_parent ('missing snapshot', 'snapshot cleanup interrupted') None
+before pin both waiting, separate confirmation accepted calls=0 charges=0 leases=0
+.
+1 passed in 1.00s
+exit=0
+```
+
+**How to check** · Both reports must show waiting_for_parent at version 2 with an itemized issue and no permanent reason. The final confirmation must reach both dependents.
+
+## F3 interrupted trial
+
+**Question** · What can a reader see before anyone tries to use the input?
+
+**Expected behavior** · Remove the trial and raise an error inside the witness. Read both released branches immediately, deny cancellation and then separately confirm permanent loss.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_failure[interrupted-trial]'
+echo "exit=$?"
+```
+
+```text
+trial interrupted waiting_for_parent ('trial path', 'trial cleanup interrupted') None
+before pin both waiting, separate confirmation accepted calls=0 charges=0 leases=0
+.
+1 passed in 0.99s
+exit=0
+```
+
+**How to check** · Both reports must show waiting_for_parent at version 2 with an itemized issue and no permanent reason. The final confirmation must reach both dependents.
+
+## F3 missing snapshot
+
+**Question** · What can a reader see before anyone tries to use the input?
+
+**Expected behavior** · Remove the snapshot before entering the witness and expect inspection to fail. Read both released branches immediately, deny cancellation and then separately confirm permanent loss.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_failure[missing-snapshot]'
+echo "exit=$?"
+```
+
+```text
+snapshot missing waiting_for_parent ('unavailable checkpoint', 'missing snapshot', 'snapshot uuid') None
+before pin both waiting, separate confirmation accepted calls=0 charges=0 leases=0
+.
+1 passed in 0.98s
+exit=0
+```
+
+**How to check** · Both reports must show waiting_for_parent at version 2 with an itemized issue and no permanent reason. The final confirmation must reach both dependents.
+
+## F3 missing trial
+
+**Question** · What can a reader see before anyone tries to use the input?
+
+**Expected behavior** · Remove the trial before entering the witness and expect inspection to fail. Read both released branches immediately, deny cancellation and then separately confirm permanent loss.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s 'tests/extension/test_missing_parent.py::test_cleanup_failure[missing-trial]'
+echo "exit=$?"
+```
+
+```text
+trial missing waiting_for_parent ('trial path',) None
+before pin both waiting, separate confirmation accepted calls=0 charges=0 leases=0
+.
+1 passed in 1.09s
+exit=0
+```
+
+**How to check** · Both reports must show waiting_for_parent at version 2 with an itemized issue and no permanent reason. The final confirmation must reach both dependents.
+
+## F2 database restart
+
+**Question** · Do the loss and the receipt survive an actual database restart?
+
+**Expected behavior** · Confirm loss and authorize a root. Close the pool, stop the private cluster immediately, restart it, replay the request and queue another dependent.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_loss_restart
+echo "exit=$?"
+```
+
+```text
+database restarted receipt=unchanged decisions=1 late=needs_choice
+.
+1 passed in 1.54s
+exit=0
+```
+
+**How to check** · The original receipt must match exactly. Count one decision in PostgreSQL and check the later branch needs a choice.
+
+## F2 lost alternate
+
+**Question** · Can a previously confirmed loss serve as a replacement when files still exist?
+
+**Expected behavior** · Confirm loss of both original and alternate inputs. Try selecting the alternate at its registered step.
+
+**Command and observed output**
+
+```bash
+python3 -m pytest -q -s tests/extension/test_missing_parent.py::test_lost_alternate
+echo "exit=$?"
+```
+
+```text
+confirmed lost alternate denied receipts=0 calls=0 charges=0 leases=0
+.
+1 passed in 1.04s
+exit=0
+```
+
+**How to check** · Check the refusal, zero receipts and blocked claim. File presence cannot undo confirmed loss.
