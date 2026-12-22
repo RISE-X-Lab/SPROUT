@@ -170,7 +170,7 @@ class Meter:
                         raise Unauthorized
                     if time.monotonic() >= start + remaining:
                         raise LeaseLost
-            except (LeaseLost, Forbidden, Unauthorized, Error, RuntimeError):
+            except (LeaseLost, Forbidden, Unauthorized, Denied, Error, RuntimeError):
                 self._unsent(lease.attempt, call)
                 raise
 
