@@ -1024,3 +1024,103 @@ def test_meter_return(meter, monkeypatch, event):
         meter.verify(".07", "0")
     else:
         _no_send(meter, response)
+
+
+@pytest.mark.parametrize("event", ["finish", "renew", "generation"])
+def test_meter_handoff_lock(meter, monkeypatch, event):
+    from threading import Event
+    from time import monotonic
+
+    import httpx
+
+    from sprout_ext.meter import _Handoff
+
+    boundary, accept, provider, reply = (Event() for _ in range(4))
+    original = _Handoff.handle_request
+
+    def pause(transport, request):
+        boundary.set()
+        assert accept.wait(5)
+        return original(transport, request)
+
+    def slow_provider(request):
+        provider.set()
+        assert reply.wait(5)
+        return meter.receive(request)
+
+    monkeypatch.setattr(_Handoff, "handle_request", pause)
+    meter.meter._transport = httpx.MockTransport(slow_provider)
+    meter.replies.append({"cost_usd": "0.07"})
+    with ThreadPoolExecutor(2) as pool:
+        sending = pool.submit(meter.send)
+        try:
+            assert boundary.wait(5)
+            start = monotonic()
+            writer = pool.submit(_transition, meter, event)
+            with meter.s.store.transaction() as db:
+                while not db.execute(
+                    """SELECT 1 FROM pg_stat_activity
+                       WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0"""
+                ).fetchone():
+                    assert not writer.done() and monotonic() - start < 4
+                    db.execute("SELECT pg_stat_clear_snapshot(), pg_sleep(0.005)")
+            assert not writer.done() and not provider.is_set()
+            unlocked = monotonic()
+            accept.set()
+            assert provider.wait(3)
+            writer.result(3)
+            done = monotonic()
+            assert not sending.done() and not reply.wait(0.25)
+            print(
+                f"{event} blocked=True observed_ms={(unlocked - start) * 1000:.1f} "
+                f"release_to_writer_ms={(done - unlocked) * 1000:.1f} response_still_held_ms=250"
+            )
+        finally:
+            accept.set()
+            reply.set()
+        assert sending.result(5).status_code == 200
+    meter.verify(".07", "0")
+
+
+def test_meter_uncertain_handoff(meter):
+    import httpx
+
+    def interrupt(request):
+        meter.calls.append(request.headers["X-Client-Request-Id"])
+        raise RuntimeError("interrupted after transport entry")
+
+    meter.meter._transport = httpx.MockTransport(interrupt)
+    assert meter.send().status_code == 503
+    (row,) = meter.verify("0", ".20")
+    assert row.receipt is None and row.actual is None and not row.evidence
+    print("one handoff, no receipt, reservation remains open")
+
+
+def test_meter_renewed_deadline(meter, monkeypatch):
+    from contextlib import contextmanager
+
+    s = meter.s
+    reserve = FundedLeases.reserve
+    transaction = s.store.transaction
+
+    @contextmanager
+    def renew_before_return():
+        with transaction() as db:
+            yield db
+        monkeypatch.setattr(s.store, "transaction", transaction)
+        _transition(meter, "renew")
+        with transaction() as db:
+            db.execute("SELECT pg_sleep(0.6)")
+
+    def arm(*args):
+        assert reserve(*args)
+        with transaction() as db:
+            db.execute("UPDATE task_leases SET expires_at=extract(epoch FROM clock_timestamp())+0.4")
+        monkeypatch.setattr(s.store, "transaction", renew_before_return)
+        return True
+
+    monkeypatch.setattr(FundedLeases, "reserve", arm)
+    meter.replies.append({"cost_usd": "0.07"})
+    assert meter.send().status_code == 200 and len(meter.calls) == 1
+    meter.verify(".07", "0")
+    print("renewed before the old deadline, sent once after it")
