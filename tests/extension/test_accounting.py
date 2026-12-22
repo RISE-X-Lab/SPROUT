@@ -943,3 +943,31 @@ def test_meter_deadline(meter, monkeypatch):
     monkeypatch.setattr(FundedLeases, "reserve", arm)
     meter.replies.append({"cost_usd": "0.07"})
     _no_send(meter, meter.send())
+
+
+def test_meter_preserve_pending(meter, monkeypatch):
+    meter.replies.append("timeout")
+    assert meter.send().status_code == 502
+    (pending,) = meter.verify("0", ".20")
+
+    def refuse(*args):
+        raise Denied("admission withdrawn")
+
+    reserve = FundedLeases.reserve
+
+    def withdraw(*args):
+        assert reserve(*args)
+        monkeypatch.setattr(meter.s.leases, "_admit", refuse)
+        return True
+
+    monkeypatch.setattr(FundedLeases, "reserve", withdraw)
+    assert meter.send().status_code == 400
+    assert meter.calls == [pending.call_id]
+    rows = meter.s.book.entries(meter.lease.attempt)
+    assert pending in rows
+    (unsent,) = [row for row in rows if row != pending]
+    assert unsent.receipt.source == "unsent" and unsent.pending == 0
+    with pytest.raises(Denied):
+        meter.s.book.settle(meter.lease.attempt, unsent.call_id, Receipt("provider", D(".07")))
+    assert meter.s.check("0", ".20", ".80").calls[meter.lease.attempt] == 1
+    print("one timeout pending, next reservation released, unsent ID refuses settlement")
