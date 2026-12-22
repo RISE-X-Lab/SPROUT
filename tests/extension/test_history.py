@@ -71,8 +71,8 @@ class Lab:
                     branch_step=parent.step,
                     snapshot_id=f"s{parent.step}",
                 )
-            for step in steps:
-                raw(writer, step)
+            for ordinal, step in enumerate(steps, 1):
+                raw(writer, step, ordinal, retry=ordinal < len(steps) and steps[ordinal] == step)
             for step in sorted(set(steps)):
                 writer.emit(CHECKPOINT_CAPTURED, step=step, captured=True, snapshot_id=f"s{step}")
             writer.emit(RUN_FINISHED, status="completed")
@@ -102,14 +102,16 @@ def lab(store, tmp_path):
     return Lab(store, tmp_path)
 
 
-def raw(writer, step):
+def raw(writer, step, ordinal=1, *, retry=False):
     writer.emit(
         GATEWAY_RAW,
         step=step,
-        status="ok",
-        http_status=200,
+        status="upstream_503" if retry else "ok",
+        http_status=503 if retry else 200,
         request={"model": "scripted", "messages": [{"content": "试验"}], "scale": VALUE},
-        response={"choices": [{"logprob": -VALUE, "id": 2**70}], "ordinal": writer.path.stat().st_size},
+        response={"error": "retry", "ordinal": ordinal}
+        if retry
+        else {"choices": [{"logprob": -VALUE, "id": 2**70}], "ordinal": ordinal},
     )
 
 
@@ -132,6 +134,10 @@ def test_offline(lab, socket_dir):
     line = path.read_bytes().splitlines(keepends=True)[1]
     lab.api.put(lab.worker, child, Chunk(2, line, digest(line)))
     assert "source_trial" not in lab.view(child).events[0]
+    for stream in (parent, child):
+        view = lab.view(stream)
+        assert view.ack == view.manifest.final and not view.issues
+        print(stream.run, "final", view.ack, "raw", view.manifest.raw, "stream", view.manifest.digest[:12])
     dbkeys = lab.study.keys
     shutil.rmtree(lab.root / "source")
     lab.store.close()
@@ -144,17 +150,25 @@ def test_offline(lab, socket_dir):
     assert sample.lineage == (parent, child)
     assert [i.seq for i in sample.ids] == [1, 2, 3, 2, 3, 4]
     assert len(set(sample.ids)) == 6
+    assert [r["http_status"] for r in sample.records] == [200, 503, 200, 503, 200, 200]
+    occurrences = {}
     for actual, expected, key in zip(sample.records, local, sample.ids, strict=True):
         payload = encode_json(actual).encode()
         assert payload == encode_json(expected).encode()
         assert key.stream.run == actual["run_id"]
+        step = actual["step"]
+        occurrences[step] = occurrences.get(step, 0) + 1
         print(
             key.stream.run,
             "step",
             actual["step"],
             "seq",
             key.seq,
-            "payload",
+            "occurrence",
+            occurrences[step],
+            "http",
+            actual["http_status"],
+            "local=central",
             digest(encode_json([actual["request"], actual["response"]]).encode())[:12],
         )
     print("source=removed replay=identical records=6 fields=12 equal=true")
@@ -439,3 +453,37 @@ def test_late_upload(lab):
     with pytest.raises(Withheld, match="accepted"):
         lab.export(stream)
     print("expired=archived events=2 winner=absent sample=withheld")
+
+
+def test_unverified_end(lab):
+    stream = lab.start("end")
+    with JournalWriter(lab.path("end"), run_id="end") as writer:
+        raw(writer, 1)
+        writer.emit(RUN_FINISHED)
+    lab.sender(stream).sync(lab.worker, closed=True)
+    lab.seal(stream)
+    with pytest.raises(Withheld, match="terminal"):
+        lab.export(stream)
+    print("finished_without_status=withheld")
+
+
+def test_out_of_order(lab):
+    stream = lab.start("order")
+    with JournalWriter(lab.path("order"), run_id="order") as writer:
+        raw(writer, 1)
+        raw(writer, 2)
+        writer.emit(RUN_FINISHED, status="completed")
+    body = lab.path("order").read_bytes()
+    lines = body.splitlines(keepends=True)
+    lab.api.put(lab.worker, stream, Manifest(3, 2, digest(body)))
+    lab.seal(stream)
+    for seq, ack, gaps in [(3, 0, ((1, 2),)), (1, 1, ((2, 2),)), (2, 3, ())]:
+        line = lines[seq - 1]
+        lab.api.put(lab.worker, stream, Chunk(seq, line, digest(line)))
+        view = lab.view(stream)
+        assert (view.ack, view.gaps) == (ack, gaps)
+        if gaps:
+            with pytest.raises(Withheld, match="gap"):
+                lab.export(stream)
+    assert len(lab.export(stream).records) == 2
+    print("received=3,1,2 contiguous=0,1,3 gaps=1-2,2,none delivered_records=2")
