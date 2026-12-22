@@ -66,8 +66,14 @@ Call `install(store)` from [parents.py](../../../../sprout_ext/parents.py) after
 report = parents.describe(reader_token, branch)
 if report.status.state == "needs_choice":
     receipt = await parents.resolve(
-        submitter_token, branch, report.status.version, "replace",
-        parent_id=chosen_input, step=2, worker_token=worker_token, local=local,
+        submitter_token,
+        branch,
+        report.status.version,
+        "replace",
+        parent_id=chosen_input,
+        step=2,
+        worker_token=worker_token,
+        local=local,
     )
 ```
 
