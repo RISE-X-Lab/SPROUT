@@ -17,7 +17,7 @@
 <rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
 <text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Before each send</text>
 <text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">4 × 0.01  +  8 × 0.02  =  0.20</text>
-<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A call converts the initial hold or reserves the full amount again.</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The hook verifies authority after this amount commits.</text>
 <rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
 <text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Usage receipt</text>

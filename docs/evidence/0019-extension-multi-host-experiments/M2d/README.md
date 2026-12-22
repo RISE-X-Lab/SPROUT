@@ -2,54 +2,59 @@
 
 ## What Changed
 
-Researchers could inspect charges after a trial, but that history could include earlier steps. The M2c ledger could reserve money without seeing an actual gateway send. Now a managed gateway can use the Run Store's `POST /v1/chat/completions` route. Each forward gets a committed reservation before the provider sees the request.
+A researcher can run a managed gateway through the Run Store's authenticated `POST /v1/chat/completions` route. The ledger checks each bounded forward before spending. Two forwards in one step get separate call IDs. Local replies cost zero.
 
-In the scripted example, one step includes a local answer and two forwards. The local answer costs nothing. Two separate calls cost 0.07 and 0.10, leaving 0.83 available. A repeated usage report changes nothing. A timeout keeps funds pending. An exhausted account gets a nonretryable 400 before another send.
+The [reviewed version](https://github.com/RISE-X-Lab/SPROUT/commit/0c38c9cfe359ae77980f03e4f511bdf9330e63c6) checked the lease inside the reservation transaction. A slow commit could consume the remaining lease and still send a request. The Run Store now checks the session, lease, admission and route again in the HTTPX request hook before transport handoff.
 
-The Python integration uses a real gateway, private PostgreSQL and a scripted upstream on one machine. It does not enable paid calls, schedule trials, deliver training samples or implement fencing and retry policy. M2f covers those failure decisions. M2g covers live recovery.
+With half a second left and a one-second commit delay, the scripted upstream receives zero calls. The meter keeps the ID with an `unsent` receipt and releases 0.20. A timeout after handoff still leaves that call pending. A repeated usage report never sends another request.
+
+This Python integration uses a real gateway, private PostgreSQL and a scripted upstream on one machine. It does not enable paid trials or training. M2f owns fencing and retry policy. M2g owns live recovery.
 
 [ADR-0019](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md) · [ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) · [ADR-0023](https://github.com/RISE-X-Lab/SPROUT/blob/e9f3725277834cfe821daa281c03494eafd279c0/docs/decisions/0023-one-machine-validation.md)
 
-![A local answer and two metered sends at step one](context.svg)
+![Immediate and deferred delays leave different balances](context.svg)
 
 ## Invariants
 
 1. Issue a new attempt credential on resume. Check its verifier and the worker's live lease during reservation.
 2. Keep the provider key in the Run Store. Only the host gateway receives the attempt credential. The sandbox receives a slot token.
 3. Commit one call ID per forward. Convert the first hold once. Include every priced dimension in the bound.
-4. Send after commit, without following redirects or repeating a failed POST. Leave ambiguous costs pending.
-5. Use the original attempt and call ID for late reports. Count a direct charge or disjoint usage once. Ignore cumulative and inherited totals.
+4. Start the Run Store monotonic timer before the fresh database check. Reject if the elapsed time consumes the remaining server lease or session.
+5. Release only that call on a pre-transport veto. After handoff keep ambiguous exposure pending. Follow no redirects and never resend a failed POST.
+6. Use the original attempt and call ID for late reports. Count a direct charge or disjoint usage once. Ignore cumulative and inherited totals.
 
 ![Reservation, timeout, reconciliation and future training](flow.svg)
 
 ## Quick Demo
 
-Run from the repository root with Python 3.12, `.[harbor,dev]`, `sprout_ext/requirements.txt` and PostgreSQL 16 tools on `PATH`. Use an unprivileged Linux environment without model credentials. Each command starts its own private database. The fixture submits `tests/fixtures/harbor/shell-task` with a synthetic 1.00 USD limit. It sends `abcd` with up to eight output units, or 48 in the exhaustion case.
+Run from the repository root on unprivileged Linux with Python 3.12, `.[harbor,dev]`, `sprout_ext/requirements.txt` and PostgreSQL 16 tools on `PATH`. No provider credentials are needed. Each command uses a new private database, `tests/fixtures/harbor/shell-task` and a synthetic 1.00 USD limit. Input `abcd` and eight maximum output units reserve 0.20.
 
 ```bash
 python3 -m pytest -q -s tests/extension/test_accounting.py::test_meter_gateway
-python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_ambiguous[timeout]'
-python3 -m pytest -q -s tests/extension/test_accounting.py::test_meter_budget
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_commit_expiry[immediate]'
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_commit_expiry[deferred]'
+python3 -m pytest -q -s tests/extension/test_accounting.py::test_meter_preserve_pending
 ```
 
 ```text
 confirmed=0 pending=0.300 available=0.700 frozen=False
-attempt=A call=2b08fcd8abac48ada12f7a0599d81e8b reserved=0.200
-attempt=A call=d34549de56e24b7c8158eb2484d83c56 reserved=0.200
+attempt=A call=810c4ee85b624cbeaab28ed898259db6 reserved=0.200
+attempt=A call=4c4e732e38aa4725a18ef8f4cb4203da reserved=0.200
 confirmed=0.170 pending=0 available=0.830 frozen=False
-step=1 local=1 forwards=2 sources=provider,usage charges=0.07+0.10  <-- new: same step, distinct calls
+step=1 local=1 forwards=2 sources=provider,usage charges=0.07+0.10  <-- new: two real forwards in one scripted step
 
-attempt=A call=051acf50fce04ad4b2340216d2f34acf reserved=0.200
+status=403 sends=0 confirmed=0 pending=0.300  <-- new: rollback preserves the initial hold
+
+status=403 sends=0 confirmed=0 pending=0
+call=66377e4578a14cbf910ea5eac4d050ad unsent released=0.200 available=1  <-- new: expiry at commit prevents dispatch
+
+attempt=A call=3692c9a92de141e4b9c9e7d87d322557 reserved=0.200
 confirmed=0 pending=0.200 available=0.800 frozen=False
-confirmed=0.17 pending=0 available=0.83 frozen=False
-timeout status=502 forwards=1 late receipt after expiry counted once  <-- new: pending until settlement
-
-attempt=A call=c8fbffd55eae405bbb07c3efb2f93a1b reserved=1.000
-confirmed=0 pending=1.000 available=0 frozen=False
-hold=0.30 converted=1.00 increment=0.70 second denied without retry  <-- new: no second send
+confirmed=0 pending=0.200 available=0.800 frozen=False
+one timeout pending, next reservation released, unsent ID refuses settlement  <-- new: the earlier timeout remains pending
 ```
 
-Each command passed once and exited 0. The `<-- new:` notes are annotations. Pytest markers and timings are omitted. A denotes the attempt in each independent run. IDs change on rerun. USD denotes US dollars. The script checks each reservation by ID in PostgreSQL before replying.
+All four commands passed individually and exited 0. The `<-- new:` notes are annotations. Pytest markers and timings are omitted. A denotes the test attempt. Call IDs change on rerun. USD denotes US dollars.
 
 ![Request fields and exact disjoint charges](input.svg)
 
@@ -75,6 +80,10 @@ The example names the caller's host launcher. Enter the context again on resume.
 
 The scripted provider accepts one nonstreaming text choice. Its input count is specific to the script. Do not apply character counts to live models. The meter sends `X-Client-Request-Id` and records `X-Request-Id` when available. The script reports `usage.cost_usd` or a complete `usage.billable_units` map. A zero estimate alone cannot clear pending exposure. Providers with other units need an agreed mapping and enforceable limits before use.
 
+The hook samples the lease using PostgreSQL time. It subtracts all elapsed time since the local start of that check, including the database round trip. The database transaction ends before provider I/O. The check covers the decision to hand off the request. It cannot recall a send or guarantee arrival before expiry.
+
+A pre-send veto keeps the original reserved amount for audit and clears the pending amount under the account lock. The call no longer counts as a forward. If the store cannot record the release, the reservation stays pending for reconciliation.
+
 For a delayed trusted receipt use `leases.book.settle(attempt, call_id, receipt)`. Replay with the same pair. For a dispute pass the reviewed `revision` to `reconcile`. Neither operation makes another provider call.
 
 ## Verification
@@ -95,8 +104,18 @@ For a delayed trusted receipt use `leases.book.settle(attempt, call_id, receipt)
 
 [19 Parallel requests](verification.md#19-parallel-requests) · [20 Missing dimensions](verification.md#20-missing-dimensions) · [21 Provider echo](verification.md#21-provider-echo)
 
+[22 Before commit](verification.md#22-before-commit) · [23 F1 deferred commit](verification.md#23-f1-deferred-commit) · [24 Expired after commit](verification.md#24-expired-after-commit)
+
+[25 Sealed result](verification.md#25-sealed-result) · [26 Lost generation](verification.md#26-lost-generation) · [27 Context exit](verification.md#27-context-exit)
+
+[28 Rotated route](verification.md#28-rotated-route) · [29 Revoked session](verification.md#29-revoked-session) · [30 Sizing delay](verification.md#30-sizing-delay)
+
+[31 Account lock](verification.md#31-account-lock) · [32 No meter](verification.md#32-no-meter) · [33 Delayed check return](verification.md#33-delayed-check-return)
+
+[34 Keep previous timeout](verification.md#34-keep-previous-timeout)
+
 ## Progress
 
-- [x] Exercise managed gateway dispatch and the original ledger cases.
-- [x] Verify credential rotation, same-step accounting, concurrent pressure and late reports.
+- [x] Run the 21 original scenarios and 13 additional checks independently.
+- [x] Reproduce the review failure and verify zero sends and zero charges after the fix.
 - [ ] Live recovery and retry policy remain in M2g and M2f.
