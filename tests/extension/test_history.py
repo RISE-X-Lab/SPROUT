@@ -487,3 +487,125 @@ def test_out_of_order(lab):
                 lab.export(stream)
     assert len(lab.export(stream).records) == 2
     print("received=3,1,2 contiguous=0,1,3 gaps=1-2,2,none delivered_records=2")
+
+
+def _damage(lab, stream, seq):
+    with lab.store.transaction() as db:
+        assert (
+            db.execute(
+                "UPDATE history_chunks SET body=set_byte(body,0,33) WHERE attempt=%s AND seq=%s",
+                (stream.attempt, seq),
+            ).rowcount
+            == 1
+        )
+
+
+@pytest.mark.parametrize("total,broken", [(2, 1), (4, 2)], ids=["first", "middle"])
+def test_repair_from_pin(lab, monkeypatch, total, broken):
+    stream = lab.start("resume")
+    path = lab.path(stream.run)
+    with JournalWriter(path, run_id=stream.run) as writer:
+        for step in range(1, total):
+            raw(writer, step)
+        writer.emit(RUN_FINISHED, status="completed")
+    original = path.read_bytes()
+    assert lab.sender(stream).sync(lab.worker) == total
+    _damage(lab, stream, broken)
+    path.unlink()
+    lab.seal(stream)
+    before = lab.view(stream)
+    assert before.gaps == ((broken, broken),)
+    with pytest.raises(Withheld, match="corrupt"):
+        lab.export(stream)
+    sent = []
+    put = lab.api.put
+
+    def observe(token, target, item):
+        if isinstance(item, Chunk):
+            sent.append(item.seq)
+        put(token, target, item)
+
+    monkeypatch.setattr(lab.api, "put", observe)
+    confirmed = len(lab.api.confirmed(lab.worker, stream))
+    fresh = lab.sender(stream)
+    assert fresh.pin.read_bytes() == original
+    ack = fresh.sync(lab.worker, closed=True)
+    after = lab.view(stream)
+    print(
+        "reader_before",
+        before.ack,
+        "confirmed",
+        confirmed,
+        "sent",
+        sent,
+        "returned",
+        ack,
+        "reader_after",
+        after.ack,
+        "pinned",
+        fresh.pin.exists(),
+    )
+    assert confirmed == before.ack == broken - 1
+    assert sent == list(range(broken, total + 1))
+    assert ack == after.ack == total and not after.issues and not fresh.pin.exists()
+    assert after.manifest == Manifest(total, total - 1, digest(original))
+    assert len(lab.export(stream).records) == total - 1
+    with lab.store.transaction() as db:
+        rows = db.execute(
+            "SELECT body,digest FROM history_chunks WHERE attempt=%s ORDER BY seq", (stream.attempt,)
+        ).fetchall()
+    assert rows == [(line, digest(line)) for line in original.splitlines(keepends=True)]
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["poll", "close"])
+def test_damage_during_sync(lab, monkeypatch, closed):
+    stream = lab.start("race")
+    path = lab.path(stream.run)
+    with JournalWriter(path, run_id=stream.run) as writer:
+        raw(writer, 1)
+        raw(writer, 2)
+        writer.emit(RUN_FINISHED, status="completed")
+    sender = lab.sender(stream)
+    put = lab.api.put
+
+    def damage_after_commit(token, target, item):
+        put(token, target, item)
+        if (closed and isinstance(item, Manifest)) or (
+            not closed and isinstance(item, Chunk) and item.seq == 3
+        ):
+            _damage(lab, stream, 2)
+
+    with monkeypatch.context() as m:
+        m.setattr(lab.api, "put", damage_after_commit)
+        ack = sender.sync(lab.worker, closed=closed)
+    reader = lab.view(stream)
+    print("closed", closed, "returned", ack, "reader", reader.ack, "pinned", sender.pin.exists())
+    assert ack == reader.ack == 1 and sender.pin.exists()
+    path.unlink()
+    assert sender.sync(lab.worker) == lab.view(stream).ack == 3
+    assert sender.pin.exists()
+    assert sender.sync(lab.worker, closed=True) == 3 and not sender.pin.exists()
+    print("live_retry=3 verified_close=3 pin=released")
+
+
+def test_repair_conflict(lab):
+    stream = lab.start("conflict")
+    path = lab.path(stream.run)
+    with JournalWriter(path, run_id=stream.run) as writer:
+        raw(writer, 1)
+        writer.emit(RUN_FINISHED, status="completed")
+    sender = lab.sender(stream)
+    assert sender.sync(lab.worker) == 2
+    original = path.read_bytes().splitlines(keepends=True)[0]
+    _damage(lab, stream, 1)
+    path.unlink()
+    damaged = b"!" + original[1:]
+    with pytest.raises(Conflict):
+        lab.api.put(lab.worker, stream, Chunk(1, damaged, digest(damaged)))
+    view = lab.view(stream)
+    assert "conflict" in view.issues and view.ack == 0 and sender.pin.exists()
+    with lab.store.transaction() as db:
+        assert db.execute(
+            "SELECT body,digest FROM history_chunks WHERE attempt=%s AND seq=1", (stream.attempt,)
+        ).fetchone() == (damaged, digest(original))
+    print("stored_body_replayed=true original_digest=unchanged conflict=quarantined ack=0 pin=retained")
