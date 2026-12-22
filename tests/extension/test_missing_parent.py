@@ -2,7 +2,10 @@
 
 import asyncio
 import json
+import os
 import shutil
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from decimal import Decimal
@@ -25,7 +28,10 @@ from tests.extension.test_recovery import case as case
 
 @pytest.fixture
 def lost(case):
-    c = case
+    return _sealed(case, steps=1)
+
+
+def _sealed(c, *, steps):
     initialize_history(c.store)
     c.history = History(c.service, c.experiment)
     task = submit(c.service, c.write, c.experiment, "original", c.bundle).task_id
@@ -37,20 +43,26 @@ def lost(case):
     cfg["trial_name"] = c.original.name
     (c.original / "config.json").write_text(json.dumps(cfg))
     c.snapshot = c.snap.parent / "original"
-    c.snapshot.mkdir()
-    config_path(c.snapshot).write_bytes(c.side.read_bytes())
     path = c.original / "agent" / "trajectory.jsonl"
     with JournalWriter(path, run_id=c.stream.run) as writer:
         writer.emit("sandbox.created", store=str(c.volume))
         writer.emit("run.started")
-        raw(writer, 1)
-        writer.emit("checkpoint.captured", step=1, captured=True, snapshot_id=c.snapshot.name)
+        for step in range(1, steps + 1):
+            snapshot = c.snapshot if step == 1 else c.snapshot.with_name(f"original-{step}")
+            snapshot.mkdir()
+            config_path(snapshot).write_bytes(c.side.read_bytes())
+            raw(writer, step)
+            writer.emit("checkpoint.captured", step=step, captured=True, snapshot_id=snapshot.name)
         writer.emit("run.finished", status="completed")
-    assert Uploader(c.history, c.stream, path, c.tmp_path / "pending").sync(c.token, closed=True) == 5
+    assert (
+        Uploader(c.history, c.stream, path, c.tmp_path / "pending").sync(c.token, closed=True)
+        == 3 + 2 * steps
+    )
     payload = json.dumps(asdict(Result(task, lease.attempt, c.original.name, {"score": 1}, None))).encode()
     c.leases.record(c.token, lease, payload)
     c.leases.finish(c.token, lease, _digest(payload))
-    c.source = asyncio.run(c.parents.record(c.token, task, 1, c.local))
+    c.inputs = [asyncio.run(c.parents.record(c.token, task, i, c.local)) for i in range(1, steps + 1)]
+    c.source = c.inputs[0]
     c.old = c.parents.queue(c.write, c.source)
     c.calls = []
     return c
@@ -443,3 +455,128 @@ def test_lost_alternate(lost):
         resolve(c, "replace", **alternate(c))
     assert inspect(c).receipt is None
     print("confirmed lost alternate denied receipts=0", probe(c, c.old))
+
+
+@pytest.mark.parametrize("mode", ["trial", "interrupted", "snapshot"])
+def test_trial_steps(case, mode):
+    c = case
+    identities = {c.snap: c.meta[0]}
+    c.local = replace(c.local, subvolume=lambda path: (identities.setdefault(path, str(uuid4())), True))
+    _sealed(c, steps=2)
+    assert c.proof(c.token)
+    second = c.parents.queue(c.write, c.inputs[1])
+    for branch in (c.old, second):
+        assert asyncio.run(c.parents.prove(c.token, branch, 1, c.local))
+
+    async def remove():
+        item = "snapshot" if mode == "snapshot" else "trial"
+        async with c.parents.witness_deletion(c.token, c.old, 1, c.local, item) as path:
+            assert path == (c.snapshot if mode == "snapshot" else c.original)
+            shutil.rmtree(path)
+            if mode == "interrupted":
+                raise InterruptedError("fixture interruption")
+
+    if mode == "interrupted":
+        with pytest.raises(InterruptedError):
+            asyncio.run(remove())
+    else:
+        asyncio.run(remove())
+    late = c.parents.queue(c.write, c.inputs[1])
+    branches = (c.old, second, late)
+    reports = [c.parents.describe(c.read(), b) for b in branches]
+    first, sibling, arrival = reports
+    assert first.parent.attempt == sibling.parent.attempt == c.stream.attempt
+    assert first.parent.subvolume != sibling.parent.subvolume
+    assert first.parent.step == 1 and sibling.parent.step == 2 and arrival.parent == sibling.parent
+    assert c.status().state == "released"
+    print(
+        mode,
+        "step1",
+        first.status.state,
+        "step2",
+        sibling.status.state,
+        "late",
+        arrival.status.state,
+        "unrelated",
+        c.status().state,
+        probe(c, *branches),
+    )
+    if mode == "snapshot":
+        assert first.status.state == "needs_choice" and first.reason == "deleted snapshot"
+        assert sibling.status.state == "released" and not sibling.issues and not sibling.reason
+        assert arrival.status.state == WAIT and not arrival.reason
+        assert asyncio.run(c.parents.prove(c.token, late, 1, c.local))
+    elif mode == "interrupted":
+        for report in (first, sibling):
+            assert report.status.state == WAIT and "trial path" in report.issues and report.reason is None
+        assert arrival.status.state == WAIT and arrival.reason is None
+        print("before use step1 and step2 report trial path, no loss reason")
+    else:
+        assert all(r.status.state == "needs_choice" and r.reason == "deleted trial" for r in reports)
+        choices = [("cancel", {}), ("replace", alternate(c)), ("root", {"budget": Decimal("5")})]
+        for branch, report, (action, options) in zip(branches, reports, choices, strict=True):
+            receipt = asyncio.run(
+                c.parents.resolve(c.write, branch, report.status.version, action, **options)
+            )
+            assert receipt.action == action and c.parents.describe(c.read(), branch).receipt == receipt
+        print("reason=deleted trial decisions=cancel,replace,root")
+    assert len(c.history.export(c.read(), c.stream).records) == 2
+    print("historical_records=2", probe(c, *branches))
+
+
+@pytest.mark.parametrize("keep", ["open", "hardlinks"])
+def test_external_survivor(lost, keep):
+    """Document the deletion boundary, including bytes or handles retained by another process."""
+    c = lost
+    saved = c.tmp_path / "retained"
+
+    async def remove():
+        async with c.parents.witness_deletion(c.token, c.old, 1, c.local, "trial") as target:
+            assert target == c.original
+            if keep == "hardlinks":
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        "import os,shutil,sys; shutil.copytree(*sys.argv[1:],copy_function=os.link)",
+                        target,
+                        saved,
+                    ],
+                    check=True,
+                )
+                assert (target / "config.json").stat().st_nlink == 2
+            shutil.rmtree(target)
+
+    if keep == "open":
+        fd = os.open(c.original, os.O_DIRECTORY)
+        try:
+            child = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    "import os,sys; sys.stdin.read(); print(os.fstat(int(sys.argv[1])).st_nlink)",
+                    str(fd),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                pass_fds=(fd,),
+            )
+        finally:
+            os.close(fd)
+        with child:
+            try:
+                asyncio.run(remove())
+            finally:
+                output, _ = child.communicate(input=b"done")
+        assert child.returncode == 0 and output.strip() == b"0"
+        print("external directory handle remains open, links=0")
+    else:
+        asyncio.run(remove())
+        assert not c.original.exists()
+        with c.local.pin(exclusive=True):
+            saved.rename(c.original)
+        assert asyncio.run(c.parents.record(c.token, inspect(c).parent.task, 1, c.local)) == c.source
+        print("external hard links restored verified input")
+    report = inspect(c)
+    assert report.status.state == "needs_choice" and report.reason == "deleted trial"
+    print("known limitation", report.status.state, report.reason, probe(c, c.old))
