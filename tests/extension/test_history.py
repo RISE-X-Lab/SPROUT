@@ -272,3 +272,170 @@ def test_audit(lab):
     with pytest.raises(Forbidden):
         lab.api.read(lab.reader, replace(stream, run="other"))
     print("unsealed=audit-only wrong_role=denied other_worker=denied wrong_run=denied")
+
+
+def test_changed_prefix(lab):
+    stream = lab.start("prefix")
+    path = lab.path("prefix")
+    with JournalWriter(path, run_id="prefix") as writer:
+        raw(writer, 1)
+        writer.emit(RUN_FINISHED, status="completed")
+    sender = lab.sender(stream)
+    assert sender.sync(lab.worker) == 2
+    lab.seal(stream)
+    with pytest.raises(Withheld, match="open tail"):
+        lab.export(stream)
+    path.write_bytes(path.read_bytes().replace(b"scripted", b"modified"))
+    with pytest.raises(Conflict):
+        sender.sync(lab.worker, closed=True)
+    assert sender.pin.exists() and "conflict" in lab.view(stream).issues
+    print("open_tail=withheld changed_prefix=quarantined pin=retained")
+
+
+def test_incremental_io(lab, monkeypatch):
+    from sprout_ext import history
+
+    stream = lab.start("follow")
+    sender = lab.sender(stream)
+    visited = []
+    decode = history._decode
+
+    def observe(body, run, seq):
+        visited.append(seq)
+        return decode(body, run, seq)
+
+    with JournalWriter(lab.path("follow"), run_id="follow") as writer:
+        raw(writer, 1)
+        assert sender.sync(lab.worker) == 1
+        monkeypatch.setattr(history, "_decode", observe)
+        raw(writer, 2)
+        assert sender.sync(lab.worker) == 2
+        assert 1 not in visited
+        writer.emit(RUN_FINISHED, status="completed")
+    assert sender.sync(lab.worker, closed=True) == 3
+    print("ack=1 appended=2 prefix_decodes=0 verified_end=3")
+
+
+def test_terminal(lab):
+    stream = lab.start("closed")
+    path = lab.path("closed")
+    with JournalWriter(path, run_id="closed") as writer:
+        raw(writer, 1)
+        writer.emit(RUN_FINISHED, status="completed")
+    original = path.read_bytes()
+    path.write_bytes(original[:-1])
+    sender = lab.sender(stream)
+    with pytest.raises(ValueError, match="truncated"):
+        sender.sync(lab.worker, closed=True)
+    assert lab.view(stream).manifest is None and sender.pin.exists()
+    path.write_bytes(original.splitlines(keepends=True)[0])
+    sender.sync(lab.worker, closed=True)
+    lab.seal(stream)
+    assert sender.pin.exists()
+    with pytest.raises(Withheld, match="terminal"):
+        lab.export(stream)
+    print("partial_close=rejected manifest_without_terminal=withheld pin=retained")
+
+
+def test_manifest(lab):
+    stream = lab.publish("end", [1])
+    manifest = lab.view(stream).manifest
+    lab.api.put(lab.worker, stream, manifest)
+    assert len(lab.export(stream).records) == 1
+    with lab.store.transaction() as db:
+        db.execute("UPDATE history_streams SET raw_count=2 WHERE attempt=%s", (stream.attempt,))
+    with pytest.raises(Withheld, match="manifest mismatch"):
+        lab.export(stream)
+    with lab.store.transaction() as db:
+        db.execute(
+            "UPDATE history_streams SET raw_count=1, stream_hash='bad' WHERE attempt=%s", (stream.attempt,)
+        )
+    with pytest.raises(Withheld, match="manifest mismatch"):
+        lab.export(stream)
+    with pytest.raises(Conflict):
+        lab.api.put(lab.worker, stream, manifest)
+    print("replay=unchanged count_mismatch=withheld hash_mismatch=withheld conflict=flagged")
+
+
+def test_steps(lab):
+    for run, steps in [("gapstep", [1, 3]), ("backward", [1, 2, 1]), ("empty", [])]:
+        stream = lab.publish(run, steps)
+        with pytest.raises(Withheld, match="step|no raw"):
+            lab.export(stream)
+    print("step_gap=withheld reversal=withheld empty=withheld")
+
+
+def test_invalid_chunk(lab):
+    stream = lab.start("raw")
+    with JournalWriter(lab.path("raw"), run_id="raw") as writer:
+        writer.emit(GATEWAY_RAW, step=1, request={}, status="ok", http_status=200)
+        writer.emit(RUN_FINISHED, status="completed")
+    line = lab.path("raw").read_bytes().splitlines(keepends=True)[0]
+    for bad in (
+        Chunk(1, line, "wrong"),
+        Chunk(2, line, digest(line)),
+        Chunk(1, line + line, digest(line + line)),
+    ):
+        with pytest.raises(ValueError):
+            lab.api.put(lab.worker, stream, bad)
+    assert lab.view(stream).ack == 0
+    lab.sender(stream).sync(lab.worker, closed=True)
+    lab.seal(stream)
+    with pytest.raises(Withheld, match="raw"):
+        lab.export(stream)
+    with lab.store.transaction() as db:
+        db.execute(
+            "UPDATE history_chunks SET body=%s WHERE attempt=%s AND seq=1", (b"broken", stream.attempt)
+        )
+    assert lab.view(stream).gaps == ((1, 1),)
+    with pytest.raises(Withheld, match="corrupt"):
+        lab.export(stream)
+    print("bad_hash=denied wrong_sequence=denied multiline=denied missing_response=withheld corrupt=withheld")
+
+
+def test_edge(lab):
+    a = lab.publish("origin", [1])
+    binding = Parent(lab.trial("origin"), a, 1)
+    b = lab.publish("branch", [2], binding)
+    for wrong in [
+        replace(binding, trial=lab.root / "other"),
+        replace(binding, step=2),
+        replace(binding, result=replace(a, run="wrong")),
+    ]:
+        with pytest.raises(Withheld, match="fork"):
+            lab.sender(b, wrong).sync(lab.worker, closed=True)
+    with lab.store.transaction() as db:
+        db.execute("UPDATE submitted_tasks SET state='leased' WHERE task_id=%s", (lab.leases[a.run].task,))
+    with pytest.raises(Withheld, match="edge"):
+        lab.export(b)
+    print("path=denied step=denied run=denied missing_accepted_parent=withheld")
+
+
+def test_cycle(lab):
+    stream = lab.start("loop")
+    lab.seal(stream)
+    with JournalWriter(lab.path("loop"), run_id="loop") as writer:
+        writer.emit(FORK_ORIGIN, source_result=stream.attempt, source_run_id="loop", source_step=1)
+        raw(writer, 2)
+        writer.emit(RUN_FINISHED, status="completed")
+    data = lab.path("loop").read_bytes()
+    for seq, line in enumerate(data.splitlines(keepends=True), 1):
+        lab.api.put(lab.worker, stream, Chunk(seq, line, digest(line)))
+    lab.api.put(lab.worker, stream, Manifest(3, 1, digest(data)))
+    with pytest.raises(Withheld, match="cycle"):
+        lab.export(stream)
+    print("self_edge=detected cycle=withheld")
+
+
+def test_late_upload(lab):
+    stream = lab.start("archive")
+    with JournalWriter(lab.path("archive"), run_id="archive") as writer:
+        raw(writer, 1)
+        writer.emit(RUN_FINISHED, status="completed")
+    with lab.store.transaction() as db:
+        db.execute("UPDATE task_leases SET expires_at=0 WHERE attempt=%s", (stream.attempt,))
+    assert lab.sender(stream).sync(lab.worker, closed=True) == 2
+    assert len(lab.view(stream).events) == 2
+    with pytest.raises(Withheld, match="accepted"):
+        lab.export(stream)
+    print("expired=archived events=2 winner=absent sample=withheld")
