@@ -11,12 +11,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sprout_ext.parents import Local, Parents, Rejected, install
 
 from sprout._run.journal import JournalWriter
 from sprout_ext.client import submit
 from sprout_ext.inputs import pack_task
 from sprout_ext.leases import LEASE_SECONDS
+from sprout_ext.parents import Local, Parents, Rejected, install
 from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
 from sprout_ext.worker import Result, WorkerLeases, _digest, initialize_worker, stage
 from sprout_sandbox.btrfs_store import config_path
@@ -239,3 +239,73 @@ def test_race(case):
     c.side.write_text('{"config":{}}')
     assert not c.proof(c.login(), 2) and c.status().state == "needs_choice"
     print("deleted after proof, starts=0 waiting version=2 confirmed loss=needs_choice")
+
+
+def test_waiting_poll(case):
+    from sprout_ext.worker import Worker
+
+    c = case
+    assert c.proof(c.token)
+    c.now[0] += LEASE_SECONDS + 61
+    attempts = []
+
+    def blocked(*_):
+        attempts.append("stage or reserve")
+        pytest.fail("branch reached root preparation")
+
+    worker = Worker(
+        c.service,
+        c.worker,
+        c.keys[c.worker],
+        root=c.local.root,
+        cache=None,
+        platform=c.bundle.manifest["run"]["platform"],
+        scripted_url="http://127.0.0.1:1/v1",
+        reserve=blocked,
+        can_stage=blocked,
+        guard=blocked,
+    )
+    assert c.status().state == WAIT
+    for _ in range(2):
+        assert asyncio.run(worker.run_once(c.branch)) is None
+
+    async def dispatch():
+        async with c.parents.pinned(c.login(), c.branch, 2, c.local):
+            attempts.append("scripted model call")
+
+    with pytest.raises(Rejected, match="no current proof"):
+        asyncio.run(dispatch())
+    assert not attempts and c.status().version == 2
+    print("waiting polls=2 staging=0 reservations=0 starts=0 scripted calls=0 cost=0")
+
+
+def test_rotation_during_proof(case):
+    c = case
+    tokens = []
+
+    def rotate(_):
+        tokens.append(c.login())
+        return tuple(c.meta)
+
+    with pytest.raises(Unauthorized):
+        asyncio.run(c.parents.prove(c.token, c.branch, 1, replace(c.local, subvolume=rotate)))
+    assert c.status().state == WAIT
+    assert c.proof(tokens[0])
+    c.service._request("DELETE", "Bearer " + tokens[0])
+    assert c.status().state == WAIT and c.status().version == 2
+    print("rotated during inspection, old report denied, fresh proof accepted, revoked version=2")
+
+
+def test_store_disappears(case):
+    c = case
+    assert c.proof(c.token)
+    c.volume.rename(c.local.root / "unmounted")
+
+    async def dispatch():
+        async with c.parents.pinned(c.token, c.branch, 1, c.local):
+            pytest.fail("missing store reached resume")
+
+    with pytest.raises(Rejected, match="store path"):
+        asyncio.run(dispatch())
+    assert c.status().state == WAIT and c.status().version == 2
+    print("store unavailable before pin, waiting version=2")
