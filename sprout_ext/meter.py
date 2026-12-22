@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
@@ -19,6 +20,7 @@ from wsgiref.types import StartResponse, WSGIEnvironment
 
 import httpx
 from psycopg import Connection, Error
+from psycopg.types.json import Jsonb
 
 from sprout.gateway.routing import ModelRoute, endpoint
 from sprout_ext.client import Task
@@ -156,9 +158,43 @@ class Meter:
         call = uuid4().hex
         if not scoped.reserve(bearer, lease, call, bounds):
             raise Denied
-        return self._forward(lease.attempt, call, bounds, body)
 
-    def _forward(self, attempt: str, call: str, bounds: Units, body: bytes) -> bytes:
+        def before_send(request: httpx.Request) -> None:
+            # HTTPX runs this hook after request preparation and before transport handoff.
+            try:
+                start = time.monotonic()
+                with scoped._owner(bearer, lease) as (_, grant, session_end):
+                    remaining = min(grant.expires_at, session_end) - grant.server_time
+                with self._lock:
+                    if verifier not in self._active:
+                        raise Unauthorized
+                    if time.monotonic() >= start + remaining:
+                        raise LeaseLost
+            except (LeaseLost, Forbidden, Unauthorized, Error, RuntimeError):
+                self._unsent(lease.attempt, call)
+                raise
+
+        return self._forward(lease.attempt, call, bounds, body, before_send)
+
+    def _unsent(self, attempt: str, call: str) -> None:
+        """Retain this ID as a non-forward. Never release a call with provider evidence."""
+        book = self._leases.book
+        with book.store.transaction() as db:
+            book._lock(db)
+            db.execute(
+                """UPDATE ledger_calls SET bounds=NULL, pending=0, actual=0, receipt=%s
+                   WHERE attempt=%s AND call_id=%s AND actual IS NULL AND evidence='[]'""",
+                (Jsonb(Receipt("unsent", Decimal(0)).encode()), attempt, call),
+            )
+
+    def _forward(
+        self,
+        attempt: str,
+        call: str,
+        bounds: Units,
+        body: bytes,
+        before_send: Callable[[httpx.Request], None],
+    ) -> bytes:
         headers = {
             "Authorization": "Bearer " + self._key,
             "Content-Type": "application/json",
@@ -166,7 +202,12 @@ class Meter:
         }
         request_id = None
         try:
-            with httpx.Client(transport=self._transport, trust_env=False, follow_redirects=False) as client:
+            with httpx.Client(
+                transport=self._transport,
+                trust_env=False,
+                follow_redirects=False,
+                event_hooks={"request": [before_send]},
+            ) as client:
                 response = client.post(self._url, content=body, headers=headers)
             request_id = response.headers.get("x-request-id", "").strip() or None
             if request_id and self._key in request_id:
