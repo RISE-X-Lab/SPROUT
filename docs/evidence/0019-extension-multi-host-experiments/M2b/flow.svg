@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="664" viewBox="0 0 920 664" role="img"><title>From a worker session to the trainer</title><desc>UC-3 / C4     •     The first four steps run in the local fixture. The last is future work.</desc>
+<rect x="0" y="0" width="920" height="664" fill="#f1f5fa" rx="12"/>
+<text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-3     •     M2b                                        LOCAL EVIDENCE     /     02</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">From a worker session to the trainer</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">UC-3 / C4     •     The first four steps run in the local fixture. The last is future work.</text>
+<rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="142" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">1    PostgreSQL</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Seal a root result and record its checkpoint</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The branch stores a reference. Root polling cannot select it.</text>
+<path d="M 143 226 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="238" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">2    Local checks</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Lock the store, then check disk evidence</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Read the trial and task, list snapshots and match step 2.</text>
+<path d="M 143 322 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">3    PostgreSQL</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Recheck session and version in one transaction</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Only a waiting row can acquire the current proof epoch.</text>
+<path d="M 143 418 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="430" width="6" height="84" fill="#a64516" rx="3"/>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">4    Before use</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Pin and inspect again    →    yield a target</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A missing sidecar blocks entry. Confirmed loss needs a choice.</text>
+<path d="M 143 514 h 16 l -8 10 z" fill="#435874"/>
+<rect x="32" y="526" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="526" width="6" height="84" fill="#435874" rx="3"/>
+<text x="55" y="561" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">5    Future work</text>
+<text x="302" y="560" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Resume trial    →    deliver sample    →    train</text>
+<text x="302" y="588" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The target grants no lease or budget. No trainer runs here.</text>
+<text x="34" y="644" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The fixture uses a private Unix socket. Disk checks run outside the database transaction.</text>
+</svg>
