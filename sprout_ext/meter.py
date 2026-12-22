@@ -129,7 +129,9 @@ class Meter:
                 or ("max_completion_tokens" in payload and "max_tokens" in payload)
             ):
                 raise Denied
-            if payload.get("n", 1) != 1 or not payload.get("messages"):
+            messages = payload.get("messages")
+            choices = payload.get("n", 1)
+            if type(choices) is not int or choices != 1 or not isinstance(messages, list) or not messages:
                 raise Denied
             body = json.dumps(payload, allow_nan=False).encode()
             bounds = self._bounds(payload)
@@ -139,6 +141,9 @@ class Meter:
             raise Denied from exc
 
         def admitted(db: Connection, session: Session, task: Task) -> bool:
+            with self._lock:
+                if verifier not in self._active:
+                    raise Unauthorized
             # The lease task lock orders resume against the reservation, including across processes.
             if not db.execute(
                 "SELECT 1 FROM meter_routes WHERE attempt=%s AND verifier=%s", (lease.attempt, verifier)
@@ -164,15 +169,23 @@ class Meter:
             with httpx.Client(transport=self._transport, trust_env=False, follow_redirects=False) as client:
                 response = client.post(self._url, content=body, headers=headers)
             request_id = response.headers.get("x-request-id", "").strip() or None
+            if request_id and self._key in request_id:
+                request_id = None
             response.raise_for_status()
             data = json.loads(response.content, parse_float=Decimal)
-            if not isinstance(data, dict) or not data.get("choices") or "error" in data:
+            choices = data.get("choices") if isinstance(data, dict) else None
+            if not isinstance(choices, list) or not choices or "error" in data:
                 raise ValueError("ambiguous provider response")
         except (httpx.HTTPError, ValueError, RecursionError, InvalidOperation) as exc:
             self._leases.book.settle(attempt, call, Receipt("unknown", request_id=request_id))
             raise UpstreamError from exc
         receipt = _receipt(data.get("usage"), request_id, bounds)
         self._leases.book.settle(attempt, call, receipt)
+        # A successful provider may echo headers in a diagnostic field. Keep its charge.
+        if self._key.encode() in response.content or self._key in json.dumps(
+            data, ensure_ascii=False, default=str
+        ):
+            raise UpstreamError
         return response.content
 
     def __call__(self, environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
