@@ -390,13 +390,15 @@ def test_lost_reply(s):
 
 
 @pytest.mark.parametrize("kind", ["amount", "identity"])
-def test_interleaved_dispute(s, kind):
+@pytest.mark.parametrize("versioned", [False, True], ids=["write", "ack"])
+def test_interleaved_dispute(s, kind, versioned):
     from threading import Event
 
     lease, key, chosen, late = _dispute(s)
     if kind == "identity":
         late = Receipt("unknown", request_id="different")
-    assert s.book.reconcile(*key, chosen)
+    args = {"revision": s.book.entries(lease.attempt)[0].revision} if versioned else {}
+    assert s.book.reconcile(*key, chosen, **args)
     locked = Event()
     retrying = Event()
     connections = set()
@@ -418,13 +420,13 @@ def test_interleaved_dispute(s, kind):
     with ThreadPoolExecutor(2) as pool:
         report = pool.submit(Reporter(s.store, s.book.account).settle, *key, late)
         assert locked.wait(5)
-        retry = pool.submit(Reconciler(s.store, s.book.account).reconcile, *key, chosen)
+        retry = pool.submit(Reconciler(s.store, s.book.account).reconcile, *key, chosen, **args)
         assert report.result(timeout=10) == "conflict"
-        changed = retry.result(timeout=10)
+        result = retry.result(timeout=10)
     assert len(connections) == 2
     (row,) = s.book.entries(lease.attempt)
-    print(kind, "connections=2 conflict", row.conflict, "pending", row.pending)
-    assert not changed and row.conflict and len(row.evidence) == 3
+    print(kind, "connections=2 conflict", row.conflict, "pending", row.pending, "retry result", result)
+    assert result is versioned and row.conflict and len(row.evidence) == 3
     assert _denied_next(s, lease)
     s.check(".12", ".18", ".70")
 
@@ -509,3 +511,18 @@ def test_reviewed_evidence(s):
     assert s.book.reconcile(*key, chosen, revision=current.revision)
     s.check(".12", "0", ".88")
     print("uncommitted revision 2 refused, revision 3 chose the earlier 0.12 receipt")
+
+
+def test_earlier_charge(s):
+    lease = s.claim()
+    key = lease.attempt, "1"
+    assert s.reserve(lease)
+    reports = [Receipt("provider", D(value), request_id="p") for value in (".10", ".65", ".42")]
+    assert [s.book.settle(*key, r) for r in reports] == ["settled", "conflict", "conflict"]
+    (row,) = s.book.entries(lease.attempt)
+    assert not s.book.reconcile(*key, reports[1])
+    s.check(".10", ".55", ".35")
+    assert s.book.reconcile(*key, reports[1], revision=row.revision)
+    assert all(s.book.settle(*key, r) == "duplicate" for r in reports)
+    s.check(".65", "0", "0", frozen=True)
+    print("revision=3 selected earlier 0.65, excess frozen, duplicate receipts=3")

@@ -57,6 +57,11 @@ class Entry:
     evidence: tuple[Receipt, ...]
     conflict: bool
 
+    @property
+    def revision(self) -> int:
+        """Distinct observations only append. A revision identifies the entire prefix."""
+        return len(self.evidence)
+
 
 @dataclass(frozen=True)
 class Balance:
@@ -144,6 +149,12 @@ class Ledger:
                     receipt JSONB, evidence JSONB NOT NULL DEFAULT '[]',
                     conflict BOOLEAN NOT NULL DEFAULT FALSE,
                     PRIMARY KEY(attempt,call_id)
+                );
+                CREATE TABLE IF NOT EXISTS ledger_decisions (
+                    attempt TEXT, call_id TEXT, revision INTEGER, selection INTEGER NOT NULL,
+                    PRIMARY KEY(attempt,call_id,revision),
+                    FOREIGN KEY(attempt,call_id) REFERENCES ledger_calls,
+                    CHECK (selection BETWEEN 1 AND revision)
                 )
             """)
             db.execute(
@@ -252,11 +263,20 @@ class Ledger:
         """Trusted meter ingestion. The original attempt survives lease expiry and replacement."""
         return self._apply(attempt, call_id, receipt, resolve=False)
 
-    def reconcile(self, attempt: str, call_id: str, receipt: Receipt) -> bool:
-        """Trusted reconciliation may select only an observed, priced receipt."""
-        return self._apply(attempt, call_id, receipt, resolve=True) == "settled"
+    def reconcile(self, attempt: str, call_id: str, receipt: Receipt, *, revision: int | None = None) -> bool:
+        """Acknowledge the reviewed decision, including retries after a lost response.
 
-    def _apply(self, attempt: str, call_id: str, receipt: Receipt, *, resolve: bool) -> str:
+        Without a revision, only an observation that is still last can resolve a dispute.
+        This original form reports a new write, never an acknowledgement of an earlier one.
+        """
+        if revision is not None and (type(revision) is not int or revision < 1):
+            raise Denied("invalid evidence revision")
+        result = self._apply(attempt, call_id, receipt, resolve=True, revision=revision)
+        return result == "settled" or (revision is not None and result == "acknowledged")
+
+    def _apply(
+        self, attempt: str, call_id: str, receipt: Receipt, *, resolve: bool, revision: int | None = None
+    ) -> str:
         with self.store.transaction() as db:
             rates = self._lock(db)
             key = (attempt, call_id)
@@ -276,8 +296,24 @@ class Ledger:
             if resolve:
                 if receipt not in seen or charge is None:
                     raise Denied("unobserved or unpriced resolution")
-                if not conflict:
-                    return "duplicate"
+                selection = seen.index(receipt) + 1
+                reviewed = selection if revision is None else revision
+                if reviewed > len(seen):
+                    raise Denied("unknown evidence revision")
+                decision = db.execute(
+                    """SELECT selection FROM ledger_decisions
+                       WHERE attempt=%s AND call_id=%s AND revision=%s""",
+                    (*key, reviewed),
+                ).fetchone()
+                if decision:
+                    return "acknowledged" if decision[0] == selection else "superseded"
+                if not conflict or reviewed != len(seen):
+                    return "stale"
+                db.execute(
+                    """INSERT INTO ledger_decisions(attempt,call_id,revision,selection)
+                       VALUES (%s,%s,%s,%s)""",
+                    (*key, reviewed, selection),
+                )
             elif receipt in seen:
                 return "duplicate"
             else:
