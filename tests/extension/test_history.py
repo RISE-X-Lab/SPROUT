@@ -1,0 +1,273 @@
+"""UC-6 / C8 on an isolated PostgreSQL socket with scripted core journals."""
+
+import hashlib
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+from sprout_ext.history import (
+    Chunk,
+    Conflict,
+    History,
+    Manifest,
+    Parent,
+    Uploader,
+    Withheld,
+    initialize_history,
+)
+
+from sprout._run.events import CHECKPOINT_CAPTURED, FORK_ORIGIN, GATEWAY_RAW, RUN_FINISHED
+from sprout._run.export import EXPORT_KEYS, export_records
+from sprout._run.journal import JournalWriter, encode_json
+from sprout_ext.service import Forbidden, Service
+from sprout_ext.store import Store
+from tests.extension.test_claims import Study
+
+VALUE = Decimal("0.12345678901234567890123456789")
+
+
+class Lab:
+    def __init__(self, store, root):
+        self.store = store
+        self.study = Study(store)
+        initialize_history(store)
+        self.api = History(self.study.service, "study")
+        self.worker = self.study.tokens["A"]
+        self.reader = self.study.tokens["reader"]
+        self.root = root
+        self.leases = {}
+
+    def start(self, run):
+        task = self.study.submit(run).task_id
+        grant = self.study.leases.claim(self.worker, "study", task, run)
+        self.leases[run] = grant.lease
+        return self.api.register(self.study.leases, self.worker, grant.lease, run)
+
+    def seal(self, stream):
+        result = self.study.leases.finish(self.worker, self.leases[stream.run], "scripted-result")
+        assert result == stream.attempt
+
+    def trial(self, run):
+        return self.root / "source" / run
+
+    def path(self, run):
+        return self.trial(run) / "agent" / "trajectory.jsonl"
+
+    def sender(self, stream, parent=None):
+        return Uploader(self.api, stream, self.path(stream.run), self.root / "pending", parent)
+
+    def publish(self, run, steps, parent=None, *, seal=True):
+        stream = self.start(run)
+        with JournalWriter(self.path(run), run_id=run) as writer:
+            if parent:
+                writer.emit(
+                    FORK_ORIGIN,
+                    source_trial=str(parent.trial),
+                    source_run_id=parent.result.run,
+                    source_step=parent.step,
+                    branch_step=parent.step,
+                    snapshot_id=f"s{parent.step}",
+                )
+            for step in steps:
+                raw(writer, step)
+            for step in sorted(set(steps)):
+                writer.emit(CHECKPOINT_CAPTURED, step=step, captured=True, snapshot_id=f"s{step}")
+            writer.emit(RUN_FINISHED, status="completed")
+        self.sender(stream, parent).sync(self.worker, closed=True)
+        if seal:
+            self.seal(stream)
+        return stream
+
+    def view(self, stream):
+        return self.api.read(self.reader, stream)
+
+    def export(self, stream):
+        return self.api.export(self.reader, stream)
+
+    def delete(self, stream, seq):
+        with self.store.transaction() as db:
+            assert (
+                db.execute(
+                    "DELETE FROM history_chunks WHERE attempt=%s AND seq=%s", (stream.attempt, seq)
+                ).rowcount
+                == 1
+            )
+
+
+@pytest.fixture
+def lab(store, tmp_path):
+    return Lab(store, tmp_path)
+
+
+def raw(writer, step):
+    writer.emit(
+        GATEWAY_RAW,
+        step=step,
+        status="ok",
+        http_status=200,
+        request={"model": "scripted", "messages": [{"content": "试验"}], "scale": VALUE},
+        response={"choices": [{"logprob": -VALUE, "id": 2**70}], "ordinal": writer.path.stat().st_size},
+    )
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_offline(lab, socket_dir):
+    parent = lab.publish("parent", [1, 2, 2, 3])
+    child = lab.publish("child", [3, 3, 4], Parent(lab.trial("parent"), parent, 2))
+    path = lab.path("child")
+    saved = lab.root / "local.jsonl"
+    local = export_records(path, output=saved)
+    assert saved.read_text() == "".join(encode_json(row) + "\n" for row in local)
+    labels = {str(lab.trial(s.run)): s.attempt for s in (parent, child)}
+    for record in local:
+        for key in ("trial", "parent"):
+            if record[key]:
+                record[key] = labels[record[key]]
+    line = path.read_bytes().splitlines(keepends=True)[1]
+    lab.api.put(lab.worker, child, Chunk(2, line, digest(line)))
+    assert "source_trial" not in lab.view(child).events[0]
+    dbkeys = lab.study.keys
+    shutil.rmtree(lab.root / "source")
+    lab.store.close()
+    with Store(socket_dir) as reopened:
+        sample = History(Service(reopened, dbkeys), "study").export(lab.reader, child)
+    assert len(sample.records) == len(local) == 6
+    assert all(tuple(row) == EXPORT_KEYS for row in sample.records)
+    assert all(row["request"]["scale"] == VALUE for row in sample.records)
+    assert str(lab.root) not in encode_json(sample.records)
+    assert sample.lineage == (parent, child)
+    assert [i.seq for i in sample.ids] == [1, 2, 3, 2, 3, 4]
+    assert len(set(sample.ids)) == 6
+    for actual, expected, key in zip(sample.records, local, sample.ids, strict=True):
+        payload = encode_json(actual).encode()
+        assert payload == encode_json(expected).encode()
+        assert key.stream.run == actual["run_id"]
+        print(
+            key.stream.run,
+            "step",
+            actual["step"],
+            "seq",
+            key.seq,
+            "payload",
+            digest(encode_json([actual["request"], actual["response"]]).encode())[:12],
+        )
+    print("source=removed replay=identical records=6 fields=12 equal=true")
+
+
+def test_incremental(lab, monkeypatch):
+    stream = lab.start("tail")
+    path = lab.path("tail")
+    with JournalWriter(path, run_id="tail") as writer:
+        raw(writer, 1)
+        raw(writer, 2)
+        writer.emit(RUN_FINISHED, status="completed")
+    a, b, c = path.read_bytes().splitlines(keepends=True)
+    path.write_bytes(a + b[:-1])
+    sender = lab.sender(stream)
+    assert sender.sync(lab.worker) == 1
+    assert sender.pin.samefile(path)
+    assert lab.view(stream).issues and lab.view(stream).manifest is None
+    with path.open("ab") as fh:
+        fh.write(b"\n" + c)
+    original = lab.api.put
+    sent = []
+
+    def lose(token, target, item):
+        original(token, target, item)
+        if isinstance(item, Chunk):
+            sent.append(item.seq)
+            if item.seq == 2:
+                raise ConnectionError
+
+    monkeypatch.setattr(lab.api, "put", lose)
+    with pytest.raises(ConnectionError):
+        sender.sync(lab.worker, closed=True)
+    assert sender.pin.exists()
+    path.unlink()
+    assert lab.sender(stream).sync(lab.worker, closed=True) == 3
+    assert sent == [2, 3] and not sender.pin.exists()
+    view = lab.view(stream)
+    assert view.ack == 3 and view.manifest == Manifest(3, 2, digest(a + b + c)) and not view.issues
+    print("partial_ack=1 lost_reply=2 resumed=3 pin=released raw=2 final=3 sha256=verified")
+
+
+@pytest.mark.parametrize("seq", [2, 5], ids=["middle", "tail"])
+def test_gap(lab, seq):
+    stream = lab.publish("gap", [1, 2])
+    lab.delete(stream, seq)
+    view = lab.view(stream)
+    assert view.ack == seq - 1 and view.gaps == ((seq, seq),) and len(view.events) == 4
+    with pytest.raises(Withheld, match="gap"):
+        lab.export(stream)
+    lab.sender(stream).sync(lab.worker, closed=True)
+    assert len(lab.export(stream).records) == 2
+    print("ack", view.ack, "missing", view.gaps, "readable=4 withheld=true repaired=2")
+
+
+def test_replay(lab):
+    stream = lab.publish("replay", [1])
+    line = lab.path("replay").read_bytes().splitlines(keepends=True)[0]
+    item = Chunk(1, line, digest(line))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: lab.api.put(lab.worker, stream, item), range(8)))
+    assert len(lab.export(stream).records) == 1
+    other = line.replace(b"scripted", b"modified")
+    with pytest.raises(Conflict):
+        lab.api.put(lab.worker, stream, Chunk(1, other, digest(other)))
+    assert lab.view(stream).events[0]["request"]["model"] == "scripted"
+    with pytest.raises(Withheld, match="conflict"):
+        lab.export(stream)
+    print("parallel_replays=8 original=kept conflict=flagged sample=withheld")
+
+
+def test_ancestor_limit(lab):
+    a = lab.publish("first", [1, 2, 3])
+    b = lab.publish("second", [4], Parent(lab.trial("first"), a, 3))
+    c = lab.publish("third", [2, 3], Parent(lab.trial("second"), b, 1))
+    expected = export_records(lab.path("third"))
+    rows = lab.export(c).records
+    order = [(r["run_id"], r["step"]) for r in rows]
+    assert order == [(r["run_id"], r["step"]) for r in expected] == [("first", 1), ("third", 2), ("third", 3)]
+    lab.delete(a, 2)
+    with pytest.raises(Withheld, match="gap"):
+        lab.export(c)
+    print("limits=3,1 selected=first:1,third:2,third:3 ancestor_gap=withheld")
+
+
+def test_usage(lab):
+    stream = lab.publish("tokens", [1, 1])
+    ids = lab.export(stream).ids
+    receipts = {ids[0]: {"input": 0, "output": 5}}
+    api = History(lab.study.service, "study", usage=lambda db, key: receipts.get(key))
+
+    def sample():
+        return api.export(lab.reader, stream, requested=("input", "output"))
+
+    for receipt in (None, {"input": 4}, {"input": 4, "output": -1}):
+        receipts[ids[1]] = receipt
+        with pytest.raises(Withheld, match="usage"):
+            sample()
+    receipts[ids[1]] = {"input": 4, "output": 2}
+    assert sample().usage == receipts
+    print("missing=withheld partial=withheld invalid=withheld receipts=2 zero=preserved")
+
+
+def test_audit(lab):
+    stream = lab.publish("late", [1], seal=False)
+    with lab.store.transaction() as db:
+        db.execute("UPDATE task_leases SET expires_at=0 WHERE attempt=%s", (stream.attempt,))
+    assert lab.view(stream).ack == 3
+    with pytest.raises(Withheld, match="accepted"):
+        lab.export(stream)
+    with pytest.raises(Forbidden):
+        lab.api.read(lab.worker, stream)
+    with pytest.raises(Forbidden):
+        lab.api.put(lab.study.tokens["B"], stream, lab.view(stream).manifest)
+    with pytest.raises(Forbidden):
+        lab.api.read(lab.reader, replace(stream, run="other"))
+    print("unsealed=audit-only wrong_role=denied other_worker=denied wrong_run=denied")
