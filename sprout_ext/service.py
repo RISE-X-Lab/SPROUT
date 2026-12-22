@@ -121,6 +121,24 @@ class Service:
         fingerprint = _digest(token)
         if revoke:
             db.execute("SELECT 1 FROM sessions WHERE token_hash = %s FOR UPDATE", (fingerprint,))
+        return self._authenticate_hash(db, fingerprint)
+
+    def _session_current(self, db: Connection, principal: Principal, epoch: int) -> bool:
+        """Verify a persisted proof against the same enrollment as bearer authentication."""
+        row = db.execute(
+            """SELECT token_hash FROM sessions WHERE subject=%s AND role=%s
+               AND experiment=%s AND epoch=%s FOR SHARE""",
+            (principal.subject, principal.role, principal.experiment, epoch),
+        ).fetchone()
+        if not row or row[0] is None:
+            return False
+        try:
+            session = self._authenticate_hash(db, row[0])
+        except Unauthorized:
+            return False
+        return session.principal == principal and session.epoch == epoch
+
+    def _authenticate_hash(self, db: Connection, fingerprint: bytes) -> Session:
         row = db.execute(
             """
             SELECT subject, role, experiment, epoch, expires_at, verifier
@@ -133,7 +151,11 @@ class Service:
         subject, role, experiment, epoch, expiry, verifier = row
         identity = Principal(subject, role, experiment)
         key = self._keys.get(identity)
-        if key is None or not hmac.compare_digest(verifier, hmac.digest(key, fingerprint, "sha256")):
+        if (
+            key is None
+            or verifier is None
+            or not hmac.compare_digest(verifier, hmac.digest(key, fingerprint, "sha256"))
+        ):
             raise Unauthorized
         return Session(identity, epoch, expiry)
 
