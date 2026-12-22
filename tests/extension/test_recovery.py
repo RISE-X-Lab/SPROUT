@@ -316,7 +316,7 @@ async def _use(parents, token, branch, version, local):
         return target.step
 
 
-@pytest.mark.parametrize("mode", ["same", "rotated", "removed", "verifier"])
+@pytest.mark.parametrize("mode", ["same", "rotated", "removed", "verifier", "missing_verifier"])
 def test_restart(case, socket_dir, mode):
     from contextlib import closing
 
@@ -330,11 +330,11 @@ def test_restart(case, socket_dir, mode):
         keys[c.worker] = secrets.token_urlsafe(32)
     elif mode == "removed":
         del keys[c.worker]
-    elif mode == "verifier":
+    elif mode in ("verifier", "missing_verifier"):
         with c.store.transaction() as db:
             db.execute(
                 "UPDATE sessions SET verifier=%s WHERE role='worker' AND subject=%s",
-                (b"changed", c.worker.subject),
+                (b"changed" if mode == "verifier" else None, c.worker.subject),
             )
     c.store.close()
     with closing(Store(socket_dir)) as reopened:
@@ -368,7 +368,7 @@ def _write_bundle(c, data):
         db.execute("UPDATE input_bundles SET payload=%s WHERE digest=%s", (data, c.bundle.digest))
 
 
-@pytest.mark.parametrize("mode", ["stored", "local"])
+@pytest.mark.parametrize("mode", ["stored", "local", "missing"])
 def test_repair(case, mode):
     c = case
     assert c.proof(c.token)
@@ -376,6 +376,11 @@ def test_repair(case, mode):
     original = file.read_bytes()
     if mode == "stored":
         _write_bundle(c, b"!" + c.bundle.payload[1:])
+    elif mode == "missing":
+        with c.store.transaction() as db:
+            db.execute(
+                "UPDATE submitted_tasks SET experiment=%s WHERE task_id=%s", (uuid4().hex, c.root.task_id)
+            )
     else:
         file.write_bytes(b"changed")
     for _ in range(2):
@@ -384,6 +389,11 @@ def test_repair(case, mode):
     state = c.status()
     if mode == "stored":
         _write_bundle(c, c.bundle.payload)
+    elif mode == "missing":
+        with c.store.transaction() as db:
+            db.execute(
+                "UPDATE submitted_tasks SET experiment=%s WHERE task_id=%s", (c.experiment, c.root.task_id)
+            )
     else:
         file.write_bytes(original)
     try:

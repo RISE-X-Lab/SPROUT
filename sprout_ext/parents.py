@@ -394,27 +394,23 @@ class Parents:
         parent = Parent(**proof)
         if parent.installation != self.worker.subject:
             raise Forbidden
-        if (parent.store_id, parent.filesystem) != (self.store_id, self.filesystem):
-            raise Rejected("enrollment mismatch")
         if lost:
             return parent, Status("needs_choice", version)
         if epoch is not None:
-            live = db.execute(
-                """SELECT expires_at FROM sessions WHERE subject=%s AND role='worker'
-                AND experiment=%s AND epoch=%s AND token_hash IS NOT NULL FOR SHARE""",
-                (parent.installation, self.worker.experiment, epoch),
-            ).fetchone()
-            if live and live[0] > self.service._now(db):
+            if self._same_store(parent) and self.service._session_current(db, self.worker, epoch):
                 return parent, Status("released", version)
             self._invalidate(db, branch, version)
             version += 1
         return parent, Status("waiting_for_parent", version)
 
+    def _same_store(self, parent: Parent) -> bool:
+        return (parent.store_id, parent.filesystem) == (self.store_id, self.filesystem)
+
     @staticmethod
     def _invalidate(db: Connection, branch: str, version: int) -> None:
         db.execute(
             """UPDATE parent_branches SET version=version+1,proof_epoch=NULL
-             WHERE id=%s AND version=%s AND NOT needs_choice""",
+             WHERE id=%s AND version=%s AND proof_epoch IS NOT NULL AND NOT needs_choice""",
             (branch, version),
         )
 
@@ -426,7 +422,9 @@ class Parents:
     def confirm_loss(self, token: str, branch: str, version: int) -> bool:
         """The submitter confirms deletion or permanent loss. Absence alone cannot do this."""
         with self.service.authorized(token, role="submitter", experiment=self.worker.experiment) as (db, _):
-            self._load(db, branch)
+            parent, _ = self._load(db, branch)
+            if not self._same_store(parent):
+                raise Rejected("enrollment mismatch")
             return (
                 db.execute(
                     """UPDATE parent_branches SET needs_choice=TRUE,proof_epoch=NULL,version=version+1
@@ -436,37 +434,67 @@ class Parents:
                 == 1
             )
 
+    def _bundle(self, db: Connection, parent: Parent) -> Bundle:
+        try:
+            bundle = read_input(db, self.worker.experiment, parent.task)
+        except ValueError as exc:
+            raise Rejected("stored bundle digest mismatch") from exc
+        except KeyError as exc:
+            raise Rejected("missing stored task") from exc
+        if (
+            bundle.digest != parent.bundle
+            or bundle.manifest["source"]["tree_digest"] != parent.source
+            or bundle.manifest["execution"]["tree_digest"] != parent.execution
+        ):
+            raise Rejected("task digests")
+        return bundle
+
+    @contextmanager
+    def _matching(
+        self, token: str, branch: str, required: Status
+    ) -> Iterator[tuple[Connection, Session, Parent, Bundle | None]]:
+        """Commit invalidation before surfacing a stored-input refusal."""
+        failure = None
+        with self._worker(token) as (db, session):
+            parent, status = self._load(db, branch)
+            bundle = None
+            try:
+                if not self._same_store(parent):
+                    raise Rejected("enrollment mismatch")
+                if status == required:
+                    bundle = self._bundle(db, parent)
+            except Rejected as exc:
+                if status == required and status.state == "released":
+                    self._invalidate(db, branch, status.version)
+                failure = exc
+            else:
+                yield db, session, parent, bundle
+        if failure:
+            raise failure
+
     @asynccontextmanager
     async def _checked(
         self, token: str, branch: str, version: int, local: Local, *, release: bool
     ) -> AsyncIterator[Target | None]:
         required = Status("waiting_for_parent" if release else "released", version)
-        with self._worker(token) as (db, session):
-            parent, status = self._load(db, branch)
-            bundle = read_input(db, self.worker.experiment, parent.task)
-        if status != required:
+        with self._matching(token, branch, required) as (_, session, parent, bundle):
+            trial = local.root / parent.trial
+        if bundle is None:
             yield None
             return
         with ExitStack() as stack:
-            trial = local.root / parent.trial
             try:
                 stack.enter_context(local.pin())
-                if (
-                    bundle.digest != parent.bundle
-                    or bundle.manifest["source"]["tree_digest"] != parent.source
-                    or bundle.manifest["execution"]["tree_digest"] != parent.execution
-                ):
-                    raise Rejected("task digests")
                 await _inspect(local, bundle, trial, parent.step, parent, self.store_id, self.filesystem)
             except (Rejected, OSError):
                 if not release:
                     with self._worker(token) as (db, _):
                         self._invalidate(db, branch, version)
                 raise
-            with self._worker(token) as (db, current):
+            with self._matching(token, branch, required) as (db, current, observed, checked):
                 if current != session:
                     raise Unauthorized
-                same = self._load(db, branch) == (parent, required)
+                same = observed == parent and checked is not None
                 if same and release:
                     same = (
                         db.execute(
