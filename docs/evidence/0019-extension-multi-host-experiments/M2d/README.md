@@ -1,62 +1,75 @@
-# UC-5 / C7 · Meter managed Chat Completions
+# UC-5 / C7 · Managed Chat Completions
 
 ## What Changed
 
-A researcher can run a managed gateway through the Run Store's authenticated `POST /v1/chat/completions` route. The ledger checks each bounded forward before spending. Two forwards in one step get separate call IDs. Local replies cost zero.
+A researcher can route a managed trial through the Run Store's authenticated `POST /v1/chat/completions` endpoint. Each actual forward has its own committed reservation. A local answer costs zero. Two forwards at the same step have distinct IDs.
 
-The [reviewed version](https://github.com/RISE-X-Lab/SPROUT/commit/0c38c9cfe359ae77980f03e4f511bdf9330e63c6) checked the lease inside the reservation transaction. A slow commit could consume the remaining lease and still send a request. The Run Store now checks the session, lease, admission and route again in the HTTPX request hook before transport handoff.
+Previously a trial could finish while the ownership check was returning. The meter would still send and confirm a charge. Now the meter checks the open reservation first, then holds the task and lease records until the HTTPX transport accepts the request. A finish or replacement that wins first leaves an `unsent` ID and no charge. A valid renewal can proceed.
 
-With half a second left and a one-second commit delay, the scripted upstream receives zero calls. The meter keeps the ID with an `unsent` receipt and releases 0.20. A timeout after handoff still leaves that call pending. A repeated usage report never sends another request.
-
-This Python integration uses a real gateway, private PostgreSQL and a scripted upstream on one machine. It does not enable paid trials or training. M2f owns fencing and retry policy. M2g owns live recovery.
+The scripted provider reports 0.07 for one accepted request. The meter releases the ownership locks before waiting for the reply. A timeout stays pending for reconciliation. The tests use a real gateway, private PostgreSQL and scripted upstream on one machine. They do not run a paid trial, train a model, or implement M2f retry policy and M2g live recovery.
 
 [ADR-0019](https://github.com/RISE-X-Lab/SPROUT/blob/ce94923a13d2a3ab7b954e7ea94cbef83634ee90/docs/decisions/0019-extension-multi-host-experiments.md) · [ADR-0021](https://github.com/RISE-X-Lab/SPROUT/blob/69d68afec170bdcacbb2e8887b12443c02b37418/docs/decisions/0021-async-rl-sampling.md) · [ADR-0023](https://github.com/RISE-X-Lab/SPROUT/blob/e9f3725277834cfe821daa281c03494eafd279c0/docs/decisions/0023-one-machine-validation.md)
 
-![Immediate and deferred delays leave different balances](context.svg)
+![Renewal and two stale owners at the same return point](context.svg)
 
 ## Invariants
 
-1. Issue a new attempt credential on resume. Check its verifier and the worker's live lease during reservation.
-2. Keep the provider key in the Run Store. Only the host gateway receives the attempt credential. The sandbox receives a slot token.
-3. Commit one call ID per forward. Convert the first hold once. Include every priced dimension in the bound.
-4. Start the Run Store monotonic timer before the fresh database check. Reject if the elapsed time consumes the remaining server lease or session.
-5. Release only that call on a pre-transport veto. After handoff keep ambiguous exposure pending. Follow no redirects and never resend a failed POST.
-6. Use the original attempt and call ID for late reports. Count a direct charge or disjoint usage once. Ignore cumulative and inherited totals.
+1. Give the sandbox only its slot token. Rotate the host gateway credential on resume. Keep provider keys on the service.
+2. Convert the first hold once and reserve each bounded call at frozen rates. Check all tariff dimensions.
+3. Recheck the current session, lease, route and admission after reservation. Use server time and a conservative monotonic deadline.
+4. Order handoff against finish, renewal and generation changes. Do not wait for a provider response with the locks held.
+5. Release a vetoed reservation only on a known non-send. Keep uncertain exposure pending. Never follow redirects or blindly resend.
+6. Settle one charge or disjoint usage per call. Ignore duplicate reports, inherited totals and cumulative events.
 
-![Reservation, timeout, reconciliation and future training](flow.svg)
+![Database locks through transport entry and the separate response phase](flow.svg)
 
 ## Quick Demo
 
-Run from the repository root on unprivileged Linux with Python 3.12, `.[harbor,dev]`, `sprout_ext/requirements.txt` and PostgreSQL 16 tools on `PATH`. No provider credentials are needed. Each command uses a new private database, `tests/fixtures/harbor/shell-task` and a synthetic 1.00 USD limit. Input `abcd` and eight maximum output units reserve 0.20.
+Run from the repository root with Python 3.12, `.[harbor,dev]`, `sprout_ext/requirements.txt` and PostgreSQL 16 tools on `PATH`. Use unprivileged Linux without provider credentials. Each command creates an isolated database and submits `tests/fixtures/harbor/shell-task`. The input `abcd` and eight maximum output units reserve 0.20 on a 1.00 USD limit.
 
 ```bash
-python3 -m pytest -q -s tests/extension/test_accounting.py::test_meter_gateway
-python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_commit_expiry[immediate]'
-python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_commit_expiry[deferred]'
-python3 -m pytest -q -s tests/extension/test_accounting.py::test_meter_preserve_pending
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_return[renew]'
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_return[finish]'
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_return[generation]'
+python3 -m pytest -q -s 'tests/extension/test_accounting.py::test_meter_handoff_lock[finish]'
 ```
 
 ```text
-confirmed=0 pending=0.300 available=0.700 frozen=False
-attempt=A call=810c4ee85b624cbeaab28ed898259db6 reserved=0.200
-attempt=A call=4c4e732e38aa4725a18ef8f4cb4203da reserved=0.200
-confirmed=0.170 pending=0 available=0.830 frozen=False
-step=1 local=1 forwards=2 sources=provider,usage charges=0.07+0.10  <-- new: two real forwards in one scripted step
+renew committed before handoff, sends=0 pending=0.20
+attempt=A call=540748328d4c4fe0a16c7a132af60cee reserved=0.200
+confirmed=0.07 pending=0 available=0.93 frozen=False  <-- new: valid renewal permits one send
 
-status=403 sends=0 confirmed=0 pending=0.300  <-- new: rollback preserves the initial hold
-
+finish committed before handoff, sends=0 pending=0.20
 status=403 sends=0 confirmed=0 pending=0
-call=66377e4578a14cbf910ea5eac4d050ad unsent released=0.200 available=1  <-- new: expiry at commit prevents dispatch
+call=4b98c77d588f43a2a82ba51016373c16 unsent released=0.200 available=1  <-- new: finish wins before dispatch
 
-attempt=A call=3692c9a92de141e4b9c9e7d87d322557 reserved=0.200
-confirmed=0 pending=0.200 available=0.800 frozen=False
-confirmed=0 pending=0.200 available=0.800 frozen=False
-one timeout pending, next reservation released, unsent ID refuses settlement  <-- new: the earlier timeout remains pending
+generation committed before handoff, sends=0 pending=0.20
+status=403 sends=0 confirmed=0 pending=0
+call=8224210e9b7f4c3b8adcc2cb397c4ce7 unsent released=0.200 available=1  <-- new: stale generation refused
+
+finish blocked=True observed_ms=4.9 release_to_writer_ms=2.7 response_still_held_ms=250  <-- new: writer finishes before the response
+attempt=A call=2713a05c623f41dca957208772584d3d reserved=0.200
+ownership_window_ms=6.4 includes forced handoff pause
+confirmed=0.07 pending=0 available=0.93 frozen=False
 ```
 
-All four commands passed individually and exited 0. The `<-- new:` notes are annotations. Pytest markers and timings are omitted. A denotes the test attempt. Call IDs change on rerun. USD denotes US dollars.
+Each command passed once and exited 0. The `<-- new:` notes are annotations. Pytest markers and timings are omitted. A denotes one test attempt. IDs and elapsed milliseconds vary. All USD amounts are synthetic.
 
-![Request fields and exact disjoint charges](input.svg)
+![Bounded request and exact charge inputs](input.svg)
+
+## Handoff timing
+
+The Run Store checks the committed call in one short transaction. The next transaction validates the latest ownership under the session and task locks. It also locks the matching `task_leases` row with `FOR SHARE` so even a direct generation update must wait. The local route lock protects credential membership through acceptance.
+
+A dedicated thread sends one prepared HTTPX request. Its transport adapter checks the monotonic deadline and signals acceptance immediately before calling the downstream transport. The owner exits the transaction on that signal or a failed start. It awaits the response outside the transaction. This boundary orders admission, without promising network delivery or recall of an accepted request.
+
+Cases 38–40 deliberately pause the adapter. Another connection observes a blocked writer in PostgreSQL. The test resumes acceptance, waits for the writer to finish, then holds the reply another 250 ms. These measurements include the forced pause and are not latency targets.
+
+| Writer | Ownership context (ms) | Resume to observed writer completion (ms) | Reply still withheld (ms) |
+| --- | ---: | ---: | ---: |
+| Finish | 6.4 | 2.7 | 250 |
+| Renew | 7.3 | 3.9 | 250 |
+| Generation change | 7.3 | 2.2 | 250 |
 
 ## Integration
 
@@ -80,7 +93,7 @@ The example names the caller's host launcher. Enter the context again on resume.
 
 The scripted provider accepts one nonstreaming text choice. Its input count is specific to the script. Do not apply character counts to live models. The meter sends `X-Client-Request-Id` and records `X-Request-Id` when available. The script reports `usage.cost_usd` or a complete `usage.billable_units` map. A zero estimate alone cannot clear pending exposure. Providers with other units need an agreed mapping and enforceable limits before use.
 
-The hook samples the lease using PostgreSQL time. It subtracts all elapsed time since the local start of that check, including the database round trip. The database transaction ends before provider I/O. The check covers the decision to hand off the request. It cannot recall a send or guarantee arrival before expiry.
+After sampling the server lease lifetime, the meter counts elapsed time from before the final check. If the deadline passes before transport acceptance, the request expires. The Run Store never infers authority from a worker clock.
 
 A pre-send veto keeps the original reserved amount for audit and clears the pending amount under the account lock. The call no longer counts as a forward. If the store cannot record the release, the reservation stays pending for reconciliation.
 
@@ -112,10 +125,15 @@ For a delayed trusted receipt use `leases.book.settle(attempt, call_id, receipt)
 
 [31 Account lock](verification.md#31-account-lock) · [32 No meter](verification.md#32-no-meter) · [33 Delayed check return](verification.md#33-delayed-check-return)
 
-[34 Keep previous timeout](verification.md#34-keep-previous-timeout)
+[34 Keep previous timeout](verification.md#34-keep-previous-timeout) · [35 Renew during return](verification.md#35-renew-during-return) · [36 Finish during return](verification.md#36-finish-during-return)
+
+[37 Replace during return](verification.md#37-replace-during-return) · [38 Finish at handoff](verification.md#38-finish-at-handoff) · [39 Renew at handoff](verification.md#39-renew-at-handoff)
+
+[40 Generation at handoff](verification.md#40-generation-at-handoff) · [41 Uncertain handoff](verification.md#41-uncertain-handoff) · [42 Extended deadline](verification.md#42-extended-deadline)
 
 ## Progress
 
-- [x] Run the 21 original scenarios and 13 additional checks independently.
-- [x] Reproduce the review failure and verify zero sends and zero charges after the fix.
+- [x] Reproduce the delayed return with the original script and verify the three outcomes after the fix.
+- [x] Measure lock contention and verify that a slow reply does not block lease operations.
+- [x] Run 42 independent scenarios, including the original 34 controls.
 - [ ] Live recovery and retry policy remain in M2g and M2f.

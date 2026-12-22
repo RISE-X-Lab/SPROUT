@@ -2,129 +2,101 @@
 
 ## Local results
 
-The [reviewed version](https://github.com/RISE-X-Lab/SPROUT/commit/0c38c9cfe359ae77980f03e4f511bdf9330e63c6) passed the first 21 scripted cases. The [review reproducer](https://github.com/RISE-X-Lab/SPROUT/pull/38#issuecomment-7946789324) exposed a lease that expired during commit. At the corrected revision the same script reports 403, zero sends and zero charges. All seven additional review probes passed, including an interrupted provider call followed by a database restart.
-
-[All 34 cases](verification.md#reproduce) passed independently. The accounting suite initially stopped with shell exit 143 before a pytest summary. The cause is unknown. The table counts the complete rerun only.
+The [reviewed build](https://github.com/RISE-X-Lab/SPROUT/commit/1ec920d6d3a4dd65834c8358da12c828215a8c6c) allowed two stale sends. The [review script](https://github.com/RISE-X-Lab/SPROUT/pull/38#issuecomment-7947793721) now records zero sends after finish or replacement and one after renewal. All [42 independent scenarios](verification.md#reproduce) passed. Thirty additional review checks passed, including three independent observations per transition and the earlier commit delay controls.
 
 | Command | Passed | Failed | Errors | Skipped | Exit |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `python3 -m pytest -q -rA tests/extension/test_accounting.py` | 71 | 0 | 0 | 0 | 0 |
+| `python3 -m pytest -q -rA tests/extension/test_accounting.py` | 79 | 0 | 0 | 0 | 0 |
 | `./gate/run.sh` | 7 | 0 | 0 | 0 | 0 |
 | `python3 ops/contracts/ci_check.py --slot harbor` | 100 | 0 | 0 | 0 | 0 |
 
-## Review reproducer
+## Red and green
 
-In a separate workspace, use the [manual setup](verification.md#reproduce) and run a copy of the review script from the repository root. The trigger delays commit by one second on a lease with 0.5 seconds left. The script checks the database again at the scripted endpoint. The empty observation list on the fixed version means the endpoint never ran.
+Use the [manual setup](verification.md#reproduce) at the linked revisions. The original review interposes a delay after the first transaction following reservation. On the old version that transaction was the final ownership check. The corrected version checks the committed call there. It validates ownership under locks after the delayed return and holds them until transport acceptance.
 
-Reviewed build `0c38c9c`, traceback omitted
+The [first test commit](https://github.com/RISE-X-Lab/SPROUT/commit/f35b11e12836c39df3f608e3e407cd739efb0c69) kept the old implementation. The excerpt omits tracebacks.
 
 ```text
-bash ../fix/reproduce.sh
-attempt=A call=8002d23bbc904b8eb08e86a32d0007b8 reserved=0.200
-status 200 sends 1 expired, pending [(True, Decimal('0.200'))] confirmed 0.07
-1 failed in 1.96s
+python3 -m pytest -qs tests/extension/test_accounting.py -k test_meter_return --tb=short
+renew committed before handoff, sends=0 pending=0.20
+attempt=A call=f49f4e8c574140f99e63edc3dd479702 reserved=0.200
+confirmed=0.07 pending=0 available=0.93 frozen=False
+.finish committed before handoff, sends=0 pending=0.20
+attempt=A call=84f2c4ce64154969b610256ca7f9f455 reserved=0.200
+status=200 sends=1 confirmed=0.07 pending=0
+Fgeneration committed before handoff, sends=0 pending=0.20
+attempt=A call=8c53695c6bda490ba5ad2020aa73437f reserved=0.200
+status=200 sends=1 confirmed=0.07 pending=0
+2 failed, 1 passed, 71 deselected in 2.52s
 exit=1
 ```
 
-Corrected code `0304f34`
+The [additional tests](https://github.com/RISE-X-Lab/SPROUT/commit/32b18dbd811dbd5d45984196c6e8492e5cb027ca) exercise writer contention, an interrupted send and a renewed deadline. During development a preliminary deadline survived a valid renewal and caused a 403. The [correction](https://github.com/RISE-X-Lab/SPROUT/commit/1e690b8389a5bca2689f52e6236a0f26d313800d) uses the current server grant. Cases [35](verification.md#35-renew-during-return), [36](verification.md#36-finish-during-return) and [37](verification.md#37-replace-during-return) show the separate runs.
 
 ```text
-bash ../fix/reproduce.sh
+python3 -m pytest -qs --tb=short tests/extension/test_accounting.py -k 'meter_return or handoff_lock or renewed_deadline or uncertain_handoff or meter_deadline'
+9 passed, 70 deselected in 10.08s
+exit=0
+```
+
+## Independent reproduction
+
+Run the shell block from the linked review in a disposable copy at the repository root. The following excerpts omit tracebacks, pytest dots on separate lines and generated IDs. The scripts run without any provider network.
+
+Reviewed build `1ec920d`
+
+```text
+bash ../r2/repro_r2.sh
+renew 200 sent 1 confirmed 0.07 pending 0
+finish 200 sent 1 confirmed 0.07 pending 0
+generation 200 sent 1 confirmed 0.07 pending 0
+2 failed, 1 passed in 2.46s
+exit=1
+```
+
+Corrected code `1e690b8`
+
+```text
+bash ../r2/repro_r2.sh
+renew 200 sent 1 confirmed 0.07 pending 0
+.finish 403 sent 0 confirmed 0 pending 0
+.generation 403 sent 0 confirmed 0 pending 0
+3 passed in 2.75s
+exit=0
+```
+
+## Lock scope
+
+The [finish](verification.md#38-finish-at-handoff), [renewal](verification.md#39-renew-at-handoff) and [replacement](verification.md#40-generation-at-handoff) tests force contention. The verification interval starts before the final ownership transaction and ends after it returns. It includes the intentional pause while another connection observes the waiting writer. These are upper bounds on lock duration in those runs.
+
+The intervals were 6.4, 7.3 and 7.3 ms respectively. The writers completed within 2.7, 3.9 and 2.2 ms of resuming the handoff. The script withheld the reply for at least another 250 ms. An [interrupted transport](verification.md#41-uncertain-handoff) left 0.20 pending.
+
+## Earlier controls on the corrected code
+
+The [first review](https://github.com/RISE-X-Lab/SPROUT/pull/38#issuecomment-7946789324) used a deferred constraint trigger. The same script still blocks the forward on the corrected code.
+
+```text
+bash ../r2/reproduce.sh
 status 403 sends 0 expired, pending [] confirmed 0
 .
-1 passed in 1.94s
+1 passed in 2.01s
 exit=0
 ```
 
-## Lease and credential changes
-
-The [test commit](https://github.com/RISE-X-Lab/SPROUT/commit/489d32b78fbb8e070ef104bde70476082c746c16) covers immediate and deferred triggers, changes after commit, delays in sizing and locking, route absence and a delayed verification return. The [implementation](https://github.com/RISE-X-Lab/SPROUT/commit/3a8f9677e62e8209a84f83900e5a4d1621c3df78) uses the service's existing ownership check and compares elapsed monotonic time with the remaining server lifetime. These excerpts show the immediate and deferred controls and the summary.
+The additional review scripts used fresh private clusters. The excerpts show expiry with and without an existing timeout and the read-only release control.
 
 ```text
-python3 -m pytest -qs tests/extension/test_accounting.py -k 'meter_commit_expiry or meter_after_commit or meter_lease_wait or meter_unmounted or meter_deadline' --tb=short
-status=403 sends=0 confirmed=0 pending=0.300
-.attempt=A call=8449815626ea495fbac203db632cd98b reserved=0.200
-status=200 sends=1 confirmed=0.07 pending=0
-8 failed, 4 passed, 58 deselected in 13.69s
-exit=1
-```
-
-```text
-python3 -m pytest -qs tests/extension/test_accounting.py -k 'meter_commit_expiry or meter_after_commit or meter_lease_wait or meter_unmounted or meter_deadline' --tb=short
-status=403 sends=0 confirmed=0 pending=0.300
-.status=403 sends=0 confirmed=0 pending=0
-call=24faeef42cf2484c92f18820f2afc05e unsent released=0.200 available=1
-12 passed, 58 deselected in 13.57s
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:src python3 -m pytest -q -s -p no:cacheprovider --tb=short ../r2/test_{timing_new,extra,observe,previous}.py
+four crossed expiry [403, 403, 403, 403] previous timeout False additional sends 0
+four crossed expiry [403, 403, 403, 403] previous timeout True additional sends 0
+read-only release 503, private retry twice, earlier timeout unchanged
+30 passed in 39.24s
 exit=0
 ```
 
-## Two calls with different outcomes
-
-The [additional regression](https://github.com/RISE-X-Lab/SPROUT/commit/18b8b2afb650e16fcaaf52a1ac85133cb54b7040) checks an explicit admission denial after an earlier timeout. The second ID initially lacked an unsent receipt. The [fix](https://github.com/RISE-X-Lab/SPROUT/commit/0304f34f32f2daea16d90ecdeb1725eaa0a9ee4e) retires that ID while keeping the first exposure pending. See [case 34](verification.md#34-keep-previous-timeout) for an independent run.
-
 ```text
-python3 -m pytest -qs tests/extension/test_accounting.py::test_meter_preserve_pending --tb=short
-E   AttributeError: 'NoneType' object has no attribute 'source'
-1 failed in 0.99s
-exit=1
-```
-
-```text
-python3 -m pytest -qs tests/extension/test_accounting.py::test_meter_preserve_pending --tb=short
-attempt=A call=aa48b29e6d1c44af9f4a9cdb2e1c1697 reserved=0.200
-confirmed=0 pending=0.200 available=0.800 frozen=False
-confirmed=0 pending=0.200 available=0.800 frozen=False
-one timeout pending, next reservation released, unsent ID refuses settlement
-.
-1 passed in 0.90s
-exit=0
-```
-
-## Historical comparison
-
-The following records describe the original 21 scenarios before the lease correction. Their timings refer only to the linked revisions.
-### First route
-
-Use the [manual setup](verification.md#reproduce) at each linked commit. These are excerpts from separate runs. The first red result was a missing implementation during setup. No behavioral assertion ran at that revision.
-
-[Tests first](https://github.com/RISE-X-Lab/SPROUT/commit/facdad464c9950f6344cc5b0d85d0ce901f428fd)
-
-```text
-python3 -m pytest -qs tests/extension/test_accounting.py -k test_meter --tb=short
-E   ModuleNotFoundError: No module named 'sprout_ext.meter'
-37 deselected, 17 errors in 12.85s
-exit=1
-```
-
-[First implementation](https://github.com/RISE-X-Lab/SPROUT/commit/65eb6a6afe76a6ede8da991b4b23859eef7ef943)
-
-```text
-python3 -m pytest -qs tests/extension/test_accounting.py -k test_meter --tb=short
-17 passed, 37 deselected in 13.62s
-exit=0
-```
-
-### Two additional regressions
-
-[Guard tests](https://github.com/RISE-X-Lab/SPROUT/commit/a7d30a14030140bf14451690a86b59acf4f1f15e) closed a credential while sizing a request and made the provider echo its credential in a successful reply. Both responses were 200. The concurrency and tariff controls passed.
-
-```text
-python3 -m pytest -qs tests/extension/test_accounting.py -k 'closed_during_bounds or meter_parallel or meter_dimensions or meter_provider_echo' --tb=short
-E   assert (200 == 401)
-E   assert (200 == 502)
-2 failed, 2 passed, 54 deselected in 3.29s
-exit=1
-```
-
-[Original guard implementation](https://github.com/RISE-X-Lab/SPROUT/commit/96fc54ae8e4b2f5082901c516c8b4b5321e46b4d) rechecks the active grant and withholds the echoed response while retaining its charge. See [closed route](verification.md#18-closed-route) and [provider echo](verification.md#21-provider-echo).
-
-```text
-python3 -m pytest -qs tests/extension/test_accounting.py -k test_meter --tb=short
-21 passed, 37 deselected in 16.69s
-exit=0
-
 python3 -m pytest -q -rA tests/extension/test_accounting.py
-58 passed in 45.34s
+79 passed in 86.09s (0:01:26)
 exit=0
 
 python3 ops/contracts/ci_check.py --slot harbor

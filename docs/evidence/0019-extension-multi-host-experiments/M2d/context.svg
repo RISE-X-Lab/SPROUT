@@ -1,27 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="555" viewBox="0 0 920 555" role="img"><title>When does the lease expire?</title><desc>Cases 22 and 23    /    0.5 seconds left on the lease    •    1 second of database delay</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="555" viewBox="0 0 920 555" role="img"><title>Which change wins before dispatch?</title><desc>Cases 35–37    /    One trial, 0.20 already reserved, no requests at the pause point</desc>
 <rect x="0" y="0" width="920" height="555" fill="#f1f5fa" rx="12"/>
 <text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-5     •     M2d                                        LOCAL EVIDENCE     /     01</text>
-<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">When does the lease expire?</text>
-<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Cases 22 and 23    /    0.5 seconds left on the lease    •    1 second of database delay</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">Which change wins before dispatch?</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Cases 35–37    /    One trial, 0.20 already reserved, no requests at the pause point</text>
 <rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
-<rect x="32" y="142" width="6" height="84" fill="#08665e" rx="3"/>
-<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Before commit</text>
-<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Immediate trigger    →    reservation rolls back</text>
-<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The 0.30 initial hold remains. No call ID commits.</text>
+<rect x="32" y="142" width="6" height="84" fill="#435874" rx="3"/>
+<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">Return paused</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Another connection changes ownership</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The meter must use the latest state after the pause.</text>
 <rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
-<rect x="32" y="238" width="6" height="84" fill="#a64516" rx="3"/>
-<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">During commit</text>
-<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Deferred trigger    →    0.20 commits</text>
-<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The lease has expired by the time the reservation returns.</text>
+<rect x="32" y="238" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Renew</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">HTTP 200    •    one request    •    0.07 confirmed</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The renewed lease is live. Available funds reach 0.93.</text>
 <rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
-<rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
-<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Before transport</text>
-<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Check the lease again    →    HTTP 403</text>
-<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Keep the ID as unsent and release the 0.20 reservation.</text>
+<rect x="32" y="334" width="6" height="84" fill="#a64516" rx="3"/>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">Finish</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">HTTP 403    •    zero sends    •    zero cost</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The sealed trial retains an unsent ID. Available funds reach 1.</text>
 <rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
-<rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
-<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Result</text>
-<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">0 sends    •    0 confirmed    •    1.00 available</text>
-<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The reviewed version sent once and confirmed 0.07.</text>
-<text x="34" y="539" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">One machine, private PostgreSQL, scripted provider. All amounts are synthetic USD.</text>
+<rect x="32" y="430" width="6" height="84" fill="#a64516" rx="3"/>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">New generation</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">HTTP 403    •    zero sends    •    zero cost</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The old generation cannot spend. The meter releases 0.20.</text>
+<text x="34" y="539" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Each row after the pause describes a separate run. The provider and USD amounts are scripted.</text>
 </svg>

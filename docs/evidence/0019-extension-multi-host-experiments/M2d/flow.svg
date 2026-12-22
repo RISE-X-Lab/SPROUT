@@ -1,33 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="662" viewBox="0 0 920 662" role="img"><title>From the lease to the trainer</title><desc>Cases 01, 23 and 34    /    The reservation commits before the final decision to send.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="662" viewBox="0 0 920 662" role="img"><title>From the lease to the trainer</title><desc>Cases 38–40    /    The writer completes while the scripted response remains on hold.</desc>
 <rect x="0" y="0" width="920" height="662" fill="#f1f5fa" rx="12"/>
 <text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-5     •     M2d                                        LOCAL EVIDENCE     /     02</text>
 <text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">From the lease to the trainer</text>
-<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Cases 01, 23 and 34    /    The reservation commits before the final decision to send.</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Cases 38–40    /    The writer completes while the scripted response remains on hold.</text>
 <rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="142" width="6" height="84" fill="#08665e" rx="3"/>
 <text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">1    PostgreSQL</text>
-<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Lease and hold    →    commit call ID</text>
-<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The provider can read its reservation before replying.</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Commit call ID and 0.20 reservation</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Read the open reservation. Recheck current ownership.</text>
 <path d="M 143 226 h 16 l -8 10 z" fill="#435874"/>
 <rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="238" width="6" height="84" fill="#08665e" rx="3"/>
-<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">2    Request hook</text>
-<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Check the session, lease and route again</text>
-<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Subtract elapsed time from the server’s remaining lease.</text>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">2    Locks held</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Task and lease    →    transport acceptance</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A competing writer waits. The adapter checks the deadline.</text>
+<path d="M 143 322 h 16 l -8 10 z" fill="#435874"/>
 <rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
-<rect x="32" y="334" width="6" height="84" fill="#a64516" rx="3"/>
-<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">3a   Veto</text>
-<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">No transport    →    release this unsent ID</text>
-<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">No open database transaction spans provider I/O.</text>
+<rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">3    Locks released</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">The competing writer completes</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Withhold the provider reply for another 250 milliseconds.</text>
 <rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
-<rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
-<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">3b   Handoff</text>
-<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Timeout    →    keep the first 0.20 pending</text>
-<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A later veto leaves that earlier exposure unchanged.</text>
+<rect x="32" y="430" width="6" height="84" fill="#a64516" rx="3"/>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">4    Settlement</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Book 0.07 once    •    0.93 available</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">An interrupted handoff stays pending in case 41.</text>
 <rect x="32" y="526" width="856" height="84" fill="#ffffff" rx="12"/>
 <rect x="32" y="526" width="6" height="84" fill="#435874" rx="3"/>
-<text x="55" y="561" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">4    Future work</text>
+<text x="55" y="561" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">5    Future work</text>
 <text x="302" y="560" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Choose result    →    deliver sample    →    train</text>
-<text x="302" y="588" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">No live recovery, retry policy or training runs in this slice.</text>
-<text x="34" y="642" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A veto and a provider handoff are alternative outcomes for a single forward.</text>
+<text x="302" y="588" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">No live recovery, retry policy or training runs here.</text>
+<text x="34" y="642" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The measured ownership context includes an injected pause. No lock is required for the reply.</text>
 </svg>
