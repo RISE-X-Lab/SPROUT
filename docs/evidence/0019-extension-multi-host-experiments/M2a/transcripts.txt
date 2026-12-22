@@ -1,0 +1,153 @@
+python3 -m pytest -q -s tests/extension/test_history.py::test_offline
+parent final 8 raw 4 stream 1d737bad9fce
+child final 7 raw 3 stream 3ca2ce3734a7
+parent step 1 seq 1 occurrence 1 http 200 local=central d2f3bedd3581
+parent step 2 seq 2 occurrence 1 http 503 local=central bcc1c3addf59
+parent step 2 seq 3 occurrence 2 http 200 local=central aa2005e8fd22
+child step 3 seq 2 occurrence 1 http 503 local=central 6bdff9c89cb7
+child step 3 seq 3 occurrence 2 http 200 local=central 7b3e9ab37636
+child step 4 seq 4 occurrence 1 http 200 local=central aa2005e8fd22
+source=removed replay=identical records=6 fields=12 equal=true
+.
+1 passed in 1.06s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_incremental
+partial_ack=1 lost_reply=2 resumed=3 pin=released raw=2 final=3 sha256=verified
+.
+1 passed in 1.02s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_gap[middle]'
+ack 1 missing ((2, 2),) readable=4 withheld=true repaired=2
+.
+1 passed in 1.04s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_gap[tail]'
+ack 4 missing ((5, 5),) readable=4 withheld=true repaired=2
+.
+1 passed in 0.97s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_replay
+parallel_replays=8 original=kept conflict=flagged sample=withheld
+.
+1 passed in 0.99s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_ancestor_limit
+limits=3,1 selected=first:1,third:2,third:3 ancestor_gap=withheld
+.
+1 passed in 1.02s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_usage
+missing=withheld partial=withheld invalid=withheld receipts=2 zero=preserved
+.
+1 passed in 0.97s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_audit
+unsealed=audit-only wrong_role=denied other_worker=denied wrong_run=denied
+.
+1 passed in 1.03s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_changed_prefix
+open_tail=withheld changed_prefix=quarantined pin=retained
+.
+1 passed in 1.04s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_incremental_io
+ack=1 appended=2 prefix_decodes=0 verified_end=3
+.
+1 passed in 1.00s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_terminal
+partial_close=rejected manifest_without_terminal=withheld pin=retained
+.
+1 passed in 1.00s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_manifest
+replay=unchanged count_mismatch=withheld hash_mismatch=withheld conflict=flagged
+.
+1 passed in 1.03s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_steps
+step_gap=withheld reversal=withheld empty=withheld
+.
+1 passed in 1.08s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_invalid_chunk
+bad_hash=denied wrong_sequence=denied multiline=denied missing_response=withheld corrupt=withheld
+.
+1 passed in 1.03s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_edge
+path=denied step=denied run=denied missing_accepted_parent=withheld
+.
+1 passed in 1.06s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_cycle
+self_edge=detected cycle=withheld
+.
+1 passed in 1.02s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_late_upload
+expired=archived events=2 winner=absent sample=withheld
+.
+1 passed in 0.98s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_unverified_end
+finished_without_status=withheld
+.
+1 passed in 1.02s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_out_of_order
+received=3,1,2 contiguous=0,1,3 gaps=1-2,2,none delivered_records=2
+.
+1 passed in 1.04s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_repair_from_pin[first]'
+reader_before 0 confirmed 0 sent [1, 2] returned 2 reader_after 2 pinned False
+.
+1 passed in 0.95s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_repair_from_pin[middle]'
+reader_before 1 confirmed 1 sent [2, 3, 4] returned 4 reader_after 4 pinned False
+.
+1 passed in 0.96s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_damage_during_sync[poll]'
+closed False returned 1 reader 1 pinned True
+live_retry=3 verified_close=3 pin=released
+.
+1 passed in 1.00s
+exit=0
+
+python3 -m pytest -q -s 'tests/extension/test_history.py::test_damage_during_sync[close]'
+closed True returned 1 reader 1 pinned True
+live_retry=3 verified_close=3 pin=released
+.
+1 passed in 1.02s
+exit=0
+
+python3 -m pytest -q -s tests/extension/test_history.py::test_repair_conflict
+stored_body_replayed=true original_digest=unchanged conflict=quarantined ack=0 pin=retained
+.
+1 passed in 0.98s
+exit=0
