@@ -971,3 +971,56 @@ def test_meter_preserve_pending(meter, monkeypatch):
         meter.s.book.settle(meter.lease.attempt, unsent.call_id, Receipt("provider", D(".07")))
     assert meter.s.check("0", ".20", ".80").calls[meter.lease.attempt] == 1
     print("one timeout pending, next reservation released, unsent ID refuses settlement")
+
+
+def _transition(meter, event):
+    s = meter.s
+    if event == "finish":
+        assert s.leases.finish(s.worker, meter.lease, "accepted") == meter.lease.attempt
+    elif event == "generation":
+        with s.store.transaction() as db:
+            db.execute("UPDATE task_leases SET generation=generation+1")
+    else:
+        assert s.leases.renew(s.worker, meter.lease, 1).sequence == 1
+
+
+@pytest.mark.parametrize("event", ["renew", "finish", "generation"])
+def test_meter_return(meter, monkeypatch, event):
+    from contextlib import contextmanager
+    from threading import Event
+
+    checked, resume = Event(), Event()
+    store = meter.s.store
+    reserve = FundedLeases.reserve
+    transaction = store.transaction
+
+    @contextmanager
+    def delay_return():
+        with transaction() as db:
+            yield db
+        monkeypatch.setattr(store, "transaction", transaction)
+        checked.set()
+        assert resume.wait(5)
+
+    def arm(*args):
+        assert reserve(*args)
+        monkeypatch.setattr(store, "transaction", delay_return)
+        return True
+
+    monkeypatch.setattr(FundedLeases, "reserve", arm)
+    meter.replies.append({"cost_usd": "0.07"})
+    with ThreadPoolExecutor(1) as pool:
+        send = pool.submit(meter.send)
+        try:
+            assert checked.wait(5)
+            _transition(meter, event)
+            assert not meter.calls and meter.s.book.balance().pending == D(".20")
+            print(event, "committed before handoff, sends=0 pending=0.20")
+        finally:
+            resume.set()
+        response = send.result(5)
+    if event == "renew":
+        assert response.status_code == 200 and len(meter.calls) == 1
+        meter.verify(".07", "0")
+    else:
+        _no_send(meter, response)
