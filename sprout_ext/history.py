@@ -266,10 +266,25 @@ class History:
             raise Forbidden
         return row
 
-    def progress(self, token: str, stream: Stream) -> View:
+    def confirmed(self, token: str, stream: Stream) -> list[str]:
+        """Return only hashes up to the first hole, never the stored journal bodies."""
+        with self.service.authorized(token, role="worker", experiment=self.experiment) as (db, session):
+            if self._owned(db, session.principal.subject, stream)[3]:
+                raise Conflict("stream quarantined")
+            hashes: list[str] = []
+            for seq, digest in db.execute(
+                "SELECT seq,digest FROM history_chunks WHERE attempt=%s AND run=%s ORDER BY seq",
+                (stream.attempt, stream.run),
+            ):
+                if seq != len(hashes) + 1:
+                    break
+                hashes.append(digest)
+            return hashes
+
+    def verified(self, token: str, stream: Stream) -> bool:
         with self.service.authorized(token, role="worker", experiment=self.experiment) as (db, session):
             self._owned(db, session.principal.subject, stream)
-            return _view(db, self.experiment, stream)
+            return not _view(db, self.experiment, stream).issues
 
     def put(self, token: str, stream: Stream, item: Chunk | Manifest) -> None:
         """Append evidence to the original attempt, without granting any lease or result authority."""
@@ -429,6 +444,7 @@ class Uploader:
         self.stream = stream
         self.path = path
         self.parent = parent
+        self.offset = self.sent = 0
         self.pin = pending / _hash(encode_json([stream.attempt, stream.run]).encode())
 
     def _normalize(self, event: dict[str, Any], body: bytes) -> bytes:
@@ -455,25 +471,35 @@ class Uploader:
             self.pin.hardlink_to(self.path)
         if self.path.exists() and not self.path.samefile(self.pin):
             raise Conflict("journal replaced")
-        progress = self.api.progress(token, self.stream)
+        hashes = self.api.confirmed(token, self.stream)
+        # Rebuild the stream digest from the pinned file on close, including prior acknowledgments.
+        if closed or len(hashes) < self.sent:
+            self.offset = self.sent = 0
         sha = hashlib.sha256()
-        count = seq = 0
+        count = 0
         with self.pin.open("rb") as source:
+            source.seek(self.offset)
             for line in source:
                 if not line.endswith(b"\n"):
                     if closed:
                         raise ValueError("truncated journal")
                     break
-                seq += 1
+                seq = self.sent + 1
                 event = _decode(line, self.stream.run, seq)
                 body = self._normalize(event, line)
-                sha.update(body)
-                count += event["type"] == GATEWAY_RAW
-                if seq > progress.ack:
-                    self.api.put(token, self.stream, Chunk(seq, body, _hash(body)))
-        if closed:
-            self.api.put(token, self.stream, Manifest(seq, count, sha.hexdigest()))
-        view = self.api.progress(token, self.stream)
-        if closed and not view.issues:
+                if closed:
+                    sha.update(body)
+                    count += event["type"] == GATEWAY_RAW
+                checksum = _hash(body)
+                if seq > len(hashes) or hashes[seq - 1] != checksum:
+                    self.api.put(token, self.stream, Chunk(seq, body, checksum))
+                self.sent = seq
+                self.offset = source.tell()
+        if not closed:
+            return self.sent
+        if self.sent < len(hashes):
+            raise Conflict("journal shortened")
+        self.api.put(token, self.stream, Manifest(self.sent, count, sha.hexdigest()))
+        if self.api.verified(token, self.stream):
             self.pin.unlink(missing_ok=True)
-        return view.ack
+        return self.sent
