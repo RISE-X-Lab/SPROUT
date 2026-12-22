@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>A fork remains readable without its source</title><desc>The scripted test saves the core export, removes both trial directories and opens a fresh Run Store.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-6    •    C8      /      M2a       01</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">A fork remains readable without its source</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">The scripted test saves the core export, removes both trial directories and opens a fresh Run Store.</text>
+<rect x="32" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="189" fill="#00665f" font-size="22" font-weight="700">Parent journal</text>
+<text x="49" y="223" fill="#122c43" font-size="19" font-weight="400">8 events · 4 calls</text>
+<text x="49" y="251" fill="#122c43" font-size="19" font-weight="400">Fork after step 2</text>
+<text x="357" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="415" y="189" fill="#00665f" font-size="22" font-weight="700">Child journal</text>
+<text x="415" y="223" fill="#122c43" font-size="19" font-weight="400">7 events · 3 calls</text>
+<text x="415" y="251" fill="#122c43" font-size="19" font-weight="400">Replay sequence 2</text>
+<text x="723" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="155" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="781" y="189" fill="#2750a0" font-size="22" font-weight="700">Core reference</text>
+<text x="781" y="223" fill="#122c43" font-size="19" font-weight="400">6 rows · 12 fields</text>
+<text x="781" y="251" fill="#122c43" font-size="19" font-weight="400">Normalize both labels</text>
+<text x="32" y="316" fill="#486178" font-size="21" font-weight="700">After local source removal</text>
+<rect x="32" y="330" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="364" fill="#00665f" font-size="22" font-weight="700">PostgreSQL</text>
+<text x="49" y="398" fill="#122c43" font-size="19" font-weight="400">Sealed attempt receipts</text>
+<text x="49" y="426" fill="#122c43" font-size="19" font-weight="400">15 distinct chunks</text>
+<text x="357" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="330" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="415" y="364" fill="#00665f" font-size="22" font-weight="700">Offline reader</text>
+<text x="415" y="398" fill="#122c43" font-size="19" font-weight="400">Select 3 + 3 calls</text>
+<text x="415" y="426" fill="#122c43" font-size="19" font-weight="400">Keep both retries</text>
+<text x="723" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="330" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="781" y="364" fill="#2750a0" font-size="22" font-weight="700">Parity check</text>
+<text x="781" y="398" fill="#122c43" font-size="19" font-weight="400">6 matching rows</text>
+<text x="781" y="426" fill="#122c43" font-size="19" font-weight="400">Exact numeric values</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Local directory removal tests path independence. Live disconnection and recovery belong to M2g.</text>
+</svg>

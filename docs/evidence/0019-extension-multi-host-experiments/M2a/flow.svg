@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>From stored events to an eligible sample</title><desc>Only the reader can request a sample. A worker can append evidence to its own registered attempt.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-6    •    C8      /      M2a       02</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">From stored events to an eligible sample</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">Only the reader can request a sample. A worker can append evidence to its own registered attempt.</text>
+<rect x="32" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="189" fill="#00665f" font-size="22" font-weight="700">Run Store</text>
+<text x="49" y="223" fill="#122c43" font-size="19" font-weight="400">PostgreSQL chunks</text>
+<text x="49" y="251" fill="#122c43" font-size="19" font-weight="400">Manifest + fork edge</text>
+<text x="357" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="415" y="189" fill="#00665f" font-size="22" font-weight="700">Check each stream</text>
+<text x="415" y="223" fill="#122c43" font-size="19" font-weight="400">Accepted result · no cycle</text>
+<text x="415" y="251" fill="#122c43" font-size="19" font-weight="400">Hash · gaps · final event</text>
+<text x="723" y="227" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="781" y="189" fill="#00665f" font-size="22" font-weight="700">Assemble the chain</text>
+<text x="781" y="223" fill="#122c43" font-size="19" font-weight="400">Inclusive parent limit</text>
+<text x="781" y="251" fill="#122c43" font-size="19" font-weight="400">Then child sequence</text>
+<text x="32" y="314" fill="#486178" font-size="21" font-weight="700">Decision at export</text>
+<rect x="32" y="330" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="49" y="364" fill="#8a440b" font-size="22" font-weight="700">Withhold</text>
+<text x="49" y="398" fill="#122c43" font-size="19" font-weight="400">Missing edge or chunk</text>
+<text x="49" y="426" fill="#122c43" font-size="19" font-weight="400">Missing requested usage</text>
+<rect x="398" y="330" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="415" y="364" fill="#00665f" font-size="22" font-weight="700">Eligible envelope</text>
+<text x="415" y="398" fill="#122c43" font-size="19" font-weight="400">12 fields + record IDs</text>
+<text x="415" y="426" fill="#122c43" font-size="19" font-weight="400">Lineage + optional usage</text>
+<text x="723" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="330" width="322" height="122" rx="12" fill="white" stroke="#486178" stroke-width="2"/>
+<text x="781" y="364" fill="#486178" font-size="22" font-weight="700">Outside M2a</text>
+<text x="781" y="398" fill="#122c43" font-size="19" font-weight="400">Consumer delivery · M3</text>
+<text x="781" y="426" fill="#122c43" font-size="19" font-weight="400">No training or model call</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Partial history stays readable. A confirmed prefix alone cannot prove that the last event arrived.</text>
+</svg>

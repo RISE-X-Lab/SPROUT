@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Which calls survive the fork at step 2?</title><desc>Numbers in each cell are the step, journal sequence and HTTP status. Only raw model records are shown.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-6    •    C8      /      M2a       03</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">Which calls survive the fork at step 2?</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">Numbers in each cell are the step, journal sequence and HTTP status. Only raw model records are shown.</text>
+<text x="33" y="205" fill="#122c43" font-size="23" font-weight="700">Parent</text>
+<rect x="162" y="156" width="214" height="116" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="177" y="190" fill="#00665f" font-size="21" font-weight="700">Step 1    seq 1</text>
+<text x="177" y="224" fill="#122c43" font-size="20" font-weight="400">HTTP 200</text>
+<text x="177" y="253" fill="#00665f" font-size="18" font-weight="400">Keep response</text>
+<rect x="396" y="156" width="214" height="116" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="411" y="190" fill="#8a440b" font-size="21" font-weight="700">Step 2    seq 2</text>
+<text x="411" y="224" fill="#122c43" font-size="20" font-weight="400">HTTP 503</text>
+<text x="411" y="253" fill="#8a440b" font-size="18" font-weight="400">Keep failed call</text>
+<rect x="630" y="156" width="214" height="116" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="645" y="190" fill="#00665f" font-size="21" font-weight="700">Step 2    seq 3</text>
+<text x="645" y="224" fill="#122c43" font-size="20" font-weight="400">HTTP 200</text>
+<text x="645" y="253" fill="#00665f" font-size="18" font-weight="400">Keep response</text>
+<rect x="864" y="156" width="214" height="116" rx="12" fill="white" stroke="#486178" stroke-width="2"/>
+<text x="879" y="190" fill="#486178" font-size="21" font-weight="700">Step 3    seq 4</text>
+<text x="879" y="224" fill="#122c43" font-size="20" font-weight="400">HTTP 200</text>
+<text x="879" y="253" fill="#486178" font-size="18" font-weight="400">Past fork · omit</text>
+<text x="33" y="355" fill="#122c43" font-size="23" font-weight="700">Child</text>
+<rect x="162" y="306" width="214" height="116" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="177" y="340" fill="#8a440b" font-size="21" font-weight="700">Step 3    seq 2</text>
+<text x="177" y="374" fill="#122c43" font-size="20" font-weight="400">HTTP 503</text>
+<text x="177" y="403" fill="#8a440b" font-size="18" font-weight="400">Keep failed call</text>
+<rect x="396" y="306" width="214" height="116" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="411" y="340" fill="#00665f" font-size="21" font-weight="700">Step 3    seq 3</text>
+<text x="411" y="374" fill="#122c43" font-size="20" font-weight="400">HTTP 200</text>
+<text x="411" y="403" fill="#00665f" font-size="18" font-weight="400">Keep response</text>
+<rect x="630" y="306" width="214" height="116" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="645" y="340" fill="#00665f" font-size="21" font-weight="700">Step 4    seq 4</text>
+<text x="645" y="374" fill="#122c43" font-size="20" font-weight="400">HTTP 200</text>
+<text x="645" y="403" fill="#00665f" font-size="18" font-weight="400">Keep response</text>
+<text x="162" y="296" fill="#486178" font-size="18" font-weight="400">Child sequence 1 records the parent receipt, source run and step.</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Output steps    1   ·   2   ·   2   ·   3   ·   3   ·   4                     Record identity uses attempt, run and sequence.</text>
+</svg>
