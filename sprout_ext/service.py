@@ -72,6 +72,7 @@ class Service:
     ) -> None:
         self._store = store
         self._clock = clock
+        self.chat: Callable[[WSGIEnvironment, StartResponse], list[bytes]] | None = None
         if ttl_seconds <= 0:
             raise ValueError("session lifetime must be positive")
         self._ttl = ttl_seconds
@@ -194,6 +195,8 @@ class Service:
         data: dict[str, object] = {}
         if environ.get("wsgi.url_scheme") != "https" or environ.get("QUERY_STRING"):
             status = HTTPStatus.BAD_REQUEST
+        elif environ.get("PATH_INFO") == "/v1/chat/completions" and self.chat is not None:
+            return self.chat(environ, start_response)
         elif environ.get("PATH_INFO") != "/v1/session":
             status = HTTPStatus.NOT_FOUND
         elif method not in {"POST", "GET", "DELETE"}:
