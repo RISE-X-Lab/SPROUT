@@ -1,0 +1,241 @@
+"""One worker, private PostgreSQL, temporary trial files and scripted volume observations."""
+
+import asyncio
+import json
+import secrets
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, replace
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from sprout_ext.parents import Local, Parents, Rejected, install
+
+from sprout._run.journal import JournalWriter
+from sprout_ext.client import submit
+from sprout_ext.inputs import pack_task
+from sprout_ext.leases import LEASE_SECONDS
+from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
+from sprout_ext.worker import Result, WorkerLeases, _digest, initialize_worker, stage
+from sprout_sandbox.btrfs_store import config_path
+
+WAIT = "waiting_for_parent"
+
+
+@pytest.fixture
+def case(store, tmp_path):
+    initialize_worker(store)
+    install(store)
+    experiment = uuid4().hex
+    now = [time.time()]
+    worker, writer, reader, impostor = [
+        Principal(uuid4().hex, role, experiment) for role in ("worker", "submitter", "reader", "worker")
+    ]
+    keys = {p: secrets.token_urlsafe(32) for p in (worker, writer, reader, impostor)}
+    service = Service(store, keys, ttl_seconds=LEASE_SECONDS + 60, clock=lambda: now[0])
+
+    def login():
+        return service.login(keys[worker])[1]
+
+    token = login()
+    write = service.login(keys[writer])[1]
+
+    def read():
+        return service.login(keys[reader])[1]
+
+    bundle = pack_task(
+        Path(__file__).parents[1] / "fixtures/harbor/shell-task",
+        model="openai/scripted",
+        platform="linux/amd64",
+        resolve=lambda *_: "docker.io/library/python@sha256:" + "a" * 64,
+    )
+    root = submit(service, write, experiment, "root", bundle)
+    leases = WorkerLeases(service, lambda *_: True)
+    grant = leases.claim(token, experiment, root.task_id, "baseline")
+    lease = grant.lease
+    name = "root-" + lease.attempt
+    payload = json.dumps(
+        asdict(Result(root.task_id, lease.attempt, name, {"score": 1}, None)), sort_keys=True
+    ).encode()
+    leases.record(token, lease, payload)
+    leases.finish(token, lease, _digest(payload))
+    trial = tmp_path / "trials" / name
+    trial.mkdir(parents=True)
+    task = stage(tmp_path / "inputs", bundle, bundle.digest)
+    config = trial / "config.json"
+    config.write_text(json.dumps({"task": {"path": str(task)}, "trial_name": name}))
+    journal = trial / "agent" / "trajectory.jsonl"
+    volume = tmp_path / "store"
+    snap = volume / "snapshots" / "checkpoint"
+    snap.mkdir(parents=True)
+    side = config_path(snap)
+    side.write_text('{"config":{}}')
+    marker = volume / ".sprout-store-id"
+    marker.write_text(str(uuid4()))
+    fs = str(uuid4())
+    meta = [str(uuid4()), True]
+    local = Local(tmp_path, volume, lambda _: fs, lambda _: tuple(meta))
+    with JournalWriter(journal) as log:
+        log.emit("sandbox.created", store=str(volume))
+        log.emit("run.started")
+        log.emit("checkpoint.captured", step=2, captured=True, snapshot_id=snap.name)
+        log.emit("run.finished")
+    parents = Parents(service, worker, marker.read_text(), fs)
+    parent = asyncio.run(parents.record(token, root.task_id, 2, local))
+    branch = parents.queue(write, parent)
+
+    def status():
+        return parents.status(read(), branch)
+
+    def proof(t, v=1):
+        return asyncio.run(parents.prove(t, branch, v, local))
+
+    return SimpleNamespace(**locals())
+
+
+def test_return(case):
+    c = case
+    assert c.status().state == WAIT
+    assert c.proof(c.token)
+    assert not c.proof(c.token)
+    c.now[0] += LEASE_SECONDS + 61
+    assert c.status().state == WAIT and c.status().version == 2
+    with pytest.raises(Unauthorized):
+        c.proof(c.token, 2)
+    token = c.login()
+    assert c.status().state == WAIT
+    assert not c.proof(token, 1)
+    assert c.leases.claim(token, c.experiment, c.branch, "blocked") is None
+    with c.store.transaction() as db:
+        assert db.execute("SELECT count(*) FROM task_leases WHERE task_id=%s", (c.branch,)).fetchone() == (0,)
+    other = submit(c.service, c.service.login(c.keys[c.writer])[1], c.experiment, "other", c.bundle)
+    assert c.leases.claim(token, c.experiment, other.task_id, "independent")
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: c.proof(token, 2), range(2)))
+    assert sorted(results) == [False, True] and not c.proof(token, 2)
+    assert c.status().state == "released"
+
+    async def use():
+        async with c.parents.pinned(token, c.branch, 2, c.local) as target:
+            assert target.trial == c.trial and target.step == 2 and target.store == c.volume
+            with pytest.raises(BlockingIOError), c.local.pin(exclusive=True):
+                pytest.fail("deletion bypassed pin")
+
+    asyncio.run(use())
+    c.login()
+    assert c.status().state == WAIT and c.status().version == 3
+    print("expired past lease, waiting leases=0 independent=claimed")
+    print("version=2 concurrent releases=1 replay=0 pinned step=2 next=waiting version=3")
+
+
+def test_enrollment(case):
+    c = case
+    foreign = c.service.login(c.keys[c.impostor])[1]
+    with pytest.raises(Forbidden):
+        c.proof(foreign)
+    with pytest.raises(Forbidden):
+        c.proof(c.write)
+    assert c.status().state == WAIT
+    print("same paths and display label, different enrollment denied, submitter denied")
+
+
+def test_sealed(case):
+    c = case
+    assert asyncio.run(c.parents.record(c.token, c.root.task_id, 2, c.local)) == c.parent
+    c.config.write_text(c.config.read_text() + " ")
+    with pytest.raises(Rejected, match="immutable"):
+        asyncio.run(c.parents.record(c.token, c.root.task_id, 2, c.local))
+    unsealed = submit(c.service, c.write, c.experiment, "other", c.bundle)
+    with pytest.raises(Rejected, match="sealed"):
+        asyncio.run(c.parents.record(c.token, unsealed.task_id, 2, c.local))
+    assert c.status().state == WAIT
+    print("sealed input replay stable, overwrite and unsealed task rejected")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "marker",
+        "filesystem",
+        "config",
+        "journal",
+        "task content",
+        "task path",
+        "run",
+        "step",
+        "swept",
+        "snapshot id",
+        "snapshot uuid",
+        "sidecar",
+        "read-only",
+        "missing snapshot",
+        "trial path",
+        "missing inputs",
+    ],
+)
+def test_reject(case, fault):
+    c = case
+    if fault == "marker":
+        c.marker.write_text(str(uuid4()))
+    elif fault == "filesystem":
+        c.local = replace(c.local, filesystem=lambda _: str(uuid4()))
+    elif fault == "config":
+        c.config.write_text(c.config.read_text() + " ")
+    elif fault == "journal":
+        c.journal.write_text(c.journal.read_text() + "\n")
+    elif fault == "task content":
+        (c.task / "task.toml").write_text("changed")
+    elif fault == "task path":
+        c.config.write_text(json.dumps({"task": {"path": str(c.trial)}}))
+    elif fault in ("run", "step", "snapshot id", "swept"):
+        records = list(map(json.loads, c.journal.read_text().splitlines()))
+        if fault == "swept":
+            records.append({"type": "snapshots.swept"})
+        else:
+            key = {"step": "step", "run": "run_id", "snapshot id": "snapshot_id"}[fault]
+            records[2][key] = 3 if fault == "step" else "changed"
+        c.journal.write_text("".join(json.dumps(r) + "\n" for r in records))
+    elif fault == "snapshot uuid":
+        c.meta[0] = str(uuid4())
+    elif fault == "sidecar":
+        c.side.write_text('{"config":{"User":"changed"}}')
+    elif fault == "read-only":
+        c.meta[1] = False
+    elif fault == "missing snapshot":
+        c.snap.rename(c.volume / "other")
+    elif fault == "trial path":
+        moved = c.trial.rename(c.trial.parent / "moved")
+        c.trial.symlink_to(moved)
+    elif fault == "missing inputs":
+        c.config.unlink()
+        c.journal.unlink()
+        c.side.unlink()
+    with pytest.raises(Rejected) as exc:
+        asyncio.run(c.parents.prove(c.login(), c.branch, 1, c.local))
+    reasons = str(exc.value)
+    for expected in ["config", "journal", "sidecar"] if fault == "missing inputs" else [fault]:
+        assert expected in reasons
+    assert c.status().state == WAIT
+    print(fault, "blocked", reasons)
+
+
+def test_race(case):
+    c = case
+    assert c.proof(c.token)
+    c.side.unlink()
+    started = []
+
+    async def resume():
+        async with c.parents.pinned(c.token, c.branch, 1, c.local):
+            started.append(True)
+
+    with pytest.raises(Rejected, match="sidecar"):
+        asyncio.run(resume())
+    assert not started and c.status().state == WAIT and c.status().version == 2
+    assert c.parents.confirm_loss(c.write, c.branch, 2)
+    assert not c.parents.confirm_loss(c.write, c.branch, 2)
+    c.side.write_text('{"config":{}}')
+    assert not c.proof(c.login(), 2) and c.status().state == "needs_choice"
+    print("deleted after proof, starts=0 waiting version=2 confirmed loss=needs_choice")
