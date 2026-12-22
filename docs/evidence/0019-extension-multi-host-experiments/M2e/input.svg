@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Two checkpoints share one trial directory</title><desc>The two snapshots have distinct identities. The trial contains the shared configuration and journal.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-4    •    C5      /      M2e       03</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">Two checkpoints share one trial directory</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">The two snapshots have distinct identities. The trial contains the shared configuration and journal.</text>
+<rect x="32" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="189" fill="#00665f" font-size="22" font-weight="700">Step 1</text>
+<text x="49" y="223" fill="#122c43" font-size="19" font-weight="400">Snapshot 1 · sidecar 1</text>
+<text x="49" y="251" fill="#122c43" font-size="19" font-weight="400">First branch</text>
+<text x="360" y="228" fill="#486178" font-size="30" font-weight="400">→</text>
+<rect x="398" y="155" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="189" fill="#2750a0" font-size="22" font-weight="700">Shared trial</text>
+<text x="415" y="223" fill="#122c43" font-size="19" font-weight="400">Config · journal</text>
+<text x="415" y="251" fill="#122c43" font-size="19" font-weight="400">One sealed result</text>
+<text x="725" y="228" fill="#486178" font-size="30" font-weight="400">←</text>
+<rect x="764" y="155" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="781" y="189" fill="#00665f" font-size="22" font-weight="700">Step 2</text>
+<text x="781" y="223" fill="#122c43" font-size="19" font-weight="400">Snapshot 2 · sidecar 2</text>
+<text x="781" y="251" fill="#122c43" font-size="19" font-weight="400">Second and late branches</text>
+<text x="32" y="316" fill="#8a440b" font-size="21" font-weight="700">Known limitation · separate single-step checks</text>
+<rect x="32" y="330" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="49" y="364" fill="#8a440b" font-size="22" font-weight="700">External process</text>
+<text x="49" y="398" fill="#122c43" font-size="19" font-weight="400">Keeps a directory open</text>
+<text x="49" y="426" fill="#122c43" font-size="19" font-weight="400">Or links files after checks</text>
+<text x="357" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="330" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="415" y="364" fill="#00665f" font-size="22" font-weight="700">Owner completes</text>
+<text x="415" y="398" fill="#122c43" font-size="19" font-weight="400">Managed path gone</text>
+<text x="415" y="426" fill="#122c43" font-size="19" font-weight="400">Directory link count zero</text>
+<text x="723" y="402" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="330" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="364" fill="#8a440b" font-size="22" font-weight="700">Recorded as deleted</text>
+<text x="781" y="398" fill="#122c43" font-size="19" font-weight="400">Choice required</text>
+<text x="781" y="426" fill="#122c43" font-size="19" font-weight="400">Copies can survive</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Removal of the original directory does not prove that every copy or open handle is gone.</text>
+</svg>
