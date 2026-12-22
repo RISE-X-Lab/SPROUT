@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="515" viewBox="0 0 920 515" role="img"><title>Two requests compete for one dollar</title><desc>Case 22    /    One worker, two database connections, two independently leased tasks</desc>
+<rect x="0" y="0" width="920" height="515" fill="#f1f5fa" rx="12"/>
+<text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-5     •     M2c                                        LOCAL EVIDENCE     /     01</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">Two requests compete for one dollar</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Case 22    /    One worker, two database connections, two independently leased tasks</text>
+<text x="36" y="166" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Two initial holds</text>
+<text x="469" y="166" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#435874">0.30 + 0.30 held     •     0.40 available</text>
+<rect x="36" y="182" width="840" height="36" fill="#d6dfe9" rx="5"/>
+<rect x="36" y="182" width="252.0" height="36" fill="#08665e" rx="5"/>
+<rect x="288.0" y="182" width="252.0" height="36" fill="#a64516" rx="5"/>
+<text x="47" y="207" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="white">First     $0.30</text>
+<text x="299.0" y="207" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="white">Second     $0.30</text>
+<text x="36" y="271" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">First conversion</text>
+<text x="469" y="271" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#435874">0.60 + 0.30 held     •     0.10 available</text>
+<rect x="36" y="287" width="840" height="36" fill="#d6dfe9" rx="5"/>
+<rect x="36" y="287" width="504.0" height="36" fill="#08665e" rx="5"/>
+<rect x="540.0" y="287" width="252.0" height="36" fill="#a64516" rx="5"/>
+<text x="47" y="312" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="white">First     $0.60</text>
+<text x="551.0" y="312" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="white">Second     $0.30</text>
+<text x="36" y="376" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Second refused</text>
+<text x="469" y="376" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#435874">0.30 more needed     •     0.10 available</text>
+<rect x="36" y="392" width="840" height="36" fill="#d6dfe9" rx="5"/>
+<rect x="36" y="392" width="504.0" height="36" fill="#08665e" rx="5"/>
+<rect x="540.0" y="392" width="252.0" height="36" fill="#a64516" rx="5"/>
+<text x="47" y="417" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="white">First     $0.60</text>
+<text x="551.0" y="417" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="white">Second     $0.30</text>
+<text x="36" y="488" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The gray share is available. Order follows lock acquisition. Exactly one 0.60 reservation commits.</text>
+</svg>
