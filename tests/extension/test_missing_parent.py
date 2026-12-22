@@ -172,6 +172,10 @@ def test_resolve(lost, action):
     install(c.store)
     assert resolve(c, action, **kwargs) == receipt
     report = inspect(c)
+    with c.store.transaction() as db:
+        assert db.execute("SELECT needs_choice FROM parent_branches WHERE id=%s", (c.old,)).fetchone() == (
+            False,
+        )
     assert report.receipt == receipt and receipt.actor == c.writer.subject and receipt.branch == c.old
     assert receipt.action == action and report.status.state == (
         "cancelled" if action == "cancel" else "replaced"
@@ -274,3 +278,19 @@ def test_once(lost, mode):
             2 + (receipt.action == "replace"),
         )
     print(mode, "requests=3 receipts=1 after", probe(c, c.old, receipt.task))
+
+
+def test_session_race(lost):
+    c = lost
+    with pytest.raises(Rejected, match="choice unavailable"):
+        resolve(c, "replace", **alternate(c))
+    confirm(c)
+
+    def rotate(path):
+        c.token = c.login()
+        return tuple(c.meta)
+
+    with pytest.raises(Unauthorized):
+        resolve(c, "replace", **(alternate(c) | {"local": replace(c.local, subvolume=rotate)}))
+    assert inspect(c).receipt is None
+    print("premature choice denied session changed during proof receipts=0", probe(c, c.old))
