@@ -526,3 +526,245 @@ def test_earlier_charge(s):
     assert all(s.book.settle(*key, r) == "duplicate" for r in reports)
     s.check(".65", "0", "0", frozen=True)
     print("revision=3 selected earlier 0.65, excess frozen, duplicate receipts=3")
+
+
+class Script:
+    """One deterministic provider. The scripted tokenizer counts one unit per text character."""
+
+    def __init__(self, study):
+        import httpx
+        from sprout_ext.meter import Meter
+
+        self.s = study
+        self.lease = study.claim()
+        self.key = secrets.token_urlsafe(32)
+        self.calls = []
+        self.replies = []
+        self.meter = Meter(
+            study.leases,
+            base_url="https://meter.invalid/v1",
+            upstream="https://upstream.invalid/v1",
+            provider_key=self.key,
+            bounds=self.bounds,
+            transport=httpx.MockTransport(self.receive),
+        )
+        self.client = httpx.Client(transport=httpx.WSGITransport(app=study.service))
+        self.payload = {
+            "model": "scripted",
+            "messages": [{"role": "user", "content": "abcd"}],
+            "max_tokens": 8,
+        }
+
+    @staticmethod
+    def bounds(payload):
+        if payload["model"] != "scripted" or set(payload) != {"model", "messages", "max_tokens"}:
+            raise Denied("unsupported model or options")
+        return units(sum(len(m["content"]) for m in payload["messages"]), payload["max_tokens"])
+
+    def receive(self, request):
+        import httpx
+
+        assert str(request.url) == "https://upstream.invalid/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer " + self.key
+        call = request.headers["X-Client-Request-Id"]
+        assert call not in self.calls
+        self.calls.append(call)
+        rows = self.s.book.entries(self.lease.attempt)
+        (row,) = [r for r in rows if r.call_id == call]
+        assert row.pending == row.reserved and row.actual is None
+        print(f"attempt=A call={call} reserved={row.reserved:f}")
+        reply = self.replies.pop(0)
+        headers = {"X-Request-Id": f"req-{len(self.calls)}"}
+        if reply == "timeout":
+            raise httpx.ReadTimeout("scripted")
+        if reply == "malformed":
+            return httpx.Response(200, content=b"{", headers=headers)
+        if reply == "redirect":
+            return httpx.Response(307, headers={"Location": "/again", **headers})
+        if reply == "error":
+            return httpx.Response(503, headers=headers, text="not for relay")
+        return httpx.Response(
+            200,
+            headers=headers,
+            json={"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": reply},
+        )
+
+    def send(self, token=None, **options):
+        return self.client.post(
+            self.route.base_url + "/v1/chat/completions",
+            json={**self.payload, **options},
+            headers={"Authorization": "Bearer " + (token or self.route.resolve_key())},
+        )
+
+    def verify(self, actual, pending):
+        rows = self.s.book.entries(self.lease.attempt)
+        assert sorted(r.call_id for r in rows) == sorted(self.calls)
+        assert sum(r.actual or D(0) for r in rows) == D(actual)
+        assert sum(r.pending for r in rows) == D(pending)
+        assert self.s.check(actual, pending, 1 - D(actual) - D(pending)).calls == {
+            self.lease.attempt: len(self.calls)
+        }
+        return rows
+
+
+@pytest.fixture
+def meter(s):
+    script = Script(s)
+    with script.client, script.meter.gateway(s.worker, script.lease) as route:
+        script.route = route
+        yield script
+
+
+def test_meter_gateway(meter, monkeypatch):
+    import httpx
+
+    from sprout._run import control
+    from sprout.gateway.routing import DEFAULT_ROUTE, RoutingTable
+    from sprout.gateway.server import GatewayServer, LocalReply
+
+    class Policy:
+        control = None
+        local = True
+
+        def prepare_model_request(self, payload):
+            return LocalReply({"role": "assistant", "content": "local"}) if self.local else payload
+
+    def bridge(url, *, content, headers, **kwargs):
+        assert headers["Authorization"] == "Bearer " + meter.route.resolve_key()
+        return meter.client.post(url, content=content, headers=headers)
+
+    monkeypatch.setattr(control, "post", bridge)
+    policy = Policy()
+    table = RoutingTable({DEFAULT_ROUTE: meter.route})
+    slot = table.mint("agent")
+    meter.replies.extend([{"cost_usd": "0.07"}, {"billable_units": units(4, 3)}])
+    with GatewayServer(table, request_policy=policy) as gateway, httpx.Client(trust_env=False) as client:
+        env = gateway.env_for(slot)
+        assert slot.token not in (meter.key, meter.route.resolve_key())
+        assert all(meter.key not in v and meter.route.resolve_key() not in v for v in env.values())
+
+        def ask():
+            response = client.post(
+                env["OPENAI_BASE_URL"] + "/chat/completions",
+                json=meter.payload,
+                headers={"Authorization": "Bearer " + slot.token},
+            )
+            assert response.status_code == 200
+            return response.json()["choices"][0]["message"]["content"]
+
+        assert ask() == "local" and not meter.calls
+        meter.s.check("0", ".30", ".70")
+        policy.local = False
+        assert ask() == ask() == "ok"
+        assert gateway._current_step == 1
+    rows = meter.verify(".17", "0")
+    assert len(rows) == 2 and all(r.bounds == units(4, 8) for r in rows)
+    assert {r.receipt for r in rows if r.receipt.units is None} == {
+        Receipt("provider", D(".07"), request_id="req-1")
+    }
+    assert any(r.receipt == Receipt("usage", units=units(4, 3), request_id="req-2") for r in rows)
+    print("step=1 local=1 forwards=2 sources=provider,usage charges=0.07+0.10")
+
+
+def test_meter_replay(meter):
+    meter.replies.append({"cost_usd": "0.12345678901234567890123456789"})
+    assert meter.send().status_code == 200
+    amount = "0.12345678901234567890123456789"
+    (row,) = meter.s.book.entries(meter.lease.attempt)
+    key = (meter.lease.attempt, meter.calls[0])
+    assert row.actual == D(amount)
+    assert meter.s.book.settle(*key, row.receipt) == "duplicate"
+    assert meter.s.book.settle(*key, Receipt("provider", D(".19"), request_id="req-1")) == "conflict"
+    (new,) = meter.s.book.entries(key[0])
+    assert new.revision == 2 and new.conflict and new.actual == row.actual
+    assert meter.s.book.reconcile(*key, new.evidence[1], revision=new.revision)
+    meter.verify(".19", "0")
+    print("one forward, exact decimal, duplicate ignored, dispute resolved at revision 2")
+
+
+@pytest.mark.parametrize("failure", ["timeout", "malformed", "redirect", "error"])
+def test_meter_ambiguous(meter, failure):
+    meter.replies.append(failure)
+    response = meter.send()
+    assert response.status_code == 502 and "not for relay" not in response.text
+    (row,) = meter.verify("0", ".20")
+    assert row.evidence[0].request_id == (None if failure == "timeout" else "req-1")
+    with meter.s.store.transaction() as db:
+        db.execute("UPDATE task_leases SET expires_at=0 WHERE attempt=%s", (meter.lease.attempt,))
+    late = Receipt("provider", D(".17"), request_id="req-1")
+    key = (meter.lease.attempt, row.call_id)
+    assert meter.s.book.settle(*key, late) == "settled"
+    assert meter.s.book.settle(*key, late) == "duplicate"
+    meter.verify(".17", "0")
+    print(f"{failure} status=502 forwards=1 late receipt after expiry counted once")
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {},
+        {"cumulative": True, "cost_usd": "0.07"},
+        {"cost_usd": 0},
+        {"billable_units": {"input": 4, "output": 2}},
+        {"cost_usd": "NaN"},
+        {"trial_total": 3, "raw": 1, "tap": 1},
+    ],
+    ids=["missing", "cumulative", "zero", "partial", "invalid", "events"],
+)
+def test_meter_unknown(meter, usage):
+    meter.replies.append(usage)
+    assert meter.send().status_code == 200
+    (row,) = meter.verify("0", ".20")
+    assert row.evidence == (Receipt("unknown", request_id="req-1"),)
+    print("unattributed report held, provider reference retained")
+
+
+def test_meter_budget(meter):
+    meter.replies.append({})
+    assert meter.send(max_tokens=48).status_code == 200
+    response = meter.send()
+    assert response.status_code == 400 and response.json()["error"]["retryable"] is False
+    meter.verify("0", "1")
+    print("hold=0.30 converted=1.00 increment=0.70 second denied without retry")
+
+
+def test_meter_bounds(meter):
+    for fields in (
+        {"model": "wrong"},
+        {"max_tokens": None},
+        {"max_tokens": True},
+        {"n": 2},
+        {"stream": True},
+    ):
+        assert meter.send(**fields).status_code == 400
+    assert not meter.calls
+    meter.s.check("0", ".30", ".70")
+    print("model, missing or boolean output, multiple choices and streaming rejected")
+
+
+def test_meter_resume(meter):
+    old = meter.route.resolve_key()
+    assert meter.send(meter.s.worker).status_code == 401
+    with meter.meter.gateway(meter.s.worker, meter.lease) as fresh:
+        assert old != fresh.resolve_key()
+        assert meter.send(old).status_code == 401
+        meter.replies.append({"cost_usd": "0.08"})
+        assert meter.send(fresh.resolve_key()).status_code == 200
+    assert meter.send(fresh.resolve_key()).status_code == 401
+    assert meter.send(old).status_code == 401
+    meter.verify(".08", "0")
+    print("worker, prior and closed credentials refused, fresh credential accepted")
+
+
+def test_meter_expired(meter):
+    with meter.s.store.transaction() as db:
+        db.execute("UPDATE task_leases SET expires_at=0 WHERE attempt=%s", (meter.lease.attempt,))
+    assert meter.send().status_code == 403 and not meter.calls
+    meter.s.check("0", ".30", ".70")
+    print("expired lease blocked before send")
+
+
+def test_meter_unavailable(meter):
+    meter.s.store.close()
+    assert meter.send().status_code == 503 and not meter.calls
+    print("store unavailable, no dispatch")
