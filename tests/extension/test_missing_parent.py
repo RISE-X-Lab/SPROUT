@@ -309,3 +309,137 @@ def test_control(lost):
     dispatch(c, control.task_id)
     assert c.calls == [Decimal("0.25")]
     print("independent control calls=1 scripted units=0.25")
+
+
+@pytest.mark.parametrize("item", ["trial", "snapshot"])
+def test_staging(lost, item):
+    c = lost
+    assert asyncio.run(c.parents.prove(c.token, c.old, 1, c.local))
+    target = c.original if item == "trial" else c.snapshot
+    saved = target.with_name("staged")
+    original = target.stat()
+
+    async def stage():
+        async with c.parents.witness_deletion(c.token, c.old, 1, c.local, item) as path:
+            path.rename(saved)
+
+    asyncio.run(stage())
+    report = inspect(c)
+    with c.local.pin(exclusive=True):
+        saved.rename(target)
+    assert target.stat().st_ino == original.st_ino
+    again = asyncio.run(c.parents.prove(c.token, c.old, report.status.version, c.local))
+    print(item, "same inode", report.status.state, report.reason, "reproof", again)
+    assert report.reason is None and again
+    assert report.status.state == WAIT and report.status.version == 2 and report.issues
+    assert not inspect(c).issues
+    print("history=5", probe(c, c.old))
+
+
+@pytest.mark.parametrize("item", ["snapshot", "trial", "confirmation"])
+def test_shared_loss(lost, item):
+    c = lost
+    other = c.parents.queue(c.write, c.source)
+    assert asyncio.run(c.parents.prove(c.token, other, 1, c.local))
+    assert c.proof(c.token)
+
+    async def remove():
+        async with c.parents.witness_deletion(c.token, c.old, 1, c.local, item) as path:
+            shutil.rmtree(path)
+
+    if item == "confirmation":
+        confirm(c)
+    else:
+        asyncio.run(remove())
+    first = inspect(c)
+    second = c.parents.describe(c.read(), other)
+    print(item, first.status.state, second.status.state, second.reason, probe(c, c.old, other))
+    assert first.status.state == second.status.state == "needs_choice"
+    assert first.reason == second.reason and first.reason and first.parent == second.parent
+    assert c.status().state == "released"
+    assert not asyncio.run(c.parents.prove(c.token, other, second.status.version, c.local))
+    cancelled = resolve(c, "cancel", first.status.version)
+    replacement = asyncio.run(
+        c.parents.resolve(c.write, other, second.status.version, "replace", **alternate(c))
+    )
+    late = c.parents.queue(c.write, c.source)
+    report = c.parents.describe(c.read(), late)
+    assert report.reason == first.reason and report.status.state == "needs_choice"
+    root = asyncio.run(c.parents.resolve(c.write, late, report.status.version, "root", budget=Decimal("3")))
+    assert root.budget == 3 and replacement.parent_id == c.parent and cancelled.task is None
+    assert c.parents.describe(c.read(), other).receipt == replacement
+    assert inspect(c).receipt == cancelled
+    assert not c.parents.confirm_loss(c.write, late, report.status.version)
+    print(
+        "late=needs_choice decisions=cancel,replace,root unrelated=released",
+        probe(c, c.old, other, late, root.task, replacement.task),
+    )
+
+
+@pytest.mark.parametrize("item", ["snapshot", "trial"])
+@pytest.mark.parametrize("phase", ["interrupted", "missing"])
+def test_cleanup_failure(lost, item, phase):
+    c = lost
+    other = c.parents.queue(c.write, c.source)
+    for branch in (c.old, other):
+        assert asyncio.run(c.parents.prove(c.token, branch, 1, c.local))
+    if phase == "missing":
+        with c.local.pin(exclusive=True):
+            shutil.rmtree(c.snapshot if item == "snapshot" else c.original)
+
+    async def remove():
+        async with c.parents.witness_deletion(c.token, c.old, 1, c.local, item) as path:
+            assert phase == "interrupted"
+            shutil.rmtree(path)
+            raise OSError("cleanup interrupted")
+
+    with pytest.raises(OSError if phase == "interrupted" else Rejected):
+        asyncio.run(remove())
+    report = inspect(c)
+    print(item, phase, report.status.state, report.issues, report.reason)
+    assert report.status.state == WAIT and report.reason is None
+    assert (
+        report.status.version == 2
+        and ("missing snapshot" if item == "snapshot" else "trial path") in report.issues
+    )
+    assert c.parents.describe(c.read(), other) == report
+    with pytest.raises(Rejected, match="choice unavailable"):
+        resolve(c, "cancel")
+    assert c.parents.confirm_loss(c.write, c.old, 2)
+    assert c.parents.describe(c.read(), other).status.state == "needs_choice"
+    print("before pin both waiting, separate confirmation accepted", probe(c, c.old, other))
+
+
+def test_loss_restart(lost, cluster):
+    from contextlib import closing
+
+    from sprout_ext.service import Service
+    from sprout_ext.store import Store
+
+    c = lost
+    confirm(c)
+    receipt = resolve(c, "root", budget=Decimal("4.50"))
+    reader = c.read()
+    c.store.close()
+    cluster.stop()
+    cluster.start()
+    with closing(Store(cluster.directory)) as db:
+        install(db)
+        parents = replace(c.parents, service=Service(db, c.keys, clock=lambda: c.now[0]))
+        replay = asyncio.run(parents.resolve(c.write, c.old, 2, "root", budget=Decimal("4.50")))
+        assert replay == receipt == parents.describe(reader, c.old).receipt
+        late = parents.queue(c.write, c.source)
+        assert parents.describe(reader, late).status.state == "needs_choice"
+        with db.transaction() as conn:
+            assert conn.execute("SELECT count(*) FROM parent_choices").fetchone() == (1,)
+    print("database restarted receipt=unchanged decisions=1 late=needs_choice")
+
+
+def test_lost_alternate(lost):
+    c = lost
+    confirm(c)
+    assert c.parents.confirm_loss(c.write, c.branch, 1)
+    with pytest.raises(Rejected):
+        resolve(c, "replace", **alternate(c))
+    assert inspect(c).receipt is None
+    print("confirmed lost alternate denied receipts=0", probe(c, c.old))
