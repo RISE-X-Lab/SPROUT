@@ -556,6 +556,17 @@ class Recovery(FundedLeases):
             _state(db, lease.task, state)
             return str(cause)
 
+    def counts(self, bearer: str, experiment: str) -> dict[str, int]:
+        """Count closed attempts by cause across the experiment, excluding archived duplicates."""
+        with self._service.authorized(bearer, role="reader", experiment=experiment) as (db, _):
+            return dict(
+                db.execute(
+                    """SELECT cause,count(*) FROM task_leases
+                WHERE experiment=%s AND cause IS NOT NULL GROUP BY cause""",
+                    (experiment,),
+                ).fetchall()
+            )
+
     def attempts(self, bearer: str, experiment: str, task: str) -> list[dict[str, Any]]:
         """Reader view, without lease credentials."""
         with self._service.authorized(bearer, role="reader", experiment=experiment) as (db, _):
@@ -636,7 +647,9 @@ def _supervise(fd: int) -> None:
                             break
                         deadline = float(packet)
             finally:
+                timed_out = time.monotonic() >= deadline
                 record = _shutdown(child, path, cleanup)
+                record["timed_out"] = timed_out
                 tmp = path / "stop.tmp"
                 tmp.write_text(json.dumps(record))
                 tmp.replace(path / "stop.json")
@@ -675,7 +688,9 @@ class Isolation:
         return self._watch.deadline
 
     def allowed(self) -> bool:
-        return self._watch.running() and self._process.poll() is None
+        return (
+            self._watch.running() and self._process.poll() is None and not (self.path / "stop.json").exists()
+        )
 
     def dispatch(self, api: Recovery) -> FundedLeases:
         """Supply this per-attempt authority to Meter so isolation also fences its final handoff."""
@@ -703,7 +718,9 @@ class Isolation:
             try:
                 self._control.sendall(str(self.deadline).encode())
             except OSError:
-                self._watch.lost()
+                # A normal exit can finish during the renewal round trip.
+                if not (self.path / "stop.json").exists():
+                    self._watch.lost()
                 return False
             return True
 
@@ -721,8 +738,20 @@ class Isolation:
             raise
         return self.acknowledge(grant, sent)
 
+    def monitor(self, api: Recovery, bearer: str) -> dict[str, Any]:
+        """Wait for a supervised command while the independent deadline covers stalled renewals."""
+        while self.allowed():
+            try:
+                self._process.wait(timeout=HEARTBEAT_SECONDS)
+            except subprocess.TimeoutExpired:
+                self.heartbeat(api, bearer)
+        return self._receipt()
+
     def stop(self) -> dict[str, Any]:
         self._watch.lost()
+        return self._receipt()
+
+    def _receipt(self) -> dict[str, Any]:
         try:
             self._process.wait(timeout=40)
             record: dict[str, Any] = json.loads((self.path / "stop.json").read_text())
@@ -739,5 +768,5 @@ class Isolation:
             evidence,
             handback=stop["confirmed"],
             stop=stop,
-            archive_only=not live or time.monotonic() >= self.deadline,
+            archive_only=not live or stop.get("timed_out", False) or time.monotonic() >= self.deadline,
         )
