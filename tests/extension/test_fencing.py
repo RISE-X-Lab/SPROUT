@@ -409,3 +409,17 @@ def test_local_dispatch(store, tmp_path):
         assert script.send().status_code >= 400 and not script.calls
     assert api.renew(s.worker, lease, 1).sequence == 1
     print("server lease still renewable, local admission closed before settlement, forwards=0")
+
+
+def test_monitor(exp, tmp_path, monkeypatch):
+    monkeypatch.setattr(worker, "HEARTBEAT_SECONDS", 0.05)
+    run = worker.Isolation(
+        exp.first, time.monotonic(), tmp_path, [sys.executable, "-c", "import time; time.sleep(.3)"], CLEAN
+    )
+    stop = run.monitor(exp.api, exp.token)
+    assert stop["confirmed"] and not stop["forced"]
+    with exp.store.transaction() as db:
+        assert db.execute("SELECT sequence FROM task_leases").fetchone()[0] > 0
+    assert run.complete(exp.api, exp.token, worker.Evidence("completed", {"reward": 0})) == "unsuccessful"
+    assert exp.api.counts(exp.lab.reader, "study") == {"unsuccessful": 1}
+    print("short heartbeat loop renewed, clean group exit, unsuccessful=1 infrastructure=0")
