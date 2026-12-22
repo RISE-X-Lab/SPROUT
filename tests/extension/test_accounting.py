@@ -7,11 +7,11 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
-from sprout_ext.ledger import Denied, FundedLeases, Ledger, Receipt
 
 from sprout_ext.client import initialize_submissions, submit
 from sprout_ext.inputs import pack_task
 from sprout_ext.leases import LeaseLost, hold_expired, install
+from sprout_ext.ledger import Denied, FundedLeases, Ledger, Receipt
 from sprout_ext.service import Principal, Service
 
 RATES = {"input": D("0.01"), "output": D("0.02"), "cache": D("0.005"), "reasoning": D("0.03")}
@@ -310,3 +310,46 @@ def test_exact(s):
     view = book.balance()
     assert view.confirmed == D("3e-29") and view.available == D("0.99999999999999999999999999997")
     print(f"confirmed={view.confirmed:f} available={view.available:f}")
+
+
+def test_expired_hold(s):
+    lease = s.claim()
+    assert not s.book.reconcile_unused(lease.attempt)
+    with s.store.transaction() as db:
+        db.execute("UPDATE task_leases SET expires_at=0 WHERE attempt=%s", (lease.attempt,))
+    s.check("0", ".30", ".70")
+    assert s.book.reconcile_unused(lease.attempt)
+    assert not s.book.reconcile_unused(lease.attempt)
+    s.check("0", "0", "1")
+    print("expired unconverted hold retained until explicit reconciliation")
+
+
+def test_conflicting_identity(s):
+    lease = s.claim()
+    assert s.reserve(lease)
+    a = lease.attempt
+    assert s.book.settle(a, "1", Receipt("unknown", request_id="p1")) == "pending"
+    wrong = Receipt("provider", D(".01"), request_id="p2")
+    assert s.book.settle(a, "1", wrong) == "conflict"
+    s.check("0", ".30", ".70")
+    right = Receipt("provider", D(".09"), request_id="p1")
+    assert s.book.settle(a, "1", right) == "conflict"
+    assert s.book.reconcile(a, "1", right)
+    s.check(".09", "0", ".91")
+    print("differing provider reference quarantined, adjudicated charge=0.09")
+
+
+def test_smaller(s):
+    lease = s.claim()
+    with pytest.raises(Denied):
+        s.reserve(lease, bound={"input": 1})
+    s.check("0", ".30", ".70")
+    assert s.reserve(lease, bound=units(2, 1))
+    s.check("0", ".04", ".96")
+    other = Ledger(s.store, "other")
+    other.open("study", D(2), RATES)
+    with pytest.raises(Denied):
+        other.settle(lease.attempt, "1", Receipt("provider", D(".01")))
+    assert other.balance().confirmed == 0
+    s.check("0", ".04", ".96")
+    print("incomplete request denied, smaller bound returned 0.26, cross-account receipt denied")
