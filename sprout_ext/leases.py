@@ -107,6 +107,9 @@ class Leases:
         self._service = service
         self._admit = admit
 
+    def _on_claim(self, db: Connection, lease: Lease) -> None:
+        """Attach new-attempt state before commit. Raising rolls back the entire claim."""
+
     def claim(self, bearer: str, experiment: str, task: str, request_id: str) -> Grant | None:
         """A retry can recover the current grant, never extend it. Use a new ID per pull."""
         if not task.strip() or not request_id.strip():
@@ -150,6 +153,7 @@ class Leases:
             if not inserted.rowcount:
                 raise ValueError("claim request changed task")
             db.execute("UPDATE submitted_tasks SET state='leased' WHERE task_id=%s", (task,))
+            self._on_claim(db, lease)
             return Grant(lease, now, expiry)
 
     @contextmanager

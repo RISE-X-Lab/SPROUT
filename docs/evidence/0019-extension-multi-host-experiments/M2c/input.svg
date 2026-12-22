@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="568" viewBox="0 0 920 568" role="img"><title>How three receipts add up to 0.37 USD</title><desc>Case 11    /    One attempt, three call IDs, each reported twice. Rates are USD per unit.</desc>
+<rect x="0" y="0" width="920" height="568" fill="#f1f5fa" rx="12"/>
+<text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-5     •     M2c                                        LOCAL EVIDENCE     /     03</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">How three receipts add up to 0.37 USD</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Case 11    /    One attempt, three call IDs, each reported twice. Rates are USD per unit.</text>
+<rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="142" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Frozen rates</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Input 0.01    /    Output 0.02</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Cache 0.005    /    Reasoning 0.03    /    disjoint units</text>
+<rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="238" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Calls 1 and 3</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Two reported amounts of 0.12 each</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Equal amounts on distinct calls both count. Replays add zero.</text>
+<rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Call 2</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">4 input + 2 output + 4 cache + 1 reasoning</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">0.04 + 0.04 + 0.02 + 0.03 = 0.13 at the frozen rates</text>
+<rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Balance</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Confirmed 0.37    /    available 0.63</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Pending 0. Three forwards. Six reports. Three ledger rows.</text>
+<text x="34" y="548" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">Only receipts attributed to a reserved call can settle it. Parent totals and duplicate event streams stay out.</text>
+</svg>
