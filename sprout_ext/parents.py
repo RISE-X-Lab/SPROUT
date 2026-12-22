@@ -468,42 +468,45 @@ class Parents:
         with self.service.authorized(token, role="reader", experiment=self.worker.experiment) as (db, _):
             return self._load(db, branch)[1]
 
-    def _lock_input(self, db: Connection, branch: str) -> str:
-        """Serialize loss and new dependents on the input before locking any branch."""
-        row = db.execute(
-            """SELECT p.id FROM parent_inputs p JOIN parent_branches b ON b.parent_id=p.id
-               WHERE b.id=%s AND p.experiment=%s FOR UPDATE OF p""",
-            (branch, self.worker.experiment),
-        ).fetchone()
-        if not row:
+    def _lock_inputs(self, db: Connection, branch: str, *, trial: bool = False) -> list[str]:
+        """Lock before branches. A sealed attempt owns one trial and one input per registered step."""
+        rows = db.execute(
+            """SELECT p.id FROM parent_branches b
+               JOIN parent_inputs source ON source.id=b.parent_id
+               JOIN parent_inputs p ON p.attempt=source.attempt AND p.experiment=source.experiment
+               WHERE b.id=%s AND source.experiment=%s AND (%s OR p.id=source.id)
+               ORDER BY p.step FOR UPDATE OF p""",
+            (branch, self.worker.experiment, trial),
+        ).fetchall()
+        if not rows:
             raise Rejected("missing branch")
-        return str(row[0])
+        return [row[0] for row in rows]
 
     @staticmethod
-    def _lose(db: Connection, parent_id: str, reason: str) -> bool:
+    def _lose(db: Connection, parent_ids: list[str], reason: str) -> bool:
         if not db.execute(
-            "UPDATE parent_inputs SET loss_reason=%s WHERE id=%s AND loss_reason IS NULL",
-            (reason, parent_id),
+            "UPDATE parent_inputs SET loss_reason=%s WHERE id=ANY(%s) AND loss_reason IS NULL",
+            (reason, parent_ids),
         ).rowcount:
             return False
         db.execute(
             """UPDATE parent_branches SET needs_choice=TRUE,proof_epoch=NULL,
                    loss_reason=%s,version=version+1
-               WHERE parent_id=%s AND loss_reason IS NULL AND NOT needs_choice""",
-            (reason, parent_id),
+               WHERE parent_id=ANY(%s) AND loss_reason IS NULL AND NOT needs_choice""",
+            (reason, parent_ids),
         )
         return True
 
     def confirm_loss(self, token: str, branch: str, version: int) -> bool:
         """The submitter confirms deletion or permanent loss. Absence alone cannot do this."""
         with self.service.authorized(token, role="submitter", experiment=self.worker.experiment) as (db, _):
-            parent_id = self._lock_input(db, branch)
+            parent_ids = self._lock_inputs(db, branch)
             parent, state = self._load(db, branch)
             if not self._same_store(parent):
                 raise Rejected("enrollment mismatch")
             if state.version != version or state.state not in ("waiting_for_parent", "released"):
                 return False
-            return self._lose(db, parent_id, "permanent loss confirmed")
+            return self._lose(db, parent_ids, "permanent loss confirmed")
 
     @staticmethod
     def _receipt(db: Connection, branch: str) -> Receipt | None:
@@ -548,15 +551,15 @@ class Parents:
             with self._worker(token) as (db, current):
                 if current != session:
                     raise Unauthorized
-                parent_id = self._lock_input(db, branch)
+                parent_ids = self._lock_inputs(db, branch, trial=item == "trial")
                 db.execute(
                     """UPDATE parent_branches SET issues=%s, proof_epoch=NULL,
                            version=version+CASE WHEN proof_epoch IS NULL THEN 0 ELSE 1 END
-                       WHERE parent_id=%s AND NOT needs_choice AND loss_reason IS NULL""",
-                    (issues, parent_id),
+                       WHERE parent_id=ANY(%s) AND NOT needs_choice AND loss_reason IS NULL""",
+                    (issues, parent_ids),
                 )
                 if deleted:
-                    self._lose(db, parent_id, "deleted " + item)
+                    self._lose(db, parent_ids, "deleted " + item)
 
         with local.pin(exclusive=True), ExitStack() as stack:
             try:
@@ -571,13 +574,13 @@ class Parents:
             with self._worker(token) as (db, current):
                 if current != session:
                     raise Unauthorized
-                parent_id = self._lock_input(db, branch)
+                parent_ids = self._lock_inputs(db, branch, trial=item == "trial")
                 if self._load(db, branch) != (parent, state):
                     raise Rejected("stale branch")
                 db.execute(
                     """UPDATE parent_branches SET issues=%s,proof_epoch=NULL,version=version+1
-                       WHERE parent_id=%s AND proof_epoch IS NOT NULL""",
-                    ([item + " cleanup"], parent_id),
+                       WHERE parent_id=ANY(%s) AND proof_epoch IS NOT NULL""",
+                    ([item + " cleanup"], parent_ids),
                 )
             try:
                 yield path
