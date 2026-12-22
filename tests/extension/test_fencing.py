@@ -390,9 +390,7 @@ def test_heartbeat(exp, tmp_path, monkeypatch):
     assert run.complete(exp.api, exp.token, worker.Evidence("completed", {"reward": 1})) == "late"
     assert exp.retry() is None
     assert exp.rows()[0]["cause"] is None
-    print(
-        "lost reply preserved deadline, sequence=1 replayed, rejection stopped group, post-stop output archived"
-    )
+    print("lost ACK kept deadline, sequence=1 replayed, rejection stopped group, post-stop output archived")
 
 
 def test_local_dispatch(store, tmp_path):

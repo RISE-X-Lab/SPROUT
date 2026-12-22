@@ -1,4 +1,4 @@
-"""Run Store authority for scripted roots. M1 retains one attempt per submitted task."""
+"""Run Store authority. Keep every generation but admit only one writer per task."""
 
 from __future__ import annotations
 
@@ -50,12 +50,30 @@ def install(db: Connection) -> None:
     db.execute("SELECT pg_advisory_xact_lock(1397772884)")
     db.execute("""
         CREATE TABLE IF NOT EXISTS task_leases (
-            task_id TEXT PRIMARY KEY REFERENCES submitted_tasks, experiment TEXT NOT NULL,
+            task_id TEXT NOT NULL REFERENCES submitted_tasks, experiment TEXT NOT NULL,
             generation BIGINT NOT NULL, attempt TEXT UNIQUE NOT NULL,
             subject TEXT NOT NULL, epoch BIGINT NOT NULL, request_id TEXT NOT NULL,
             token_hash BYTEA NOT NULL, claimed_at DOUBLE PRECISION NOT NULL,
             expires_at DOUBLE PRECISION NOT NULL, sequence BIGINT NOT NULL DEFAULT 0,
             result_digest TEXT, UNIQUE (experiment, subject, epoch, request_id)
+        )
+    """)
+    # Existing attempts already have a unique key referenced by scripted_results.
+    db.execute("""
+        ALTER TABLE task_leases DROP CONSTRAINT IF EXISTS task_leases_pkey,
+            ADD COLUMN IF NOT EXISTS cause TEXT,
+            ADD COLUMN IF NOT EXISTS evidence JSONB,
+            ADD COLUMN IF NOT EXISTS stop JSONB,
+            ADD COLUMN IF NOT EXISTS parent TEXT,
+            ADD COLUMN IF NOT EXISTS frozen TEXT;
+        CREATE UNIQUE INDEX IF NOT EXISTS task_generation ON task_leases(task_id,generation);
+        CREATE UNIQUE INDEX IF NOT EXISTS task_writer ON task_leases(task_id)
+            WHERE cause IS NULL AND result_digest IS NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS task_winner ON task_leases(task_id)
+            WHERE result_digest IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS late_outputs (
+            attempt TEXT REFERENCES task_leases(attempt), digest TEXT, payload JSONB NOT NULL,
+            PRIMARY KEY(attempt,digest)
         )
     """)
 
@@ -84,7 +102,7 @@ def hold_expired(db: Connection, experiment: str, task: str) -> bool:
         db.execute(
             """UPDATE submitted_tasks SET state='held' WHERE task_id=%s
            AND EXISTS (SELECT FROM task_leases WHERE task_id=%s
-                       AND expires_at<=%s AND result_digest IS NULL)""",
+                       AND cause IS NULL AND expires_at<=%s AND result_digest IS NULL)""",
             (task, task, _now(db)),
         ).rowcount
         == 1
@@ -118,43 +136,56 @@ class Leases:
             current = _lock(db, experiment, task)
             if not current or current.state not in ("queued", "leased"):
                 return None
-            owner = (session.principal.subject, session.epoch)
-            if self._admit(db, session, current) is not True:
-                return None
-            if current.state == "leased":
-                row = db.execute(
-                    """SELECT generation, attempt, expires_at, sequence FROM task_leases
-                       WHERE task_id=%s AND subject=%s AND epoch=%s AND request_id=%s
-                       AND result_digest IS NULL""",
-                    (task, *owner, request_id),
-                ).fetchone()
-                if not row:
-                    return None
-                generation, attempt, expiry, sequence = row
-                now = _now(db)
-                if now >= expiry:
-                    raise LeaseLost
-                lease = Lease(experiment, task, generation, attempt, _token(bearer, attempt))
-                return Grant(lease, now, expiry, sequence)
+            return self._pull(db, session, bearer, current, request_id, 1, replay=current.state == "leased")
 
-            now = _now(db)
-            expiry = min(now + LEASE_SECONDS, session.expires_at)
-            if expiry - now <= LEASE_SECONDS - ISOLATION_SECONDS:
+    def _pull(
+        self,
+        db: Connection,
+        session: Session,
+        bearer: str,
+        current: Task,
+        request_id: str,
+        generation: int,
+        *,
+        replay: bool,
+    ) -> Grant | None:
+        task, experiment = current.task_id, current.experiment
+        owner = (session.principal.subject, session.epoch)
+        if self._admit(db, session, current) is not True:
+            return None
+        if replay:
+            row = db.execute(
+                """SELECT generation, attempt, expires_at, sequence FROM task_leases
+                   WHERE task_id=%s AND subject=%s AND epoch=%s AND request_id=%s
+                   AND cause IS NULL AND result_digest IS NULL""",
+                (task, *owner, request_id),
+            ).fetchone()
+            if not row:
                 return None
-            attempt = secrets.token_hex(32)
-            lease = Lease(experiment, task, 1, attempt, _token(bearer, attempt))
-            inserted = db.execute(
-                """INSERT INTO task_leases
-                   (task_id, experiment, generation, attempt, subject, epoch, request_id,
-                    token_hash, claimed_at, expires_at) VALUES (%s,%s,1,%s,%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT (experiment,subject,epoch,request_id) DO NOTHING""",
-                (task, experiment, attempt, *owner, request_id, _hash(lease.token), now, expiry),
-            )
-            if not inserted.rowcount:
-                raise ValueError("claim request changed task")
-            db.execute("UPDATE submitted_tasks SET state='leased' WHERE task_id=%s", (task,))
-            self._on_claim(db, lease)
-            return Grant(lease, now, expiry)
+            generation, attempt, expiry, sequence = row
+            now = _now(db)
+            if now >= expiry:
+                raise LeaseLost
+            lease = Lease(experiment, task, generation, attempt, _token(bearer, attempt))
+            return Grant(lease, now, expiry, sequence)
+        now = _now(db)
+        expiry = min(now + LEASE_SECONDS, session.expires_at)
+        if expiry - now <= LEASE_SECONDS - ISOLATION_SECONDS:
+            return None
+        attempt = secrets.token_hex(32)
+        lease = Lease(experiment, task, generation, attempt, _token(bearer, attempt))
+        inserted = db.execute(
+            """INSERT INTO task_leases
+               (task_id, experiment, generation, attempt, subject, epoch, request_id,
+                token_hash, claimed_at, expires_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (experiment,subject,epoch,request_id) DO NOTHING""",
+            (task, experiment, generation, attempt, *owner, request_id, _hash(lease.token), now, expiry),
+        )
+        if not inserted.rowcount:
+            raise ValueError("claim request changed task")
+        db.execute("UPDATE submitted_tasks SET state='leased' WHERE task_id=%s", (task,))
+        self._on_claim(db, lease)
+        return Grant(lease, now, expiry)
 
     @contextmanager
     def _owner(
@@ -166,7 +197,8 @@ class Leases:
                 raise LeaseLost
             row = db.execute(
                 """SELECT token_hash, expires_at, result_digest, sequence FROM task_leases
-                   WHERE task_id=%s AND generation=%s AND attempt=%s AND subject=%s AND epoch=%s""",
+                   WHERE cause IS NULL AND task_id=%s AND generation=%s AND attempt=%s
+                   AND subject=%s AND epoch=%s""",
                 (lease.task, lease.generation, lease.attempt, session.principal.subject, session.epoch),
             ).fetchone()
             if row is None or not hmac.compare_digest(row[0], _hash(lease.token)):
@@ -250,6 +282,11 @@ class Watchdog:
         if not self.acknowledge(grant, sent):
             self.lost()
             raise LeaseLost
+
+    @property
+    def deadline(self) -> float:
+        with self._lock:
+            return self._deadline
 
     def _close(self) -> None:
         self._closed = True
