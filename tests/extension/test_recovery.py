@@ -309,3 +309,138 @@ def test_store_disappears(case):
         asyncio.run(dispatch())
     assert c.status().state == WAIT and c.status().version == 2
     print("store unavailable before pin, waiting version=2")
+
+
+async def _use(parents, token, branch, version, local):
+    async with parents.pinned(token, branch, version, local) as target:
+        return target.step
+
+
+@pytest.mark.parametrize("mode", ["same", "rotated", "removed", "verifier"])
+def test_restart(case, socket_dir, mode):
+    from contextlib import closing
+
+    from sprout_ext.store import Store
+
+    c = case
+    assert c.proof(c.token)
+    reader = c.read()
+    keys = c.keys.copy()
+    if mode == "rotated":
+        keys[c.worker] = secrets.token_urlsafe(32)
+    elif mode == "removed":
+        del keys[c.worker]
+    elif mode == "verifier":
+        with c.store.transaction() as db:
+            db.execute(
+                "UPDATE sessions SET verifier=%s WHERE role='worker' AND subject=%s",
+                (b"changed", c.worker.subject),
+            )
+    c.store.close()
+    with closing(Store(socket_dir)) as reopened:
+        api = Service(reopened, keys, clock=lambda: c.now[0])
+        parents = replace(c.parents, service=api)
+        start = c.now[0]
+        observations = []
+        for offset in (0, 300, 600):
+            c.now[0] = start + offset
+            if mode == "same":
+                assert asyncio.run(_use(parents, c.token, c.branch, 1, c.local)) == 2
+            else:
+                with pytest.raises(Unauthorized):
+                    asyncio.run(_use(parents, c.token, c.branch, 1, c.local))
+            state = parents.status(reader, c.branch)
+            observations.append((state.state, state.version))
+            print(mode, offset, state.state, state.version)
+        expected = ("released", 1) if mode == "same" else (WAIT, 2)
+        assert observations == [expected] * 3
+        if mode != "same":
+            restored = replace(c.parents, service=Service(reopened, c.keys, clock=lambda: c.now[0]))
+            token = restored.service.login(c.keys[c.worker])[1]
+            assert not asyncio.run(restored.prove(token, c.branch, 1, c.local))
+            assert asyncio.run(restored.prove(token, c.branch, 2, c.local))
+            assert asyncio.run(_use(restored, token, c.branch, 2, c.local)) == 2
+            print("new session and proof required, step=2")
+
+
+def _write_bundle(c, data):
+    with c.store.transaction() as db:
+        db.execute("UPDATE input_bundles SET payload=%s WHERE digest=%s", (data, c.bundle.digest))
+
+
+@pytest.mark.parametrize("mode", ["stored", "local"])
+def test_repair(case, mode):
+    c = case
+    assert c.proof(c.token)
+    file = c.task / "task.toml"
+    original = file.read_bytes()
+    if mode == "stored":
+        _write_bundle(c, b"!" + c.bundle.payload[1:])
+    else:
+        file.write_bytes(b"changed")
+    for _ in range(2):
+        with pytest.raises((Rejected, ValueError)):
+            asyncio.run(_use(c.parents, c.token, c.branch, 1, c.local))
+    state = c.status()
+    if mode == "stored":
+        _write_bundle(c, c.bundle.payload)
+    else:
+        file.write_bytes(original)
+    try:
+        old = asyncio.run(_use(c.parents, c.token, c.branch, 1, c.local))
+    except Rejected:
+        old = None
+    print(mode, "refusals=2", state.state, state.version, "old step", old)
+    assert (state.state, state.version, old) == (WAIT, 2, None)
+    assert c.proof(c.token, 2)
+    assert asyncio.run(_use(c.parents, c.token, c.branch, 2, c.local)) == 2
+    print("fresh proof step=2")
+
+
+@pytest.mark.parametrize("field", ["store_id", "filesystem"])
+def test_changed_store_registration(case, field):
+    c = case
+    assert c.proof(c.token)
+    changed = replace(c.parents, **{field: str(uuid4())})
+    with pytest.raises(Rejected):
+        asyncio.run(_use(changed, c.token, c.branch, 1, c.local))
+    state = c.status()
+    assert (state.state, state.version) == (WAIT, 2)
+    with pytest.raises(Rejected, match="enrollment mismatch"):
+        asyncio.run(changed.prove(c.token, c.branch, 2, c.local))
+    assert c.proof(c.token, 2)
+    print(field, "changed, old proof invalid, reverified version=2")
+
+
+@pytest.mark.parametrize("stage", ["proof", "use"])
+def test_bundle_race(case, stage):
+    c = case
+    if stage == "use":
+        assert c.proof(c.token)
+
+    def mutate(_):
+        _write_bundle(c, b"!" + c.bundle.payload[1:])
+        return tuple(c.meta)
+
+    watched = replace(c.local, subvolume=mutate)
+    with pytest.raises(Rejected, match="digest"):
+        if stage == "proof":
+            asyncio.run(c.parents.prove(c.token, c.branch, 1, watched))
+        else:
+            asyncio.run(_use(c.parents, c.token, c.branch, 1, watched))
+    state = c.status()
+    assert (state.state, state.version) == (WAIT, 1 if stage == "proof" else 2)
+    print(stage, "changed during inspection, starts=0", state.state, state.version)
+
+
+def test_stale_refusal(case):
+    c = case
+    assert c.proof(c.token)
+    token = c.login()
+    assert c.status().version == 2 and c.proof(token, 2)
+    _write_bundle(c, b"!" + c.bundle.payload[1:])
+    with pytest.raises(Rejected, match="no current proof"):
+        asyncio.run(_use(c.parents, token, c.branch, 1, c.local))
+    _write_bundle(c, c.bundle.payload)
+    assert asyncio.run(_use(c.parents, token, c.branch, 2, c.local)) == 2
+    print("stale version denied, current proof intact, step=2")
