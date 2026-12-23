@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>What can a strategy see?</title><desc>One external process receives a credential for one search. The coordinator keeps the reader session.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-5–8    •    C6, C8–10      /      M3c       01</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">What can a strategy see?</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">One external process receives a credential for one search. The coordinator keeps the reader session.</text>
+<rect x="32" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="184" fill="#00665f" font-size="22" font-weight="700">Submit</text>
+<text x="49" y="218" fill="#122c43" font-size="19" font-weight="400">Request key and search</text>
+<text x="49" y="246" fill="#122c43" font-size="19" font-weight="400">Frozen task or parent</text>
+<text x="357" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="150" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="184" fill="#2750a0" font-size="22" font-weight="700">StrategyApp</text>
+<text x="415" y="218" fill="#122c43" font-size="19" font-weight="400">HTTPS • four operations</text>
+<text x="415" y="246" fill="#122c43" font-size="19" font-weight="400">No coordinator routes</text>
+<text x="723" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="781" y="184" fill="#00665f" font-size="22" font-weight="700">Private Run Store</text>
+<text x="781" y="218" fill="#122c43" font-size="19" font-weight="400">One batch transaction</text>
+<text x="781" y="246" fill="#122c43" font-size="19" font-weight="400">Tasks plus delivery slots</text>
+<rect x="32" y="303" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="337" fill="#00665f" font-size="22" font-weight="700">Read as A</text>
+<text x="49" y="371" fill="#122c43" font-size="19" font-weight="400">Two frozen results</text>
+<text x="49" y="399" fill="#122c43" font-size="19" font-weight="400">A adds its own child</text>
+<text x="357" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="303" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="415" y="337" fill="#8a440b" font-size="22" font-weight="700">Ask for B’s result</text>
+<text x="415" y="371" fill="#122c43" font-size="19" font-weight="400">Read, poll or confirm</text>
+<text x="415" y="399" fill="#122c43" font-size="19" font-weight="400">Wrong search or ID</text>
+<text x="723" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="303" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="337" fill="#8a440b" font-size="22" font-weight="700">Refuse access</text>
+<text x="781" y="371" fill="#122c43" font-size="19" font-weight="400">403 for sibling access</text>
+<text x="781" y="399" fill="#122c43" font-size="19" font-weight="400">404 for broad export</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">The external process cannot use its credential to open the experiment-wide history.</text>
+</svg>

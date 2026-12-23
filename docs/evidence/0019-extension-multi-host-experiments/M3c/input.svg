@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Four decisions share one lineage</title><desc>The root and continuation form the frozen prefix. Each new search starts at root step 1.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-5–8    •    C6, C8–10      /      M3c       03</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">Four decisions share one lineage</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">The root and continuation form the frozen prefix. Each new search starts at root step 1.</text>
+<rect x="32" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="184" fill="#00665f" font-size="22" font-weight="700">Original search</text>
+<text x="49" y="218" fill="#122c43" font-size="19" font-weight="400">Root 0.03 plus child 0.02</text>
+<text x="49" y="246" fill="#122c43" font-size="19" font-weight="400">Five scripted calls</text>
+<text x="357" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="150" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="184" fill="#2750a0" font-size="22" font-weight="700">Frozen inputs</text>
+<text x="415" y="218" fill="#122c43" font-size="19" font-weight="400">Same digest and model</text>
+<text x="415" y="246" fill="#122c43" font-size="19" font-weight="400">Two members, step 1</text>
+<text x="723" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="781" y="184" fill="#00665f" font-size="22" font-weight="700">A and B</text>
+<text x="781" y="218" fill="#122c43" font-size="19" font-weight="400">0.80 allowance each</text>
+<text x="781" y="246" fill="#122c43" font-size="19" font-weight="400">One explicit task each</text>
+<rect x="32" y="303" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="337" fill="#00665f" font-size="22" font-weight="700">A adds 0.02</text>
+<text x="49" y="371" fill="#122c43" font-size="19" font-weight="400">Two new calls</text>
+<text x="49" y="399" fill="#122c43" font-size="19" font-weight="400">One accepted result</text>
+<text x="357" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="303" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="337" fill="#2750a0" font-size="22" font-weight="700">B adds 0.04</text>
+<text x="415" y="371" fill="#122c43" font-size="19" font-weight="400">Two calls per attempt</text>
+<text x="415" y="399" fill="#122c43" font-size="19" font-weight="400">Only the retry delivers</text>
+<text x="723" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="303" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="337" fill="#8a440b" font-size="22" font-weight="700">Ledger total 0.11</text>
+<text x="781" y="371" fill="#122c43" font-size="19" font-weight="400">5 + 2 + 4 calls</text>
+<text x="781" y="399" fill="#122c43" font-size="19" font-weight="400">No pending charges</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Simulated USD. The parent call travels in each trajectory and stays on the original ledger.</text>
+</svg>
