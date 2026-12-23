@@ -435,6 +435,16 @@ def test_external_scope(outside):
             ).status_code
             == 404
         )
+    from sprout_ext.service import Unauthorized
+
+    with pytest.raises(Unauthorized):
+        t.lab.api.export(t.keys[t.a], other)
+    assert (
+        t.http.post(
+            "/v1/strategy/read", json={"search": t.a}, headers={"Authorization": "Bearer " + t.reader}
+        ).status_code
+        == 401
+    )
     assert a.strategy("read", search=t.a)["results"] == [t.root.attempt]
     print("sibling read,poll,parent,ack=403 coordinator routes=404 frozen=1")
 
@@ -470,7 +480,7 @@ def test_external_delivery(outside, sink):
     assert client.strategy("submit", **spec) == reply
     assert counts(t.store)[:3] == before[:3]
     query = dict(search="base", key="batch")
-    (item,) = client.strategy("poll", **query)
+    (item,) = client.strategy("poll", **query, result=retry.attempt)
     assert item["result"] == retry.attempt and payload(item)["outcome"]["reward"] == 0
     assert payload(item)["calls"][0]["units"] == units(1, 3)
     d7.worker(sink, {"item": item, "choice": d7.KEEP})
@@ -491,3 +501,303 @@ def test_m3c_live_external(sink, tmp_path):
 
     with hosts.recovery("external") as gate:
         gate.external(sink, tmp_path)
+
+
+def consumer(pipe, endpoint, cert, secret, sink):
+    """External process. Only its own database and one strategy capability are provided."""
+    import ssl
+
+    import httpx
+
+    from sprout_ext.client import Client
+    from tests.extension.d7_consumer import accept, operate
+
+    with httpx.Client(
+        base_url=endpoint, verify=ssl.create_default_context(cafile=cert), trust_env=False
+    ) as http:
+        client = Client(http, secret)
+        while command := pipe.recv():
+            action, fields = command
+            lose_reply = action == "lose_ack"
+            if lose_reply:
+                action = "ack"
+            try:
+                response = client.strategy(action, **fields)
+            except httpx.HTTPStatusError as error:
+                pipe.send(error.response.status_code)
+                continue
+            if lose_reply:
+                assert response == {"ack": True}
+                pipe.send("discarded")
+                continue
+            if action == "poll":
+                for item in response:
+                    with d7.connect(sink) as db:
+                        assert accept(db, item, d7.KEEP)
+            if action == "ack":
+                with d7.connect(sink) as db:
+                    operate(db, {"receipt": {"delivery": fields["delivery"], "decision": d7.KEEP}})
+            pipe.send(response)
+
+
+def strategy_server(app, tmp):
+    import ssl
+    import subprocess
+    from wsgiref.simple_server import WSGIRequestHandler, make_server
+
+    class Quiet(WSGIRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def get_environ(self):
+            return super().get_environ() | {"HTTPS": "on"}
+
+    key = tmp / "key"
+    cert = tmp / "cert"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    server = make_server("127.0.0.1", 0, app, handler_class=Quiet)
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    return server, cert
+
+
+def external_run(g, sink, tmp):
+    import asyncio
+    import multiprocessing
+    from contextlib import contextmanager
+    from threading import Thread
+
+    from sprout_ext import sampling, worker
+    from sprout_ext.search import Searches, initialize_searches
+
+    initialize_searches(g.db)
+    sampling.initialize_sampling(g.db)
+    api = Searches(g.service, g.exp)
+    api.create(g.write, g.exp, (g.task,))
+
+    def use(owner):
+        g.api = api.recovery(owner, lambda db, s, t: t.digest == g.bundle.digest, lambda _: g.bound)
+        g.book = g.api.book
+        g.calls = []
+
+    use(g.exp)
+    app, keys = boundary(g.service, g.exp, g.write, g.read, [g.exp])
+    server, cert = strategy_server(app, tmp)
+    endpoint = f"https://127.0.0.1:{server.server_port}"
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    @contextmanager
+    def connect(owner):
+        ctx = multiprocessing.get_context("spawn")
+        local, remote = ctx.Pipe()
+        process = ctx.Process(target=consumer, args=(remote, endpoint, cert, keys[owner], sink))
+        process.start()
+        remote.close()
+
+        def send(action, **fields):
+            if action == "disconnect":
+                local.send(None)
+                process.join(15)
+                assert process.exitcode == 0
+                print("C10 consumer_exit=0 first_forward=1 work=active")
+                return None
+            local.send((action, fields))
+            assert local.poll(30)
+            answer = local.recv()
+            if action == "submit" and isinstance(answer, dict):
+                print("request", fields["key"], fields["search"][:12], "handles", answer["handles"][0][:12])
+            return answer
+
+        try:
+            yield send
+        finally:
+            if process.is_alive():
+                local.send(None)
+            process.join(15)
+            local.close()
+            assert process.exitcode == 0
+
+    def selected(owner, key, parent=None):
+        return batch(owner, g.bundle.digest, parent) | {"key": key}
+
+    def consume(owner, key, stream):
+        query = dict(search=owner, key=key)
+        with connect(owner) as send:
+            (item,) = send("poll", **query)
+            assert (item["result"], item["run"]) == (stream.attempt, stream.run)
+            data = payload(item)
+            assert data["outcome"]["rewards"] == g.verified[stream]
+            assert len(data["trajectory"]) == len(data["calls"]) == 3
+            assert send("ack", **query, delivery=item["delivery"]) == {"ack": True}
+            assert not send("poll", **query)
+            print(
+                "C10 accepted",
+                key,
+                stream.attempt[:12],
+                stream.run[:12],
+                "delivery",
+                item["delivery"],
+                "ack=1",
+            )
+
+    async def resume(branch, grant, handback=False):
+        async with g.parents.pinned(g.token, branch, g.status(branch).version, g.local) as target:
+            assert target.step == 1 and target.trial == baseline[1]
+            return await g.trial(target, baseline, grant=grant, handback=handback)
+
+    try:
+        with connect(g.exp) as send:
+            (g.task,) = send("submit", **selected(g.exp, "root"))["handles"]
+        baseline = g.baseline()
+        root = baseline[0]
+        consume(g.exp, "root", root)
+        fork = api.parent(g.read, g.exp, root.attempt, 1)
+        with connect(g.exp) as send:
+            state = send("read", search=g.exp)
+            assert state["results"] == [root.attempt] and D(state["available"]) == D(".97")
+            (task,) = send("submit", **selected(g.exp, "continue", root.attempt))["handles"]
+        branch = g.queue()
+        assert g.proof(branch)
+        continued = asyncio.run(resume(branch, g.pull(task)))[0]
+        consume(g.exp, "continue", continued)
+        assert api.lookup(g.read, g.exp, continued.attempt).fork == fork
+        assert api.reopen(g.read, g.exp).available == D(".95")
+        print(
+            "C9 continue", root.attempt[:12], "step=1 child", continued.attempt[:12], "available=0.97->0.95"
+        )
+        a, b = api.compare(g.write, g.exp, fork, D(".80"))
+        left, right = [api.reopen(g.read, owner) for owner in (a, b)]
+        assert left == right and set(left.results) == {root.attempt, continued.attempt}
+        app, keys = boundary(g.service, g.exp, g.write, g.read, [a, b])
+        server.set_app(app)
+        for owner in (a, b):
+            use(owner)
+            spec = selected(owner, "compare", root.attempt)
+            branch = g.queue()
+            assert g.proof(branch)
+            with connect(owner) as send:
+                reply = send("submit", **spec)
+                (task,) = reply["handles"]
+                grant = g.pull(task)
+                assert grant.lease.task == task
+                print(
+                    "C10 submit", owner[:12], "compare parent", root.attempt[:12], "step=1 handle", task[:12]
+                )
+                before = counts(g.db)
+                if owner == b:
+                    g.disconnect_consumer = lambda: send("disconnect")
+                    old = asyncio.run(resume(branch, grant, True))[0]
+                    assert g.disconnect_consumer is None
+            if owner == a:
+                sibling = asyncio.run(resume(branch, grant))[0]
+                consume(a, "compare", sibling)
+                continue
+            new = g.pull(task, retry=True)
+            assert new.lease.generation == 2
+            winner = asyncio.run(resume(branch, new))[0]
+            assert g.api.report(g.token, grant.lease, worker.Evidence("completed", g.verified[old])) == "late"
+            with g.db.transaction() as db:
+                assert db.execute(
+                    "SELECT count(*) FROM late_outputs WHERE attempt=%s", (old.attempt,)
+                ).fetchone() == (1,)
+            assert counts(g.db)[:3] == before[:3]
+            assert set(api.reopen(g.read, b).results) == {root.attempt, continued.attempt, winner.attempt}
+            print("C10 disconnected counts", before[:3], counts(g.db)[:3], "new_tasks=0 new_decisions=0")
+            print("C6 late", old.attempt[:12], "archived=1 winner", winner.attempt[:12], "generation=2")
+        query = dict(search=b, key="compare")
+        with connect(b) as send:
+            assert send("submit", **spec) == reply
+            assert send("read", search=b, result=sibling.attempt) == 403
+            assert send("poll", **query, result=sibling.attempt) == 403
+            final = g.central.read(g.read, winner).manifest.final
+            for seq in (final // 2, final):
+                with g.db.transaction() as db:
+                    saved = db.execute(
+                        "DELETE FROM history_chunks WHERE attempt=%s AND seq=%s RETURNING *",
+                        (winner.attempt, seq),
+                    ).fetchone()
+                assert saved and send("poll", **query) == []
+                with g.db.transaction() as db:
+                    db.execute("INSERT INTO history_chunks VALUES (%s,%s,%s,%s,%s)", saved)
+                print("C8 missing", seq, "of", final, "deliveries=0")
+            (item,) = send("poll", **query)
+        assert (item["result"], item["run"]) == (winner.attempt, winner.run)
+        body = payload(item)
+        assert body["outcome"]["rewards"] == g.verified[winner] and body["outcome"]["reward"] == 1
+        assert body["outcome"]["present"] and body["edges"] == [
+            dict(parent=asdict(root), child=asdict(winner), step=1)
+        ]
+        assert len(body["trajectory"]) == len(body["calls"]) == 3
+        assert all(
+            c["units"] == {"input": 11, "output": 7} and D(c["cost"]) == D(".01") for c in body["calls"]
+        )
+        assert [c["account"] for c in body["calls"]] == [g.exp, b, b]
+        with connect(a) as send:
+            assert send("read", search=a, result=winner.attempt) == 403
+            assert send("poll", search=a, key="compare", result=winner.attempt) == 403
+            assert send("ack", search=a, key="compare", delivery=item["delivery"]) == 403
+        with connect(b) as send:
+            assert send("submit", **spec) == reply
+            assert send("poll", **query, cursor=item["cursor"]) == [item]
+            assert send("lose_ack", **query, delivery=item["delivery"]) == "discarded"
+        with connect(b) as send:
+            assert send("ack", **query, delivery=item["delivery"]) == {"ack": True}
+            assert send("poll", **query) == []
+        with d7.connect(sink) as db:
+            rows = db.execute("SELECT envelope,pending FROM decisions JOIN queue USING(delivery)").fetchall()
+            assert len(rows) == 4 and (item, False) in rows
+            assert {r["result"] for r, _ in rows} == {
+                root.attempt,
+                continued.attempt,
+                sibling.attempt,
+                winner.attempt,
+            }
+            assert not any(pending for _, pending in rows)
+        print("C10 requested=4 delivered=4 applied=4 late=0 lost_ack_reply=1")
+        assert counts(g.db)[:3] == before[:3]
+        print(
+            "C10 consumer",
+            item["consumer"],
+            "run",
+            winner.run[:12],
+            "delivery",
+            item["delivery"],
+            "verifier=1 received=1 present=true calls=3 replay=same applied=1 ack=2 pending=0",
+        )
+        report = api.costs(g.read)
+        with g.db.transaction() as db:
+            rows = db.execute("""SELECT account,sum(actual),count(*) FROM ledger_attempts
+                JOIN ledger_calls USING(attempt) GROUP BY account""").fetchall()
+        assert {s: (x, n) for s, x, n in rows} == {g.exp: (D(".05"), 5), a: (D(".02"), 2), b: (D(".04"), 4)}
+        assert report.total == D(".11")
+        for s, x, n in rows:
+            cost = report.accounts[s]
+            assert (cost.confirmed, cost.calls, cost.pending) == (x, n, 0)
+        print("C9 frozen=2 allowance=0.80 each sibling read,poll,ack=403 shared=0.05 A=0.02 B=0.04 SQL=0.11")
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

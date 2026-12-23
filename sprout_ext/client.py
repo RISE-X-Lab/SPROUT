@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, astuple, dataclass
 from http import HTTPStatus
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 from wsgiref.types import StartResponse, WSGIEnvironment
 
@@ -15,8 +16,11 @@ import httpx
 from psycopg import Connection, OperationalError
 
 from sprout_ext.inputs import Bundle, stage_task
-from sprout_ext.service import Forbidden, Service, Unauthorized
+from sprout_ext.service import Forbidden, Service, Strategy, StrategyAccess, Unauthorized
 from sprout_ext.store import Store
+
+if TYPE_CHECKING:
+    from sprout_ext.sampling import Request
 
 
 @dataclass(frozen=True)
@@ -100,38 +104,45 @@ def submit(
     digest = bundle.digest
     with service.authorized(token, role="submitter", experiment=experiment) as (_, session):
         subject = session.principal.subject
+    _verify(bundle, digest)
+    with service.authorized(token, role="submitter", experiment=experiment) as (db, current):
+        if current != session:
+            raise Unauthorized
+        return _insert(db, experiment, subject, key, bundle, options)
+
+
+def _insert(
+    db: Connection, experiment: str, subject: str, key: str, bundle: Bundle, options: RootOptions
+) -> Task:
+    digest = bundle.digest
     request = json.dumps(
         dict(experiment=experiment, subject=subject, key=key, digest=digest, parent=None, **asdict(options)),
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
     request_digest = "sha256:" + hashlib.sha256(request).hexdigest()
-    _verify(bundle, digest)
-    with service.authorized(token, role="submitter", experiment=experiment) as (db, current):
-        if current != session:
-            raise Unauthorized
-        identity = experiment, subject, key
-        db.execute(
-            "INSERT INTO input_bundles (digest, payload) VALUES (%s, %s) ON CONFLICT (digest) DO NOTHING",
-            (digest, bundle.payload),
-        )
-        db.execute(
-            """INSERT INTO submitted_tasks
-               (task_id, experiment, subject, submission_key, digest, request_body, request_digest)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)
-               ON CONFLICT (experiment, subject, submission_key) DO NOTHING""",
-            (uuid4().hex, *identity, digest, request, request_digest),
-        )
-        row = db.execute(
-            """SELECT task_id, digest, state, request_digest FROM submitted_tasks
-               WHERE experiment=%s AND subject=%s AND submission_key=%s FOR SHARE""",
-            identity,
-        ).fetchone()
-        assert row is not None
-        task = Task(experiment, *row)
-        if task.request_digest != request_digest or task.digest != digest:
-            raise SubmissionConflict
-        return task
+    identity = experiment, subject, key
+    db.execute(
+        "INSERT INTO input_bundles (digest, payload) VALUES (%s, %s) ON CONFLICT (digest) DO NOTHING",
+        (digest, bundle.payload),
+    )
+    db.execute(
+        """INSERT INTO submitted_tasks
+           (task_id, experiment, subject, submission_key, digest, request_body, request_digest)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (experiment, subject, submission_key) DO NOTHING""",
+        (uuid4().hex, *identity, digest, request, request_digest),
+    )
+    row = db.execute(
+        """SELECT task_id, digest, state, request_digest FROM submitted_tasks
+           WHERE experiment=%s AND subject=%s AND submission_key=%s FOR SHARE""",
+        identity,
+    ).fetchone()
+    assert row is not None
+    task = Task(experiment, *row)
+    if task.request_digest != request_digest or task.digest != digest:
+        raise SubmissionConflict
+    return task
 
 
 def reopen(service: Service, token: str, experiment: str) -> list[Task]:
@@ -192,8 +203,11 @@ class SubmissionApp:
         body = json.loads(raw)
         if not isinstance(body, dict):
             raise ValueError("expected object")
+        return self._action(environ["PATH_INFO"], token, body)
+
+    def _action(self, path: str, token: str, body: dict[str, Any]) -> tuple[HTTPStatus, object]:
         experiment = _field(body, "experiment")
-        if environ["PATH_INFO"] == "/v1/reopen":
+        if path == "/v1/reopen":
             if set(body) != {"experiment"}:
                 raise ValueError("unexpected fields")
             return HTTPStatus.OK, [asdict(t) for t in reopen(self.service, token, experiment)]
@@ -216,6 +230,9 @@ class SubmissionApp:
     def __call__(self, environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
         if environ.get("PATH_INFO") not in {"/v1/submit", "/v1/reopen"}:
             return self.service(environ, start_response)
+        return self._respond(environ, start_response)
+
+    def _respond(self, environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
         headers = [("Content-Type", "application/json"), ("Cache-Control", "no-store")]
         try:
             status, data = self._dispatch(environ)
@@ -275,3 +292,148 @@ class Client:
     def reopen(self, experiment: str) -> list[Task]:
         """Use the reader session to list tasks by experiment ID without resubmitting."""
         return [Task(**item) for item in self._post("/v1/reopen", experiment=experiment).json()]
+
+    def strategy(self, action: str, **fields: object) -> Any:
+        """Use a dedicated strategy capability with the isolated strategy endpoint."""
+        return self._post("/v1/strategy/" + action, **fields).json()
+
+
+class StrategyApp(SubmissionApp):
+    """Mount separately. Never delegate unknown routes to the coordinator."""
+
+    def __init__(self, service: Service, experiment: str, writer: str, grants: dict[str, Strategy]):
+        from sprout_ext.search import Searches
+
+        super().__init__(service)
+        self.searches = Searches(service, experiment)
+        self.access = StrategyAccess(grants, writer)
+        self.writer = writer
+        with service._store.transaction() as db:
+            db.execute("SELECT pg_advisory_xact_lock(1397772884)")
+            db.execute("""CREATE TABLE IF NOT EXISTS strategy_requests(
+                experiment TEXT,search TEXT REFERENCES searches,consumer TEXT,request TEXT,
+                specification TEXT NOT NULL,handles TEXT[] NOT NULL,
+                PRIMARY KEY(experiment,search,consumer,request))""")
+
+    def __call__(self, environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
+        if environ.get("PATH_INFO") not in {
+            "/v1/strategy/submit",
+            "/v1/strategy/read",
+            "/v1/strategy/poll",
+            "/v1/strategy/ack",
+        }:
+            start_response("404 Not Found", [])
+            return []
+        return self._respond(environ, start_response)
+
+    def _action(self, path: str, token: str, body: dict[str, Any]) -> tuple[HTTPStatus, object]:
+        from sprout_ext.sampling import Request, Sampling
+
+        search = _field(body, "search")
+        grant = self.access.resolve(token, search)
+        exp = self.searches.experiment
+        reader = grant.reader
+        action = path.rsplit("/", 1)[1]
+        if action == "read":
+            if set(body) == {"search", "result"}:
+                return HTTPStatus.OK, asdict(self.searches.lookup(reader, search, _field(body, "result")))
+            if set(body) != {"search"}:
+                raise ValueError
+            state = self.searches.reopen(reader, search)
+            return HTTPStatus.OK, asdict(state) | {"available": str(state.available)}
+        key = _field(body, "key")
+        with self.service.authorized(reader, role="reader", experiment=exp) as (_, session):
+            consumer = session.principal.subject
+        scope = Request(exp, search, consumer, key)
+        if action == "submit":
+            return HTTPStatus.OK, {"handles": self._batch(scope, body, reader)}
+        inbox = Sampling(self.service, scope, scoped=True)
+        if action == "ack":
+            if set(body) != {"key", "search", "delivery"}:
+                raise ValueError
+            if not inbox.ack(reader, _field(body, "delivery")):
+                raise Forbidden
+            return HTTPStatus.OK, {"ack": True}
+        cursor = body.get("cursor", 0)
+        if (
+            body.keys() - {"key", "search", "cursor", "result"}
+            or type(cursor) is not int
+            or not 0 <= cursor < 2**63
+        ):
+            raise ValueError
+        if "result" in body:
+            self.searches.lookup(reader, search, _field(body, "result"))
+        inbox.publish(reader)
+        return HTTPStatus.OK, inbox.poll(reader, cursor=cursor, result_id=body.get("result"))
+
+    def _batch(self, scope: Request, body: dict[str, Any], reader: str) -> list[str]:
+        from sprout_ext.sampling import request_result
+        from sprout_ext.search import Fork
+
+        spec = json.dumps(body, sort_keys=True, allow_nan=False)
+        with self.service.authorized(self.writer, role="submitter", experiment=scope.experiment) as (
+            db,
+            session,
+        ):
+            self.service._authenticate(db, reader)
+            identity = astuple(scope)
+            db.execute(
+                """INSERT INTO strategy_requests VALUES (%s,%s,%s,%s,%s,'{}')
+                        ON CONFLICT DO NOTHING""",
+                (*identity, spec),
+            )
+            row = db.execute(
+                """SELECT specification,handles FROM strategy_requests
+                WHERE (experiment,search,consumer,request)=(%s,%s,%s,%s) FOR UPDATE""",
+                identity,
+            ).fetchone()
+            assert row
+            if row[0] != spec:
+                raise SubmissionConflict
+            if row[1]:
+                return list(row[1])
+            tasks = body.get("tasks")
+            if (
+                set(body) != {"search", "key", "tasks", "parameters", "outputs"}
+                or not isinstance(tasks, list)
+                or not tasks
+                or body["outputs"] != ["trajectory"]
+            ):
+                raise ValueError
+            handles = []
+            for selected in tasks:
+                if not isinstance(selected, dict) or set(selected) not in (
+                    {"input"},
+                    {"input", "parent", "step"},
+                ):
+                    raise ValueError
+                digest = _field(selected, "input")
+                data = db.execute(
+                    """SELECT payload FROM input_bundles JOIN searches ON digest=ANY(inputs)
+                    JOIN ledger_accounts USING(id) WHERE id=%s AND experiment=%s AND digest=%s""",
+                    (scope.search, scope.experiment, digest),
+                ).fetchone()
+                if not data:
+                    raise Forbidden
+                bundle = Bundle(data[0])
+                run = bundle.manifest["run"]
+                if bundle.digest != digest or body["parameters"] != {k: run[k] for k in ("model", "options")}:
+                    raise ValueError
+                fork = Fork(_field(selected, "parent"), selected["step"]) if "parent" in selected else None
+                task = _insert(
+                    db,
+                    scope.experiment,
+                    session.principal.subject,
+                    uuid4().hex,
+                    bundle,
+                    RootOptions(search=scope.search),
+                )
+                self.searches._bind(db, session, scope.search, task.task_id, fork)
+                request_result(db, scope, task.task_id)
+                handles.append(task.task_id)
+            db.execute(
+                """UPDATE strategy_requests SET handles=%s
+                WHERE (experiment,search,consumer,request)=(%s,%s,%s,%s)""",
+                (handles, *identity),
+            )
+            return handles

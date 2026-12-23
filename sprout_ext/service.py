@@ -214,3 +214,31 @@ class Service:
         headers.append(("Content-Length", str(len(body))))
         start_response(f"{status.value} {status.phrase}", headers)
         return [body]
+
+
+@dataclass(frozen=True)
+class Strategy:
+    """Server-side binding. The reader session never crosses the external boundary."""
+
+    search: str
+    reader: str
+
+
+class StrategyAccess:
+    """Use separate high-entropy capabilities, never session or enrollment tokens."""
+
+    def __init__(self, grants: Mapping[str, Strategy], writer: str):
+        self._grants = {}
+        internal = {writer, *(grant.reader for grant in grants.values())}
+        for secret, grant in grants.items():
+            if len(secret) < 32 or not secret.isascii() or secret in internal:
+                raise ValueError("expected a dedicated strategy capability")
+            self._grants[_digest(secret)] = grant
+
+    def resolve(self, token: str, search: str) -> Strategy:
+        grant = self._grants.get(_digest(token))
+        if not grant:
+            raise Unauthorized
+        if grant.search != search:
+            raise Forbidden
+        return grant
