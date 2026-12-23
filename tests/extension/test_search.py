@@ -120,9 +120,10 @@ def test_continue(tree):
 def test_freeze(tree):
     t = tree
     child = t.finish("base", "continued", t.fork, ".05")
+    active = t.start("base", "after", t.fork)
     a, b = t.split()
     assert len({"base", a, b}) == 3
-    t.finish("base", "after", t.fork, ".01")
+    t.finish("base", "after", t.fork, ".01", retry=active)
     left, right = [t.api.reopen(t.reader, s) for s in (a, b)]
     assert left == right
     assert left.revision and left.fork == t.fork and left.available == D(".80")
@@ -199,7 +200,7 @@ def test_atomic(tree):
 def test_costs(tree):
     t = tree
     a, b = t.split()
-    t.finish(a, "left", t.fork, ".11")
+    t.finish(a, "left", t.fork, ".13")
     api, old = t.start(b, "right", t.fork)
     call = t.call(api, old, None)
     failure = worker.Evidence("infrastructure", None, "ConnectionError")
@@ -217,7 +218,7 @@ def test_costs(tree):
             """).fetchall()
         assert {s: (x, p, n) for s, x, p, n in amounts} == {
             "base": (D(".10"), 0, 1),
-            a: (D(".11"), 0, 1),
+            a: (D(".13"), 0, 1),
             b: (D(b_actual), D(pending), 2),
         }
         for s, x, p, n in amounts:
@@ -225,31 +226,35 @@ def test_costs(tree):
             assert (item.confirmed, item.pending, item.calls) == (x, p, n)
         assert report.total == sum(row[1] for row in amounts) == D(total)
         assert t.api.reopen(t.reader, b).available == D(".80") - D(b_actual) - D(pending)
-        print(f"shared=0.10 A=0.11 B={b_actual} B.pending={pending} calls=1+1+2 total=SQL={total}")
+        print(f"shared=0.10 A=0.13 B={b_actual} B.pending={pending} calls=1+1+2 total=SQL={total}")
 
-    check("0.04", "0.20", "0.25")
+    check("0.04", "0.20", "0.27")
     late = Receipt("provider", D(".07"), request_id="req-1")
     api.book.settle(old.attempt, call, late)
     assert api.book.settle(old.attempt, call, late) == "duplicate"
-    check("0.11", "0", "0.32")
+    check("0.11", "0", "0.34")
 
 
-def test_wrong_input(tree):
-
-    t = tree
+def changed_bundle():
     # Same task and model, different message bytes.
     from sprout_ext.inputs import pack_task
     from tests.extension.test_claims import SOURCE
 
-    bundle = pack_task(
+    return pack_task(
         SOURCE,
         model="openai/scripted",
         platform="linux/amd64",
         message=b"changed",
         resolve=lambda *_: "docker.io/library/python@sha256:" + "a" * 64,
     )
+
+
+def test_wrong_input(tree):
+    t = tree
     a, _ = t.split()
-    task = submit(t.study.service, t.writer, "study", "changed", bundle, options=RootOptions(search=a))
+    task = submit(
+        t.study.service, t.writer, "study", "changed", changed_bundle(), options=RootOptions(search=a)
+    )
     with pytest.raises(ValueError, match="input"):
         t.api.bind(t.writer, a, task.task_id, t.fork)
     assert t.recovery(a).claim(t.token, "study", task.task_id, "changed") is None
@@ -269,3 +274,22 @@ def test_initial_fork(tree):
     assert t.api.sample(t.reader, a, tip.attempt).lineage == (t.root, left, tip)
     assert tip.attempt not in t.api.reopen(t.reader, b).results
     print("different start rejected; own next fork=2 lineage=3 sibling_visible=0")
+
+
+def test_task_set(tree):
+    t = tree
+    bundle = changed_bundle()
+    template = submit(t.study.service, t.writer, "study", "second", bundle)
+    Ledger(t.store, "set").open("study", D("1"), RATES)
+    t.api.create(t.writer, "set", (t.study.task, template.task_id))
+    origin = t.finish("set", "start", None, ".02")
+    fork = search.Fork(origin.attempt, 1)
+    a, b = t.api.compare(t.writer, "set", fork, D(".80"))
+    for owner in (a, b):
+        assert t.api.reopen(t.reader, owner).inputs == (t.study.bundle.digest, bundle.digest)
+        t.finish(owner, "fork-" + owner, fork, ".02", source=origin)
+        task = submit(t.study.service, t.writer, "study", owner, bundle, options=RootOptions(search=owner))
+        with pytest.raises(ValueError, match="different parent input"):
+            t.api.bind(t.writer, owner, task.task_id, fork)
+        t.api.bind(t.writer, owner, task.task_id, None)
+    print("task set=2 each; different input parent denied; second task bound independently")
