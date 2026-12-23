@@ -310,7 +310,7 @@ class Host:
                 secrets.token_hex(32),
                 self.image.reference,
                 case == "dockerfile",
-                case in {"return", "loss", "offline", "fence"},
+                case in {"return", "loss", "offline", "fence", "external"},
             ),
         )
         proc.start()
@@ -708,6 +708,11 @@ sys.exit(int(state.strip()!="false"))
                 with httpx.Client(trust_env=False) as client:
                     response = client.post(upstream.url + "/v1/chat/completions", content=request.content)
                 usage = response.json().get("usage", {})
+                if self.case == "external":
+                    self.identities[response.json()["id"]] = call
+                    if self.disconnect_consumer:
+                        self.disconnect_consumer()
+                        self.disconnect_consumer = None
                 self.calls.append((lease.attempt, call, usage.get("cost_usd")))
                 return httpx.Response(response.status_code, content=response.content)
 
@@ -860,14 +865,14 @@ sys.exit(int(state.strip()!="false"))
         self.check_export(baseline)
         return baseline
 
-    async def trial(self, target=None, baseline=None, *, grant=None):
+    async def trial(self, target=None, baseline=None, *, grant=None, handback=False):
         import sprout
         from sprout._run.export import export_records
         from sprout_ext.history import Parent, Uploader
         from sprout_ext.worker import Evidence
 
         task = self.task
-        if target:
+        if target and not grant:
             task = self.submit()
             self.edges[task] = self.parent
         grant = grant or self.pull(task)
@@ -879,6 +884,9 @@ sys.exit(int(state.strip()!="false"))
             replies[0] = terminal_reply("test -f /app/seed && echo ready > /app/answer.txt")
         for reply in replies:
             reply["usage"]["cost_usd"] = "0.01"
+            if self.case == "external":
+                reply["id"] = "chatcmpl-" + uuid4().hex
+                reply["usage"]["billable_units"] = {"input": 11, "output": 7}
         retry = self.case == "offline" and not target
         if retry:
             replies.insert(0, replies[0])
@@ -914,7 +922,24 @@ sys.exit(int(state.strip()!="false"))
         records = export_records(trial.trial_dir, output=self.h.root / (lease.attempt + ".jsonl"))
         if retry:
             assert [(row["step"], row["http_status"]) for row in records[:2]] == [(1, 503), (1, 200)]
-        assert self.api.report(self.token, lease, Evidence("completed", trial.rewards)) == "success"
+        if self.case == "external":
+            from sprout._run.events import GATEWAY_RAW
+            from sprout_ext.history import RecordID
+            from sprout_ext.sampling import bind_call
+
+            events = self.central.read(self.read, stream).events
+            with self.db.transaction() as db:
+                for event in events:
+                    if event["type"] == GATEWAY_RAW:
+                        bind_call(
+                            db, RecordID(stream, event["seq"]), self.identities[event["response"]["id"]]
+                        )
+            self.verified[stream] = trial.rewards
+        if handback:
+            fault = Evidence("infrastructure", None, "ConnectionError")
+            assert self.api.report(self.token, lease, fault, handback=True) == "infrastructure"
+        else:
+            assert self.api.report(self.token, lease, Evidence("completed", trial.rewards)) == "success"
         print("manifest", self.central.read(self.read, stream).manifest)
         print(
             "uploaded",
@@ -929,6 +954,15 @@ sys.exit(int(state.strip()!="false"))
             flush=True,
         )
         return stream, trial.trial_dir, records
+
+    def external(self, sink, tmp_path):
+        from tests.extension.test_sampling import external_run
+
+        self.identities = {}
+        self.disconnect_consumer = None
+        self.verified = {}
+        self.bound = {"input": 11, "output": 8}
+        external_run(self, sink, tmp_path)
 
     def check_export(self, baseline):
         stream, path, rows = baseline

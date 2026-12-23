@@ -135,9 +135,10 @@ def _outcome(task: str, attempt: str, digest: str, data: bytes) -> dict[str, Any
 class Sampling:
     """One scoped inbox. The accepted lease joins a durable request even after restart."""
 
-    def __init__(self, service: Service, scope: Request):
+    def __init__(self, service: Service, scope: Request, *, scoped: bool = False):
         self.service = service
         self.scope = scope
+        self.scoped = scoped
         self.history = History(service, scope.experiment)
 
     @contextmanager
@@ -163,7 +164,14 @@ class Sampling:
         for position, task, attempt, run, digest, data in pending:
             try:
                 outcome = _outcome(task, attempt, digest, data)
-                sample = self.history.export(token, Stream(attempt, run))
+                if self.scoped:
+                    from sprout_ext.search import Searches
+
+                    sample = Searches(self.service, self.scope.experiment).sample(
+                        token, self.scope.search, attempt
+                    )
+                else:
+                    sample = self.history.export(token, Stream(attempt, run))
                 with self._reader(token) as db:
                     edges, calls = _evidence(db, self.scope.experiment, sample)
                     body = encode_json(
@@ -178,15 +186,17 @@ class Sampling:
                 continue
         return published
 
-    def poll(self, token: str, *, cursor: int = 0, limit: int = 100) -> list[dict[str, Any]]:
+    def poll(
+        self, token: str, *, cursor: int = 0, limit: int = 100, result_id: str | None = None
+    ) -> list[dict[str, Any]]:
         """Prefer newer positions, then wrap to all outstanding IDs, including late publications."""
         with self._reader(token) as db:
             rows = db.execute(
                 """SELECT position,delivery,result,run,payload,digest FROM sample_requests
                    WHERE (experiment,search,consumer,request)=(%s,%s,%s,%s)
-                   AND delivery IS NOT NULL AND NOT acknowledged
+                   AND delivery IS NOT NULL AND NOT acknowledged AND result=coalesce(%s,result)
                    ORDER BY position<=%s,position LIMIT %s""",
-                (*astuple(self.scope), cursor, limit),
+                (*astuple(self.scope), result_id, cursor, limit),
             )
             items = []
             for position, key, result, run, body, digest in rows:

@@ -216,31 +216,34 @@ class Searches:
     def bind(self, token: str, search: str, task: str, fork: Fork | None) -> None:
         """Bind an explicit submission once before dispatch. The client search label alone grants nothing."""
         with self.service.authorized(token, role="submitter", experiment=self.experiment) as (db, session):
-            row = db.execute(
-                """SELECT q.digest,q.request_body,s.inputs,s.fork,s.step
-                FROM submitted_tasks q JOIN ledger_accounts a ON q.experiment=a.experiment
-                JOIN searches s ON a.id=s.id WHERE q.task_id=%s AND q.subject=%s
-                AND q.experiment=%s AND q.state='queued' AND s.id=%s FOR UPDATE OF q,s""",
-                (task, session.principal.subject, self.experiment, search),
-            ).fetchone()
-            if not row or json.loads(row[1])["search"] != search:
-                raise ValueError("wrong search or submission")
-            if row[0] not in row[2]:
-                raise ValueError("input outside frozen task set")
-            if fork:
-                node = self._parent(db, search, fork)
-                if read_input(db, self.experiment, node.task).digest != row[0]:
-                    raise ValueError("different parent input")
-            if (
-                row[3]
-                and fork != Fork(row[3], row[4])
-                and not db.execute("SELECT 1 FROM search_tasks WHERE owner=%s LIMIT 1", (search,)).fetchone()
-            ):
-                raise ValueError("different initial fork")
-            db.execute(
-                "INSERT INTO search_tasks VALUES (%s,%s,%s,%s)",
-                (task, search, fork.result if fork else None, fork.step if fork else None),
-            )
+            self._bind(db, session, search, task, fork)
+
+    def _bind(self, db: Connection, session: Session, search: str, task: str, fork: Fork | None) -> None:
+        row = db.execute(
+            """SELECT q.digest,q.request_body,s.inputs,s.fork,s.step
+            FROM submitted_tasks q JOIN ledger_accounts a ON q.experiment=a.experiment
+            JOIN searches s ON a.id=s.id WHERE q.task_id=%s AND q.subject=%s
+            AND q.experiment=%s AND q.state='queued' AND s.id=%s FOR UPDATE OF q,s""",
+            (task, session.principal.subject, self.experiment, search),
+        ).fetchone()
+        if not row or json.loads(row[1])["search"] != search:
+            raise ValueError("wrong search or submission")
+        if row[0] not in row[2]:
+            raise ValueError("input outside frozen task set")
+        if fork:
+            node = self._parent(db, search, fork)
+            if read_input(db, self.experiment, node.task).digest != row[0]:
+                raise ValueError("different parent input")
+        if (
+            row[3]
+            and fork != Fork(row[3], row[4])
+            and not db.execute("SELECT 1 FROM search_tasks WHERE owner=%s LIMIT 1", (search,)).fetchone()
+        ):
+            raise ValueError("different initial fork")
+        db.execute(
+            "INSERT INTO search_tasks VALUES (%s,%s,%s,%s)",
+            (task, search, fork.result if fork else None, fork.step if fork else None),
+        )
 
     def recovery(self, search: str, admit: Admission, ceiling: Callable[[Lease], Units]) -> Recovery:
         """Keep the worker's local proof checks and charge the bound account across generations."""
