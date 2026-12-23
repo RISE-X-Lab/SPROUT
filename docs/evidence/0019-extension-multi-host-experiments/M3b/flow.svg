@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="630" viewBox="0 0 920 630" role="img"><title>From the Run Store to the consumer</title><desc>Case 16   /   One task, two lease generations   •   Case 15   /   One later correction</desc>
+<rect x="0" y="0" width="920" height="630" fill="#f1f5fa" rx="12"/>
+<text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-8     •     M3b                                        LOCAL EVIDENCE     /     02</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">From the Run Store to the consumer</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Case 16   /   One task, two lease generations   •   Case 15   /   One later correction</text>
+<rect x="32" y="142" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="142" width="6" height="84" fill="#435874" rx="3"/>
+<text x="55" y="177" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#435874">PostgreSQL</text>
+<text x="302" y="176" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Generation 1 archived   →   generation 2 wins</text>
+<text x="302" y="204" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A late result cannot replace the sealed result.</text>
+<rect x="32" y="238" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="238" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="273" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">C8 and ledger</text>
+<text x="302" y="272" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Check the journal and each bound receipt</text>
+<text x="302" y="300" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">A missing tail or a pending call leaves the request open.</text>
+<rect x="32" y="334" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="334" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="369" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Frozen delivery</text>
+<text x="302" y="368" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Correction from 0.07 to 0.09 stays in the ledger</text>
+<text x="302" y="396" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">One sample before and after. Replay keeps the original 0.07.</text>
+<rect x="32" y="430" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="430" width="6" height="84" fill="#08665e" rx="3"/>
+<text x="55" y="465" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">D7 consumer</text>
+<text x="302" y="464" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">Save ID, decision and queue entry together</text>
+<text x="302" y="492" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">The test process acknowledges only after commit.</text>
+<rect x="32" y="526" width="856" height="84" fill="#ffffff" rx="12"/>
+<rect x="32" y="526" width="6" height="84" fill="#a64516" rx="3"/>
+<text x="55" y="561" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">Outside M3b</text>
+<text x="302" y="560" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#112a42">External reconnect and training</text>
+<text x="302" y="588" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="400" fill="#435874">M3c covers the external client. No optimizer runs here.</text>
+<path d="M 143 226 h 16 l -8 10 z" fill="#435874"/>
+<path d="M 143 322 h 16 l -8 10 z" fill="#435874"/>
+<path d="M 143 418 h 16 l -8 10 z" fill="#435874"/>
+<path d="M 143 514 h 16 l -8 10 z" fill="#435874"/>
+</svg>
