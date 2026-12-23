@@ -1,17 +1,20 @@
 """C10 delivery on private PostgreSQL, with scripted C8 journals and the D7 consumer."""
 
 import json
+import secrets
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, replace
 from decimal import Decimal as D
 from hashlib import sha256
 
 import pytest
 
-from sprout_ext.history import Parent, RecordID
+from sprout_ext.history import Conflict, Parent, RecordID
 from sprout_ext.leases import hold_expired
 from sprout_ext.ledger import Receipt
-from sprout_ext.service import Forbidden
+from sprout_ext.service import Forbidden, Principal, Service
+from sprout_ext.store import Store
 from sprout_ext.worker import Result, WorkerLeases
 from tests.extension import test_d7_consumer as d7
 from tests.extension.test_accounting import units
@@ -82,8 +85,18 @@ def test_replay(lab, sink, cluster):
     assert (item["consumer"], item["result"], item["run"]) == ("reader", stream.attempt, stream.run)
     command = {"item": item, "choice": d7.KEEP}
     d7.worker(sink, command, crash="after_commit")
+    lab.store.close()
     cluster.stop()
     cluster.start()
+    with closing(Store(sink)) as reopened:
+        from sprout_ext.sampling import Sampling
+
+        lab.store = reopened
+        lab.feed = Sampling(Service(reopened, lab.lab.study.keys), lab.scope)
+        recover(lab, sink, item)
+
+
+def recover(lab, sink, item):
     request(lab)
     assert lab.feed.publish(lab.reader) == 0
     (again,) = lab.feed.poll(lab.reader, cursor=item["cursor"])
@@ -91,7 +104,9 @@ def test_replay(lab, sink, cluster):
     ack = d7.worker(sink, {"item": again, "choice": d7.STALE})
     assert ack == {"delivery": item["delivery"], "decision": d7.KEEP}
     assert lab.feed.ack(lab.reader, ack["delivery"])
+    assert d7.worker(sink, {"recover": item["delivery"]}) == ack
     assert lab.feed.ack(lab.reader, ack["delivery"])
+    print(f"delivery={item['delivery']} replay={again['delivery']}")
     d7.worker(sink, {"receipt": ack})
     assert not lab.feed.poll(lab.reader) and count(lab) == 1
     with d7.connect(sink) as db:
@@ -259,7 +274,17 @@ def test_scope(lab):
     with pytest.raises(Forbidden):
         Sampling(lab.lab.study.service, replace(lab.scope, consumer="another")).poll(lab.reader)
     assert lab.feed.poll(lab.reader) == [first]
-    print("distinct requests=2 IDs=2 cross-ACK=refused wrong consumer=refused")
+    principal = Principal("another", "reader", "study")
+    secret = secrets.token_urlsafe(32)
+    service = Service(lab.store, {**lab.lab.study.keys, principal: secret})
+    token = service.login(secret)[1]
+    peer = Sampling(service, replace(lab.scope, consumer="another"))
+    request(lab, scope=peer.scope)
+    assert peer.publish(token) == 1
+    (copy,) = peer.poll(token)
+    assert copy["payload"] == first["payload"] and copy["delivery"] != first["delivery"]
+    assert peer.ack(token, copy["delivery"]) and lab.feed.poll(lab.reader) == [first]
+    print("requests=2 consumers=2 IDs=3 cross-ACK=refused wrong consumer=refused")
 
 
 def test_cursor(lab):
@@ -278,3 +303,36 @@ def test_cursor(lab):
     assert replay == fast
     assert lab.feed.poll(lab.reader, cursor=behind["cursor"], limit=1) == [fast]
     print("cursor=2 recovered=1 replay=2 page-after-1=2")
+
+
+def test_binding(lab):
+    request(lab)
+    charge(lab, lab.first.lease, "b")
+    stream = finish(lab)
+    bind(lab, stream)
+    with pytest.raises(Conflict):
+        bind(lab, stream, call="b")
+    with pytest.raises(Conflict):
+        bind(lab, stream, seq=2)
+    assert lab.feed.publish(lab.reader) == 0
+    print("identical=accepted changed-call=refused reused-call=refused deliveries=0")
+
+
+def test_pending_winner(lab, cluster):
+    from sprout_ext.sampling import Sampling
+
+    request(lab)
+    stream = lab.publish(lab.first)
+    charge(lab, lab.first.lease)
+    bind(lab, stream)
+    assert lab.feed.publish(lab.reader) == 0
+    assert lab.report(lab.first) == "success"
+    lab.store.close()
+    cluster.stop()
+    cluster.start()
+    with closing(Store(cluster.directory)) as store:
+        feed = Sampling(Service(store, lab.lab.study.keys), lab.scope)
+        assert feed.publish(lab.reader) == 1
+        (item,) = feed.poll(lab.reader)
+        assert item["result"] == stream.attempt
+    print("before seal=0 after restart=1 resubmissions=0")

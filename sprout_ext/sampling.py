@@ -1,0 +1,218 @@
+"""Internal delivery for authorized requests. No scheduling or consumer decisions."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, astuple, dataclass
+from hashlib import sha256
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from psycopg import Connection
+
+from sprout._run.events import GATEWAY_RAW
+from sprout._run.journal import encode_json
+from sprout.api.types import TrialRun
+from sprout_ext.history import Conflict, History, RecordID, Sample, Stream, Withheld, _view
+from sprout_ext.service import Forbidden, Service
+from sprout_ext.store import Store
+from sprout_ext.worker import Result
+
+
+@dataclass(frozen=True)
+class Request:
+    experiment: str
+    search: str
+    consumer: str
+    request: str
+
+
+def initialize_sampling(store: Store) -> None:
+    """Install after history, worker results and funding."""
+    with store.transaction() as db:
+        db.execute("SELECT pg_advisory_xact_lock(1397772884)")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS sample_requests (
+                experiment TEXT, search TEXT, consumer TEXT, request TEXT,
+                task TEXT REFERENCES submitted_tasks, position BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
+                delivery TEXT UNIQUE, result TEXT REFERENCES task_leases(attempt), run TEXT,
+                payload TEXT, digest TEXT, acknowledged BOOLEAN NOT NULL DEFAULT FALSE,
+                PRIMARY KEY(experiment,search,consumer,request,task),
+                UNIQUE(experiment,search,consumer,request,result)
+            );
+            CREATE TABLE IF NOT EXISTS sample_calls (
+                attempt TEXT, run TEXT NOT NULL, seq BIGINT, call_id TEXT NOT NULL,
+                PRIMARY KEY(attempt,seq), UNIQUE(attempt,call_id),
+                FOREIGN KEY(attempt,run) REFERENCES history_streams(attempt,run),
+                FOREIGN KEY(attempt,call_id) REFERENCES ledger_calls
+            )
+        """)
+
+
+def request_result(db: Connection, scope: Request, task: str) -> None:
+    """Register in the caller's scoped submission transaction, before a winner is known."""
+    db.execute(
+        """INSERT INTO sample_requests(experiment,search,consumer,request,task)
+           SELECT experiment,%s,%s,%s,task_id FROM submitted_tasks
+           WHERE task_id=%s AND experiment=%s ON CONFLICT DO NOTHING""",
+        (scope.search, scope.consumer, scope.request, task, scope.experiment),
+    )
+
+
+def bind_call(db: Connection, record: RecordID, call: str) -> None:
+    """Persist a trusted, explicit correlation. Never infer calls from step or arrival order."""
+    key = (record.stream.attempt, record.stream.run, record.seq, call)
+    db.execute("INSERT INTO sample_calls VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING", key)
+    if not db.execute(
+        "SELECT 1 FROM sample_calls WHERE attempt=%s AND run=%s AND seq=%s AND call_id=%s", key
+    ).fetchone():
+        raise Conflict("call binding changed")
+
+
+def _evidence(db: Connection, experiment: str, sample: Sample) -> tuple[list[Any], list[Any]]:
+    """Pin each verified stream and its receipts until the envelope commits."""
+    calls = {}
+    edges = []
+    for index, stream in enumerate(sample.lineage):
+        view = _view(db, experiment, stream)
+        if view.issues:
+            raise Withheld("history changed")
+        if index:
+            edges.append(
+                dict(
+                    parent=asdict(sample.lineage[index - 1]),
+                    child=asdict(stream),
+                    step=view.events[0]["source_step"],
+                )
+            )
+        remaining = {e["seq"] for e in view.events if e["type"] == GATEWAY_RAW}
+        rows = db.execute(
+            """SELECT b.seq,c.call_id,a.account,c.actual,c.pending,c.conflict,c.receipt
+               FROM ledger_attempts a JOIN ledger_calls c USING(attempt)
+               LEFT JOIN sample_calls b USING(attempt,call_id)
+               WHERE a.attempt=%s AND a.hold IS NULL FOR SHARE OF a,c""",
+            (stream.attempt,),
+        )
+        for seq, call, account, actual, pending, conflict, receipt in rows:
+            if conflict or pending or actual is None or not receipt:
+                raise Withheld("unsettled call")
+            source = receipt["source"]
+            if source == "unsent" and seq is None:
+                continue
+            units = {} if source == "inserted" else receipt["units"]
+            if seq not in remaining or units is None:
+                raise Withheld("missing usage or call identity")
+            remaining.remove(seq)
+            calls[RecordID(stream, seq)] = dict(
+                **asdict(stream),
+                seq=seq,
+                call=call,
+                account=account,
+                cost=str(actual),
+                units=units,
+                source=source,
+                provider_request=receipt["request_id"],
+            )
+        if remaining:
+            raise Withheld("unmatched history")
+    return edges, [calls[key] for key in sample.ids]
+
+
+def _outcome(task: str, attempt: str, digest: str, data: bytes) -> dict[str, Any]:
+    if "sha256:" + sha256(data).hexdigest() != digest:
+        raise Withheld("damaged result")
+    result = Result(**json.loads(data))
+    if (result.task_id, result.attempt) != (task, attempt):
+        raise Withheld("result identity")
+    # Use core's scalar projection without opening any trial directory.
+    scalar = TrialRun(result.trial_name, Path(), task, result.rewards).reward
+    return dict(rewards=result.rewards, reward=scalar, present=scalar is not None, error=result.error)
+
+
+class Sampling:
+    """One scoped inbox. The accepted lease joins a durable request even after restart."""
+
+    def __init__(self, service: Service, scope: Request):
+        self.service = service
+        self.scope = scope
+        self.history = History(service, scope.experiment)
+
+    @contextmanager
+    def _reader(self, token: str) -> Iterator[Connection]:
+        with self.service.authorized(token, role="reader", experiment=self.scope.experiment) as (db, session):
+            if session.principal.subject != self.scope.consumer:
+                raise Forbidden
+            yield db
+
+    def publish(self, token: str) -> int:
+        """Revisit open requests. Close each in the same update that freezes its delivery."""
+        with self._reader(token) as db:
+            pending = db.execute(
+                """SELECT q.position,q.task,l.attempt,h.run,l.result_digest,r.payload
+                   FROM sample_requests q JOIN task_leases l ON l.task_id=q.task AND l.experiment=q.experiment
+                   JOIN history_streams h ON h.attempt=l.attempt
+                   JOIN scripted_results r ON r.attempt=l.attempt AND r.digest=l.result_digest
+                   WHERE (q.experiment,q.search,q.consumer,q.request)=(%s,%s,%s,%s)
+                   AND q.delivery IS NULL ORDER BY q.position""",
+                astuple(self.scope),
+            ).fetchall()
+        published = 0
+        for position, task, attempt, run, digest, data in pending:
+            try:
+                outcome = _outcome(task, attempt, digest, data)
+                sample = self.history.export(token, Stream(attempt, run))
+                with self._reader(token) as db:
+                    edges, calls = _evidence(db, self.scope.experiment, sample)
+                    body = encode_json(
+                        dict(trajectory=sample.records, edges=edges, calls=calls, outcome=outcome)
+                    )
+                    published += db.execute(
+                        """UPDATE sample_requests SET delivery=%s,result=%s,run=%s,payload=%s,digest=%s
+                           WHERE position=%s AND delivery IS NULL""",
+                        (uuid4().hex, attempt, run, body, sha256(body.encode()).hexdigest(), position),
+                    ).rowcount
+            except Withheld:
+                continue
+        return published
+
+    def poll(self, token: str, *, cursor: int = 0, limit: int = 100) -> list[dict[str, Any]]:
+        """Prefer newer positions, then wrap to all outstanding IDs, including late publications."""
+        with self._reader(token) as db:
+            rows = db.execute(
+                """SELECT position,delivery,result,run,payload,digest FROM sample_requests
+                   WHERE (experiment,search,consumer,request)=(%s,%s,%s,%s)
+                   AND delivery IS NOT NULL AND NOT acknowledged
+                   ORDER BY position<=%s,position LIMIT %s""",
+                (*astuple(self.scope), cursor, limit),
+            )
+            items = []
+            for position, key, result, run, body, digest in rows:
+                if sha256(body.encode()).hexdigest() != digest:
+                    raise Withheld("damaged delivery")
+                items.append(
+                    dict(
+                        **asdict(self.scope),
+                        cursor=position,
+                        delivery=key,
+                        result=result,
+                        run=run,
+                        payload=body,
+                        digest=digest,
+                        score_revision=None,
+                    )
+                )
+            return items
+
+    def ack(self, token: str, delivery: str) -> bool:
+        with self._reader(token) as db:
+            row = db.execute(
+                """SELECT acknowledged FROM sample_requests
+                   WHERE (experiment,search,consumer,request)=(%s,%s,%s,%s) AND delivery=%s FOR UPDATE""",
+                (*astuple(self.scope), delivery),
+            ).fetchone()
+            if row and not row[0]:
+                db.execute("UPDATE sample_requests SET acknowledged=TRUE WHERE delivery=%s", (delivery,))
+            return row is not None
