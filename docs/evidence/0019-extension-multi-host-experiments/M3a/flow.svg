@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>A timeout, a retry and a late receipt</title><desc>The scripted upstream receives four calls. Only confirmed amounts enter the experiment total.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-7    •    C9      /      M3a       02</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">A timeout, a retry and a late receipt</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">The scripted upstream receives four calls. Only confirmed amounts enter the experiment total.</text>
+<rect x="32" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="184" fill="#00665f" font-size="22" font-weight="700">PostgreSQL ledger</text>
+<text x="49" y="218" fill="#122c43" font-size="19" font-weight="400">Shared 0.10 once</text>
+<text x="49" y="246" fill="#122c43" font-size="19" font-weight="400">A adds 0.13</text>
+<text x="357" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="150" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="184" fill="#2750a0" font-size="22" font-weight="700">B attempts 1 and 2</text>
+<text x="415" y="218" fill="#122c43" font-size="19" font-weight="400">Timeout holds 0.20</text>
+<text x="415" y="246" fill="#122c43" font-size="19" font-weight="400">Retry costs 0.04</text>
+<text x="723" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="150" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="184" fill="#8a440b" font-size="22" font-weight="700">Before settlement</text>
+<text x="781" y="218" fill="#122c43" font-size="19" font-weight="400">B delta 0.04</text>
+<text x="781" y="246" fill="#122c43" font-size="19" font-weight="400">SQL total 0.27</text>
+<rect x="32" y="303" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="337" fill="#00665f" font-size="22" font-weight="700">Receipt for B1</text>
+<text x="49" y="371" fill="#122c43" font-size="19" font-weight="400">Late amount 0.07</text>
+<text x="49" y="399" fill="#122c43" font-size="19" font-weight="400">Replay ignored</text>
+<text x="357" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="303" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="337" fill="#2750a0" font-size="22" font-weight="700">Confirmed totals</text>
+<text x="415" y="371" fill="#122c43" font-size="19" font-weight="400">B 0.11, pending 0</text>
+<text x="415" y="399" fill="#122c43" font-size="19" font-weight="400">SQL total 0.34</text>
+<text x="723" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="303" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="337" fill="#8a440b" font-size="22" font-weight="700">Researcher view</text>
+<text x="781" y="371" fill="#122c43" font-size="19" font-weight="400">Scoped history export</text>
+<text x="781" y="399" fill="#122c43" font-size="19" font-weight="400">No training delivery</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Costs follow the original attempt. Delivery and training are outside M3a.</text>
+</svg>
