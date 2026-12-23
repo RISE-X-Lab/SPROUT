@@ -609,3 +609,19 @@ def test_repair_conflict(lab):
             "SELECT body,digest FROM history_chunks WHERE attempt=%s AND seq=1", (stream.attempt,)
         ).fetchone() == (damaged, digest(original))
     print("stored_body_replayed=true original_digest=unchanged conflict=quarantined ack=0 pin=retained")
+
+
+def test_m2g_live_offline():
+    from tests.extension import hosts
+
+    hosts.configuration()
+    with hosts.recovery("offline") as gate:
+        baseline = gate.baseline()
+        branch = gate.queue()
+        assert gate.proof(branch)
+        child = gate.resume(branch, baseline)
+        gate.replay(child)
+        with gate.offline():
+            gate.compare(baseline, child)
+            for part in ("middle", "tail"):
+                gate.withhold(child, part)

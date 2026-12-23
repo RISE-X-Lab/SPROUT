@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Which records reach a reader?</title><desc>Step 1 is pinned through the default reader. Each run has its own sequence numbers.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-3–6    •    C4–C8      /      M2g       02</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">Which records reach a reader?</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">Step 1 is pinned through the default reader. Each run has its own sequence numbers.</text>
+<rect x="32" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="184" fill="#00665f" font-size="22" font-weight="700">Parent stream</text>
+<text x="49" y="218" fill="#122c43" font-size="19" font-weight="400">Step 1 • seq 3 and 5</text>
+<text x="49" y="246" fill="#122c43" font-size="19" font-weight="400">HTTP 503 then 200</text>
+<text x="357" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="150" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="184" fill="#2750a0" font-size="22" font-weight="700">Fork boundary</text>
+<text x="415" y="218" fill="#122c43" font-size="19" font-weight="400">Include step 1</text>
+<text x="415" y="246" fill="#122c43" font-size="19" font-weight="400">Exclude later parent calls</text>
+<text x="723" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="781" y="184" fill="#00665f" font-size="22" font-weight="700">Child stream</text>
+<text x="781" y="218" fill="#122c43" font-size="19" font-weight="400">Step 2 • seq 4</text>
+<text x="781" y="246" fill="#122c43" font-size="19" font-weight="400">Step 3 • seq 7</text>
+<rect x="32" y="303" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="337" fill="#00665f" font-size="22" font-weight="700">Replay</text>
+<text x="49" y="371" fill="#122c43" font-size="19" font-weight="400">Child seq 2 repeated</text>
+<text x="49" y="399" fill="#122c43" font-size="19" font-weight="400">Manifest unchanged</text>
+<text x="357" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="303" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="415" y="337" fill="#8a440b" font-size="22" font-weight="700">Faults, separately</text>
+<text x="415" y="371" fill="#122c43" font-size="19" font-weight="400">Omit seq 5 or seq 10</text>
+<text x="415" y="399" fill="#122c43" font-size="19" font-weight="400">Detect each exact gap</text>
+<text x="723" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="303" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="781" y="337" fill="#2750a0" font-size="22" font-weight="700">Reader</text>
+<text x="781" y="371" fill="#122c43" font-size="19" font-weight="400">4 rows if intact</text>
+<text x="781" y="399" fill="#122c43" font-size="19" font-weight="400">No sample with a gap</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">The comparison covers 12 fields per record. Only local trial and parent labels change.</text>
+</svg>

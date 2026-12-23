@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import struct
 import subprocess
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager
@@ -95,12 +96,27 @@ def _filesystem(path: Path) -> str:
     return str(UUID(_read("findmnt", "-n", "-o", "UUID", "--target", str(path))))
 
 
+# Linux btrfs.h and btrfs_tree.h. GET_SUBVOL_INFO reads the containing root,
+# even for ordinary directories, so check the directory inode first.
+_BTRFS_IOC_GET_SUBVOL_INFO = 0x81F8943C
+_BTRFS_FIRST_FREE_OBJECTID = 256
+_BTRFS_ROOT_SUBVOL_RDONLY = 1 << 0
+
+
 def _subvolume(path: Path) -> tuple[str, bool]:
-    info = _read("btrfs", "subvolume", "show", str(path))
-    match = re.search(r"^\s*UUID:\s*([\da-fA-F-]+)\s*$", info, re.M)
-    if not match:
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(fd).st_ino != _BTRFS_FIRST_FREE_OBJECTID:
+            raise ValueError("not a subvolume root")
+        info = fcntl.ioctl(fd, _BTRFS_IOC_GET_SUBVOL_INFO, bytes(504))
+    finally:
+        os.close(fd)
+    # In btrfs_ioctl_get_subvol_info_args, flags and UUID follow the name and four u64s.
+    flags, raw = struct.unpack_from("=Q16s", info, 288)
+    identity = UUID(bytes=raw)
+    if not identity.int:
         raise ValueError("missing snapshot uuid")
-    return str(UUID(match[1])), _read("btrfs", "property", "get", "-ts", str(path), "ro") == "ro=true"
+    return str(identity), bool(flags & _BTRFS_ROOT_SUBVOL_RDONLY)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,236 @@
+Default snapshot reader / unprivileged
+show exit 1 ERROR: Could not search B-tree: Operation not permitted
+source stable UUID, readonly False
+snapshot stable UUID, readonly True
+nested rejected not a subvolume root
+exit=0
+
+Round 1 / C4 Restore after disconnect
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_disconnect
+store_id=f94f2ff91e bytes 159797919744 metadata 79483076608
+case return experiment 37a94a70ae
+claim 4fa7d81c06 generation 1 sent 184022.132474483 server 1797992766.145763 expiry 1797993366.145763
+trial returned 184070.366303178 reward 1.0 exception None
+manifest Manifest(final=12, raw=3, digest='fbcba6edab')
+uploaded 4fa7d81c0665 1200417fe76b generation 1 final 12 cost 0.03
+dependency c6a5d895f5 run 1200417fe7 step 1 snapshot sprout-abc63f8e66fa-0001-step-1
+offline 0.007 waiting_for_parent leases=0 calls=0 delta=0
+offline 30.015 waiting_for_parent leases=0 calls=0 delta=0
+offline 60.023 waiting_for_parent leases=0 calls=0 delta=0
+offline 90.031 waiting_for_parent leases=0 calls=0 delta=0
+offline 120.039 waiting_for_parent leases=0 calls=0 delta=0
+offline 150.046 waiting_for_parent leases=0 calls=0 delta=0
+offline 180.054 waiting_for_parent leases=0 calls=0 delta=0
+offline 210.061 waiting_for_parent leases=0 calls=0 delta=0
+offline 240.069 waiting_for_parent leases=0 calls=0 delta=0
+offline 270.076 waiting_for_parent leases=0 calls=0 delta=0
+offline 300.083 waiting_for_parent leases=0 calls=0 delta=0
+offline 330.091 waiting_for_parent leases=0 calls=0 delta=0
+offline 360.098 waiting_for_parent leases=0 calls=0 delta=0
+offline 390.105 waiting_for_parent leases=0 calls=0 delta=0
+offline 420.112 waiting_for_parent leases=0 calls=0 delta=0
+offline 450.119 waiting_for_parent leases=0 calls=0 delta=0
+offline 480.126 waiting_for_parent leases=0 calls=0 delta=0
+offline 510.133 waiting_for_parent leases=0 calls=0 delta=0
+offline 540.141 waiting_for_parent leases=0 calls=0 delta=0
+offline 570.148 waiting_for_parent leases=0 calls=0 delta=0
+offline 600.155 waiting_for_parent leases=0 calls=0 delta=0
+offline 601.107 waiting_for_parent leases=0 calls=0 delta=0
+C4 control reads 22 branch c6a5d895f550 checkpoint 172fc2d45506
+C4 rejected=store,task,directory,run,step,snapshot
+claim 15ab06193b generation 1 sent 184671.733299948 server 1797993415.745254 expiry 1797994015.745254
+trial returned 184696.237362232 reward 1.0 exception None
+manifest Manifest(final=10, raw=2, digest='f205879fe5')
+uploaded 15ab06193b55 c1151b4ec7de generation 1 final 10 cost 0.05
+ordered [('1200417fe7', 1, 3, 200, '5fbad403c08a'), ('c1151b4ec7', 2, 4, 200, 'a246567d6769'), ('c1151b4ec7', 3, 7, 200, '607a2f8b6018')]
+C4 releases=1 replay=0 cost_delta= 0.02
+1 passed, 466 deselected, 2 warnings in 680.79s (0:11:20)
+exit=0
+
+Round 1 / C5 Choose after loss
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_loss
+store_id=58f6bfb208 bytes 160713871360 metadata 79559688192
+case loss experiment 536f9e8721
+claim eb7159627d generation 1 sent 183198.393446011 server 1797991942.406691 expiry 1797992542.406691
+trial returned 183243.196083068 reward 1.0 exception None
+manifest Manifest(final=12, raw=3, digest='a4e224c74a')
+uploaded eb7159627d1c 8a259d4362ee generation 1 final 12 cost 0.03
+dependency 30ca7777a0 run 8a259d4362 step 1 snapshot sprout-e949547202a3-0001-step-1
+dependency b3de8f9783 run 8a259d4362 step 1 snapshot sprout-e949547202a3-0001-step-1
+dependency b5cf64ebfa run 8a259d4362 step 1 snapshot sprout-e949547202a3-0001-step-1
+C5 default Local uuid=matched readonly=true nested=refused
+other enrollment refused
+C5 snapshot removed, permanent loss confirmed sprout-e9495
+C5 30ca7777a093 cancel calls 3 3 budget None
+C5 b3de8f9783a2 replace calls 3 3 budget None
+C5 b5cf64ebfa5f root calls 3 3 budget 1.00
+1 passed, 466 deselected, 1 warning in 51.14s
+exit=0
+
+Round 1 / C6 Drop heartbeat replies
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_fence
+store_id=39d9f668c9 bytes 160711581696 metadata 79558475776
+case fence experiment f72464175f
+claim 72ef621119 generation 1 sent 183339.055269422 server 1797992083.068376 expiry 1797992683.068376
+dropped 30 expiry 1797992713.212253
+dropped 510 expiry 1797992713.212253
+stop {'started_at': 183879.055331965, 'forced': False, 'confirmed': True, 'group_at': 183879.075441469, 'containers_at': 183882.643624611, 'timed_out': True}
+claim b05bdbf895 generation 2 sent 183969.400869684 server 1797992713.413763 expiry 1797993313.413763
+trial returned 184015.127046383 reward 1.0 exception None
+manifest Manifest(final=12, raw=3, digest='8744d43a5a')
+uploaded b05bdbf895c2 ec85a1a72fe1 generation 2 final 12 cost 0.03
+winner sample [('ec85a1a72fe1', 3), ('ec85a1a72fe1', 6), ('ec85a1a72fe1', 9)]
+generation=1,2 72ef621119c1 b05bdbf895c2 lost 17
+C6 {"archived": 1, "container": 543.5883551889856, "earliest": 600.0014691930264, "last_send": 0, "latest": 630.1455302815884, "process": 540.0201720469922, "replacement": 630.3468561749905, "uncertainty": 0.0001840591, "winners": 1}
+1 passed, 466 deselected, 1 warning in 682.24s (0:11:22)
+exit=0
+
+Round 1 / C7 Account for retries
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_costs
+store_id=022b4c90aa bytes 160712978432 metadata 79559491584
+case costs experiment 3483cfcdda
+claim cbcc893df3 generation 1 sent 183245.935615003 server 1797991989.948164 expiry 1797992589.948164
+claim 5bd2e360ca generation 2 sent 183246.486937939 server 1797991990.499735 expiry 1797992590.499735
+claim c4be6ae505 generation 3 sent 183247.007941903 server 1797991991.020514 expiry 1797992591.020514
+claim 4e402474c8 generation 1 sent 183247.538860993 server 1797991991.550776 expiry 1797992591.550776
+claim 801c0ab456 generation 1 sent 183248.066690039 server 1797991992.078599 expiry 1797992592.078599
+states ['exhausted', 'finished', 'budget_exhausted'] late=settled replay=duplicate available 0.19
+calls [('cbcc893df3', '20e331c5db', None), ('5bd2e360ca', 'c255bf6261', '0.07'), ('c4be6ae505', '468a4a4fef', None), ('4e402474c8', '7a33817565', '0.07'), ('801c0ab456', 'd8e2de3045', None), ('801c0ab456', 'd303f59bed', None)]
+C7 {'attempts': [3, 1, 1], 'forwards': 6, 'ledger_calls': 6, 'sum': Decimal('0.21'), 'confirmed': Decimal('0.21'), 'pending': Decimal('0.60')}
+1 passed, 466 deselected in 4.38s
+exit=0
+
+Round 1 / C8 Export without worker files
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_offline
+store_id=83a3f0001e bytes 160712978432 metadata 79559491584
+case offline experiment 87108c0263
+claim 7285d0915c generation 1 sent 183254.35405599 server 1797991998.367333 expiry 1797992598.367333
+trial returned 183307.168514408 reward 1.0 exception None
+manifest Manifest(final=14, raw=4, digest='a3d7c390f6')
+uploaded 7285d0915cec d64824ae91f5 generation 1 final 14 cost 0.04
+dependency f27ccf1542 run d64824ae91 step 1 snapshot sprout-b309511fc1dd-0001-step-1
+claim fddb1677c8 generation 1 sent 183307.377086121 server 1797992051.389003 expiry 1797992651.389003
+trial returned 183332.296650952 reward 1.0 exception None
+manifest Manifest(final=10, raw=2, digest='89bc5b89d2')
+uploaded fddb1677c8fa 297c0936ce79 generation 1 final 10 cost 0.06
+replayed seq=2 Manifest(final=10, raw=2, digest='89bc5b89d2')
+ordered [('d64824ae91', 1, 3, 503, '815079c6debc'), ('d64824ae91', 1, 5, 200, 'e2416de38af1'), ('297c0936ce', 2, 4, 200, 'ab4e6a2acdbe'), ('297c0936ce', 3, 7, 200, '2669116f280e')]
+C8 middle ((5, 5),) sample=withheld
+C8 tail ((10, 10),) sample=withheld
+1 passed, 466 deselected, 2 warnings in 84.00s (0:01:24)
+exit=0
+
+Round 2 / C4 Restore after disconnect
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_disconnect
+store_id=d4622a59e7 bytes 160334786560 metadata 79214084096
+case return experiment 2af22363e9
+claim 4cad68be1f generation 1 sent 185528.935741502 server 1797994272.948858 expiry 1797994872.948858
+trial returned 185574.719284715 reward 1.0 exception None
+manifest Manifest(final=12, raw=3, digest='d2219c30fd')
+uploaded 4cad68be1f59 66b549a0cf28 generation 1 final 12 cost 0.03
+dependency ef3d077007 run 66b549a0cf step 1 snapshot sprout-d8ddbf964909-0001-step-1
+offline 0.008 waiting_for_parent leases=0 calls=0 delta=0
+offline 30.016 waiting_for_parent leases=0 calls=0 delta=0
+offline 60.024 waiting_for_parent leases=0 calls=0 delta=0
+offline 90.033 waiting_for_parent leases=0 calls=0 delta=0
+offline 120.04 waiting_for_parent leases=0 calls=0 delta=0
+offline 150.048 waiting_for_parent leases=0 calls=0 delta=0
+offline 180.055 waiting_for_parent leases=0 calls=0 delta=0
+offline 210.063 waiting_for_parent leases=0 calls=0 delta=0
+offline 240.07 waiting_for_parent leases=0 calls=0 delta=0
+offline 270.077 waiting_for_parent leases=0 calls=0 delta=0
+offline 300.084 waiting_for_parent leases=0 calls=0 delta=0
+offline 330.091 waiting_for_parent leases=0 calls=0 delta=0
+offline 360.099 waiting_for_parent leases=0 calls=0 delta=0
+offline 390.106 waiting_for_parent leases=0 calls=0 delta=0
+offline 420.113 waiting_for_parent leases=0 calls=0 delta=0
+offline 450.12 waiting_for_parent leases=0 calls=0 delta=0
+offline 480.127 waiting_for_parent leases=0 calls=0 delta=0
+offline 510.134 waiting_for_parent leases=0 calls=0 delta=0
+offline 540.141 waiting_for_parent leases=0 calls=0 delta=0
+offline 570.148 waiting_for_parent leases=0 calls=0 delta=0
+offline 600.155 waiting_for_parent leases=0 calls=0 delta=0
+offline 601.107 waiting_for_parent leases=0 calls=0 delta=0
+C4 control reads 22 branch ef3d0770072f checkpoint 1acb7b11ef3f
+C4 rejected=store,task,directory,run,step,snapshot
+claim 6f6a81c882 generation 1 sent 186176.16300671 server 1797994920.174962 expiry 1797995520.174962
+trial returned 186201.272361455 reward 1.0 exception None
+manifest Manifest(final=10, raw=2, digest='5b96d64d42')
+uploaded 6f6a81c88229 4d2503857c5b generation 1 final 10 cost 0.05
+ordered [('66b549a0cf', 1, 3, 200, '62fce78f4edf'), ('4d2503857c', 2, 4, 200, 'a12899686163'), ('4d2503857c', 3, 7, 200, '71f6eb06ae0a')]
+C4 releases=1 replay=0 cost_delta= 0.02
+1 passed, 466 deselected, 2 warnings in 678.15s (0:11:18)
+exit=0
+
+Round 2 / C5 Choose after loss
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_loss
+store_id=54eba86c9d bytes 158883176448 metadata 79405547520
+case loss experiment df9cb2398a
+claim ea9798e57b generation 1 sent 184704.167715698 server 1797993448.181052 expiry 1797994048.181052
+trial returned 184750.27553994 reward 1.0 exception None
+manifest Manifest(final=12, raw=3, digest='57f27b6c00')
+uploaded ea9798e57b28 491825008b82 generation 1 final 12 cost 0.03
+dependency 27ba4396c6 run 491825008b step 1 snapshot sprout-177bdd496142-0001-step-1
+dependency 1694f09194 run 491825008b step 1 snapshot sprout-177bdd496142-0001-step-1
+dependency 3aef6391cb run 491825008b step 1 snapshot sprout-177bdd496142-0001-step-1
+C5 default Local uuid=matched readonly=true nested=refused
+other enrollment refused
+C5 snapshot removed, permanent loss confirmed sprout-177bd
+C5 27ba4396c601 cancel calls 3 3 budget None
+C5 1694f09194ac replace calls 3 3 budget None
+C5 3aef6391cb1b root calls 3 3 budget 1.00
+1 passed, 466 deselected, 1 warning in 52.25s
+exit=0
+
+Round 2 / C6 Drop heartbeat replies
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_fence
+store_id=3066feeedf bytes 161248448512 metadata 79290023936
+case fence experiment 1a986a1b9f
+claim 56effde39e generation 1 sent 184844.858077266 server 1797993588.870913 expiry 1797994188.870913
+dropped 30 expiry 1797994219.011164
+dropped 510 expiry 1797994219.011164
+stop {'started_at': 185384.858139966, 'forced': False, 'confirmed': True, 'group_at': 185384.878255295, 'containers_at': 185388.296259265, 'timed_out': True}
+claim 5a93acba3a generation 2 sent 185475.199757241 server 1797994219.212843 expiry 1797994819.212843
+trial returned 185522.407512308 reward 1.0 exception None
+manifest Manifest(final=12, raw=3, digest='034af06624')
+uploaded 5a93acba3a1c e6b67f3eb18a generation 2 final 12 cost 0.03
+winner sample [('e6b67f3eb18a', 3), ('e6b67f3eb18a', 6), ('e6b67f3eb18a', 9)]
+generation=1,2 56effde39eaa 5a93acba3a1c lost 17
+C6 {"archived": 1, "container": 543.438181998994, "earliest": 600.0012414672237, "last_send": 0, "latest": 630.1416132666927, "process": 540.0201780290226, "replacement": 630.3431713797909, "uncertainty": 0.0001208782, "winners": 1}
+1 passed, 466 deselected, 1 warning in 683.64s (0:11:23)
+exit=0
+
+Round 2 / C7 Account for retries
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_costs
+store_id=ad36f73c0c bytes 161249845248 metadata 79290990592
+case costs experiment 79e7b58685
+claim f7ee37f34c generation 1 sent 184752.763049658 server 1797993496.775653 expiry 1797994096.775653
+claim bd03cf0171 generation 2 sent 184753.316714775 server 1797993497.329491 expiry 1797994097.329491
+claim aa1236abc3 generation 3 sent 184753.837664791 server 1797993497.850212 expiry 1797994097.850212
+claim 4b547174cc generation 1 sent 184754.369525522 server 1797993498.381437 expiry 1797994098.381437
+claim 88c5b9eddb generation 1 sent 184754.899659484 server 1797993498.911612 expiry 1797994098.911612
+states ['exhausted', 'finished', 'budget_exhausted'] late=settled replay=duplicate available 0.19
+calls [('f7ee37f34c', '8d3bb4e542', None), ('bd03cf0171', '29d7d739f2', '0.07'), ('aa1236abc3', 'f4f52c42c8', None), ('4b547174cc', 'ce083bc45f', '0.07'), ('88c5b9eddb', '313eda4a7b', None), ('88c5b9eddb', '725bc9f2bb', None)]
+C7 {'attempts': [3, 1, 1], 'forwards': 6, 'ledger_calls': 6, 'sum': Decimal('0.21'), 'confirmed': Decimal('0.21'), 'pending': Decimal('0.60')}
+1 passed, 466 deselected in 4.38s
+exit=0
+
+Round 2 / C8 Export without worker files
+python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k m2g_live_offline
+store_id=d9f592f6c3 bytes 161249845248 metadata 79290990592
+case offline experiment ebb3d77cd0
+claim c3a7a1a1fc generation 1 sent 184761.583362456 server 1797993505.596656 expiry 1797994105.596656
+trial returned 184813.419209111 reward 1.0 exception None
+manifest Manifest(final=14, raw=4, digest='2dd880a118')
+uploaded c3a7a1a1fc74 936b5010ec79 generation 1 final 14 cost 0.04
+dependency 7d5b233eaa run 936b5010ec step 1 snapshot sprout-eb212ae5a341-0001-step-1
+claim 10c1cdca14 generation 1 sent 184813.961761758 server 1797993557.973663 expiry 1797994157.973663
+trial returned 184838.146531218 reward 1.0 exception None
+manifest Manifest(final=10, raw=2, digest='f2667e7680')
+uploaded 10c1cdca1417 addbbeff8bca generation 1 final 10 cost 0.06
+replayed seq=2 Manifest(final=10, raw=2, digest='f2667e7680')
+ordered [('936b5010ec', 1, 3, 503, '12a109d67bae'), ('936b5010ec', 1, 5, 200, '22916ba51f8d'), ('addbbeff8b', 2, 4, 200, '36226890d30b'), ('addbbeff8b', 3, 7, 200, '0b80398c5ff6')]
+C8 middle ((5, 5),) sample=withheld
+C8 tail ((10, 10),) sample=withheld
+1 passed, 466 deselected, 2 warnings in 83.06s (0:01:23)
+exit=0

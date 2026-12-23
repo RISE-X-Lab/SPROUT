@@ -454,3 +454,78 @@ def test_stale_refusal(case):
     _write_bundle(c, c.bundle.payload)
     assert asyncio.run(_use(c.parents, token, c.branch, 2, c.local)) == 2
     print("stale version denied, current proof intact, step=2")
+
+
+@pytest.mark.parametrize("readonly", [False, True])
+def test_default_snapshot_identity(tmp_path, monkeypatch, readonly):
+    import fcntl
+    import os
+    import struct
+
+    identity = uuid4()
+    info = struct.pack("=288xQ16s192x", int(readonly), identity.bytes)
+    local = Local(tmp_path, tmp_path)
+
+    def snapshot(fd, request, buffer):
+        assert request == 0x81F8943C and len(buffer) == len(info)
+        return info
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fstat", lambda fd: SimpleNamespace(st_ino=256))
+        patch.setattr(fcntl, "ioctl", snapshot)
+        assert local.subvolume(tmp_path) == (str(identity), readonly)
+        with pytest.raises(ValueError, match="missing snapshot uuid"):
+            info = bytes(len(info))
+            local.subvolume(tmp_path)
+
+
+def test_default_snapshot_rejects_nonroot(tmp_path):
+    local = Local(tmp_path, tmp_path)
+    with pytest.raises(ValueError, match="subvolume root"):
+        local.subvolume(tmp_path)
+    link = tmp_path / "alias"
+    link.symlink_to(tmp_path)
+    with pytest.raises(OSError):
+        local.subvolume(link)
+
+
+def test_m2g_live_disconnect():
+    from tests.extension import hosts
+
+    hosts.configuration()
+    with hosts.recovery("return") as gate:
+        baseline = gate.baseline()
+        before = gate.balance()
+        branch = gate.queue()
+        gap = gate.disconnect(branch, baseline)
+        assert gap > LEASE_SECONDS
+        assert gate.balance() == before
+        gate.reject_mismatches(branch)
+        assert gate.proof(branch) and not gate.proof(branch)
+        child = gate.resume(branch, baseline)
+        gate.compare(baseline, child)
+        assert gate.balance() > before
+        print("C4 releases=1 replay=0 cost_delta=", gate.balance() - before)
+
+
+def test_m2g_live_loss():
+    from tests.extension import hosts
+
+    hosts.configuration()
+    with hosts.recovery("loss") as gate:
+        baseline = gate.baseline()
+        before = gate.balance()
+        branches = [gate.queue() for _ in range(3)]
+        local = Local(gate.local.root, gate.local.store)
+        parent = gate.control.describe(gate.read, branches[0]).parent
+        snapshot = local.store / "snapshots" / parent.snapshot
+        assert local.subvolume(snapshot) == (parent.subvolume, True)
+        with pytest.raises(ValueError, match="subvolume root"):
+            local.subvolume(snapshot / "app")
+        print("C5 default Local uuid=matched readonly=true nested=refused")
+        gate.remove_snapshot(branches[0])
+        for branch, action in zip(branches, ("cancel", "replace", "root"), strict=True):
+            assert gate.status(branch).state == "needs_choice"
+            gate.choose(branch, action)
+            assert gate.balance() == before
+        gate.check_export(baseline)
