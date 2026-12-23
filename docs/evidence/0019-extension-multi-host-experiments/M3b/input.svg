@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="480" viewBox="0 0 920 480" role="img"><title>What crosses the fork at step 1?</title><desc>Case 07   /   Original account for all calls   /   Scripted costs in USD</desc>
+<rect x="0" y="0" width="920" height="480" fill="#f1f5fa" rx="12"/>
+<text x="32" y="36" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="700" fill="#08665e">SPROUT    /    UC-8     •     M3b                                        LOCAL EVIDENCE     /     03</text>
+<text x="32" y="80" font-family="DejaVu Sans, sans-serif" font-size="31" font-weight="700" fill="#112a42">What crosses the fork at step 1?</text>
+<text x="32" y="114" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="400" fill="#435874">Case 07   /   Original account for all calls   /   Scripted costs in USD</text>
+<text x="52" y="164" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435874">Run</text>
+<text x="225" y="164" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435874">Sequence</text>
+<text x="411" y="164" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435874">Step</text>
+<text x="520" y="164" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435874">Call</text>
+<text x="632" y="164" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435874">Cost</text>
+<text x="732" y="164" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="#435874">Export</text>
+<rect x="32" y="177" width="856" height="46" fill="#ffffff" rx="7"/>
+<text x="52" y="207" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">parent</text>
+<text x="225" y="207" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">1</text>
+<text x="411" y="207" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">1</text>
+<text x="520" y="207" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">z</text>
+<text x="632" y="207" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">0.07</text>
+<text x="732" y="207" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Include</text>
+<rect x="32" y="229" width="856" height="46" fill="#ffffff" rx="7"/>
+<text x="52" y="259" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">parent</text>
+<text x="225" y="259" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">2</text>
+<text x="411" y="259" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">1</text>
+<text x="520" y="259" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">y</text>
+<text x="632" y="259" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">0.07</text>
+<text x="732" y="259" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Include</text>
+<rect x="32" y="281" width="856" height="46" fill="#fff3e9" rx="7"/>
+<text x="52" y="311" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#a64516">parent</text>
+<text x="225" y="311" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#a64516">3</text>
+<text x="411" y="311" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#a64516">2</text>
+<text x="520" y="311" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#a64516">x</text>
+<text x="632" y="311" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#a64516">0.07</text>
+<text x="732" y="311" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#a64516">Exclude</text>
+<rect x="32" y="333" width="856" height="46" fill="#ffffff" rx="7"/>
+<text x="52" y="363" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">child</text>
+<text x="225" y="363" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">2</text>
+<text x="411" y="363" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">2</text>
+<text x="520" y="363" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">a</text>
+<text x="632" y="363" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="400" fill="#08665e">0.07</text>
+<text x="732" y="363" font-family="DejaVu Sans, sans-serif" font-size="19" font-weight="700" fill="#08665e">Include</text>
+<text x="40" y="415" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="700" fill="#08665e">Sample    z + y + a = 0.21</text>
+<text x="457" y="415" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="700" fill="#112a42">Ledger    z + y + x + a = 0.28</text>
+<text x="40" y="455" font-family="DejaVu Sans, sans-serif" font-size="17" font-weight="400" fill="#435874">Each receipt records 1 input unit, 3 output units, 0 cached units and 0 reasoning units.</text>
+</svg>
