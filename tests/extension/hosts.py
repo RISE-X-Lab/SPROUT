@@ -513,27 +513,6 @@ def recovery(case):
             gate.worker_db.close()
 
 
-def _snapshot_identity(path):
-    """Read just this subvolume. Listing snapshots of the whole filesystem requires extra privileges."""
-    import fcntl
-    from uuid import UUID
-
-    # Linux btrfs.h, BTRFS_IOC_GET_SUBVOL_INFO on the fixture's linux/amd64 ABI.
-    # The 504-byte result has a 16-byte UUID after treeid, name and four u64 fields.
-    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        if os.fstat(fd).st_ino != 256:
-            raise ValueError("not a subvolume root")
-        info = fcntl.ioctl(fd, 0x81F8943C, bytes(504))
-        identity = UUID(bytes=info[296:312])
-        if not identity.int:
-            raise ValueError("missing subvolume UUID")
-    finally:
-        os.close(fd)
-    flag = subprocess.check_output(["btrfs", "property", "get", "-ts", path, "ro"], text=True, timeout=10)
-    return str(identity), flag.strip() == "ro=true"
-
-
 class Gate:
     def __init__(self, host, case):
         from decimal import Decimal
@@ -562,7 +541,7 @@ class Gate:
         initialize_history(self.db)
         self.central = History(control, self.exp)
         parents.install(self.db)
-        self.local = parents.Local(host.root, host.paths["store"], subvolume=_snapshot_identity)
+        self.local = parents.Local(host.root, host.paths["store"])
         marker = str(uuid4())
         (self.local.store / ".sprout-store-id").write_text(marker)
         self.control = parents.Parents(control, host.worker, marker, self.local.filesystem(self.local.store))
