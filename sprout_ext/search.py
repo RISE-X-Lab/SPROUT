@@ -148,6 +148,7 @@ class Searches:
             if (
                 len(origins) != 1
                 or origins[0]["seq"] != 1
+                or not parent.run
                 or history_parent(origins[0]) != Stream(parent.result, parent.run)
                 or origins[0]["source_step"] != node.fork.step
             ):
@@ -230,16 +231,12 @@ class Searches:
                 node = self._parent(db, search, fork)
                 if read_input(db, self.experiment, node.task).digest != row[0]:
                     raise ValueError("different parent input")
-                if (
-                    row[3]
-                    and fork != Fork(row[3], row[4])
-                    and not db.execute(
-                        "SELECT 1 FROM search_tasks WHERE owner=%s LIMIT 1", (search,)
-                    ).fetchone()
-                ):
-                    raise ValueError("different initial fork")
-            elif row[3]:
-                raise ValueError("comparison requires a fork")
+            if (
+                row[3]
+                and fork != Fork(row[3], row[4])
+                and not db.execute("SELECT 1 FROM search_tasks WHERE owner=%s LIMIT 1", (search,)).fetchone()
+            ):
+                raise ValueError("different initial fork")
             db.execute(
                 "INSERT INTO search_tasks VALUES (%s,%s,%s,%s)",
                 (task, search, fork.result if fork else None, fork.step if fork else None),
