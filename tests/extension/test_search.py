@@ -254,3 +254,18 @@ def test_wrong_input(tree):
         t.api.bind(t.writer, a, task.task_id, t.fork)
     assert t.recovery(a).claim(t.token, "study", task.task_id, "changed") is None
     print("different message rejected before claim")
+
+
+def test_initial_fork(tree):
+    t = tree
+    other = t.finish("base", "alt", t.fork, ".01")
+    a, b = t.split()
+    alt = t.api.parent(t.reader, a, other.attempt, 2)
+    with pytest.raises(ValueError, match="initial fork"):
+        t.api.bind(t.writer, a, t.task(a, "different"), alt)
+    left = t.finish(a, "left", t.fork, ".03")
+    fork = t.api.parent(t.reader, a, left.attempt, 2)
+    tip = t.finish(a, "tip", fork, ".02", source=left)
+    assert t.api.sample(t.reader, a, tip.attempt).lineage == (t.root, left, tip)
+    assert tip.attempt not in t.api.reopen(t.reader, b).results
+    print("different start rejected; own next fork=2 lineage=3 sibling_visible=0")
