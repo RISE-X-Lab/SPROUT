@@ -1,0 +1,89 @@
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_continue
+attempt=A call=b151c264d6af422f820d300780f4c800 reserved=0.200
+attempt=A call=afe90ec81a564e5c8fd89f2ac4cbbd99 reserved=0.200
+search=base accounts=1 available=0.90->0.85 A=d716bd22eb0586fafdcac02eee8455490764b98c0a6b52bae091995c47830a0c B.parent=d716bd22eb0586fafdcac02eee8455490764b98c0a6b52bae091995c47830a0c fork=1
+.
+1 passed in 1.61s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_freeze
+attempt=A call=7130ff70ce5a4bd5ac1b0a92b6c4d9f2 reserved=0.200
+attempt=A call=2096d23edea94988804ad9daf838ae9c reserved=0.200
+attempt=A call=c7d3fa6c0d574ab4b1384482f9a60ed4 reserved=0.200
+revision=4b78bfb6fa154c95aab4836b8d1f1f92 model=openai/scripted input=sha256:0a17f7a7c0ab7bc48f3d7f99cf3d8b2e69319dd323acf9a1c7ad3ee54b71f517
+fork=1 frozen=2 prefix_rows=2 later_baseline_visible=0 allowances=0.80,0.80
+.
+1 passed in 1.54s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_initial_fork
+attempt=A call=51a95a2b5e4a445bb926d8f277996e35 reserved=0.200
+attempt=A call=fe2f0d2a29bd44deaca78aa8668ed71e reserved=0.200
+attempt=A call=05ccd1fb7cbc470180364e0c5435baf8 reserved=0.200
+attempt=A call=e9ed9481787148b192484f83505ec19a reserved=0.200
+different start rejected; own next fork=2 lineage=3 sibling_visible=0
+.
+1 passed in 1.59s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_task_set
+attempt=A call=5530f3564dba47d48df4b6256e9464ec reserved=0.200
+attempt=A call=8fc068f24a3e4c2597596c32202adf28 reserved=0.200
+attempt=A call=07ce6554c62e4d88bfa9e3d11636606f reserved=0.200
+attempt=A call=246b7b002ca44f3388cedb73b4353217 reserved=0.200
+task set=2 each; different input parent denied; second task bound independently
+.
+1 passed in 1.74s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_isolation
+attempt=A call=59bdb9c563d94a73a70eec62c065814b reserved=0.200
+attempt=A call=dec8528ab2ee402f9f2e1c337f6d07ed reserved=0.200
+attempt=A call=7e4eaf2dbdff44c2b3f8585bb0ead9b3 reserved=0.200
+left visible=4c67f4c8497dd8df86ddad653a0f0ac5c689337b50d319de93cdf637a752aba2,7a24da373dd8f3e541944661a6c882c06be4f48451247bb092aac1e92e505f20 denied=99ad11a5fe9aaedd8b4a740353ff8bbb7f66de037b0b184c848e5513a70c1d6f
+right visible=7a24da373dd8f3e541944661a6c882c06be4f48451247bb092aac1e92e505f20,99ad11a5fe9aaedd8b4a740353ff8bbb7f66de037b0b184c848e5513a70c1d6f denied=4c67f4c8497dd8df86ddad653a0f0ac5c689337b50d319de93cdf637a752aba2
+lookup,parent,sample,bind=outside search in both directions
+.
+1 passed in 1.74s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_binding
+attempt=A call=228c75d9ddba45cda1e99415183dba91 reserved=0.200
+wrong label,missing step,wrong account denied; hold A=0.30 B=0
+.
+1 passed in 1.49s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_wrong_input
+attempt=A call=6c619734028b4011911b65873d4e495a reserved=0.200
+different message rejected before claim
+.
+1 passed in 1.53s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_untrusted_edge
+attempt=A call=48712eafa38849b292968ae965d273cf reserved=0.200
+attempt=A call=056d6ff231a045b0899e98535a0855d9 reserved=0.200
+attempt=A call=c8cd86cfb21c4ff0bf18a27259baa1f3 reserved=0.200
+uploaded parent differs from selected edge; sample withheld
+.
+1 passed in 1.76s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_atomic
+attempt=A call=fac854388838420eb9db39b6ef4a3ac6 reserved=0.200
+missing step,invalid allowance,reader write rejected; prefix_rows=0 accounts=1
+.
+1 passed in 1.62s
+exit=0
+
+$ python3 -m pytest -q -s tests/extension/test_search.py::test_costs
+attempt=A call=42c07c37fd7f4316bb9c1e16fc684280 reserved=0.200
+attempt=A call=68735a728957443f9cc7f9bb8d9278c6 reserved=0.200
+attempt=A call=f4f02d7263ff4d41a37d16d1371e2e68 reserved=0.200
+attempt=A call=aecb5aa9466d4179866cbf1a375aae5e reserved=0.200
+shared=0.10 A=0.13 B=0.04 B.pending=0.20 calls=1+1+2 total=SQL=0.27
+shared=0.10 A=0.13 B=0.11 B.pending=0 calls=1+1+2 total=SQL=0.34
+.
+1 passed in 1.65s
+exit=0

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Same search or separate strategies?</title><desc>Each row shows a separate PostgreSQL test. Short labels identify accepted results in that test.</desc>
+<rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
+<text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-7    •    C9      /      M3a       01</text>
+<text x="32" y="73" fill="white" font-size="33" font-weight="700">Same search or separate strategies?</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">Each row shows a separate PostgreSQL test. Short labels identify accepted results in that test.</text>
+<rect x="32" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="184" fill="#00665f" font-size="22" font-weight="700">Continue</text>
+<text x="49" y="218" fill="#122c43" font-size="19" font-weight="400">A explores d716bd22</text>
+<text x="49" y="246" fill="#122c43" font-size="19" font-weight="400">0.90 available</text>
+<text x="357" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="150" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="184" fill="#2750a0" font-size="22" font-weight="700">B reopens base</text>
+<text x="415" y="218" fill="#122c43" font-size="19" font-weight="400">Parent d716bd22</text>
+<text x="415" y="246" fill="#122c43" font-size="19" font-weight="400">Fork at step 1</text>
+<text x="723" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="781" y="184" fill="#00665f" font-size="22" font-weight="700">One account</text>
+<text x="781" y="218" fill="#122c43" font-size="19" font-weight="400">Child added to history</text>
+<text x="781" y="246" fill="#122c43" font-size="19" font-weight="400">0.85 available</text>
+<rect x="32" y="303" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
+<text x="49" y="337" fill="#00665f" font-size="22" font-weight="700">Compare</text>
+<text x="49" y="371" fill="#122c43" font-size="19" font-weight="400">Freeze 7a24da37 once</text>
+<text x="49" y="399" fill="#122c43" font-size="19" font-weight="400">Two new search IDs</text>
+<text x="357" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="398" y="303" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
+<text x="415" y="337" fill="#2750a0" font-size="22" font-weight="700">A sees two results</text>
+<text x="415" y="371" fill="#122c43" font-size="19" font-weight="400">Shared and 4c67f4c8</text>
+<text x="415" y="399" fill="#122c43" font-size="19" font-weight="400">Reject 99ad11a5</text>
+<text x="723" y="375" fill="#486178" font-size="34" font-weight="400">→</text>
+<rect x="764" y="303" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
+<text x="781" y="337" fill="#8a440b" font-size="22" font-weight="700">B sees two results</text>
+<text x="781" y="371" fill="#122c43" font-size="19" font-weight="400">Shared and 99ad11a5</text>
+<text x="781" y="399" fill="#122c43" font-size="19" font-weight="400">Reject 4c67f4c8</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">Continuation shares new history. Comparison shares only the frozen prefix.</text>
+</svg>
