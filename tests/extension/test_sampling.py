@@ -336,3 +336,158 @@ def test_pending_winner(lab, cluster):
         (item,) = feed.poll(lab.reader)
         assert item["result"] == stream.attempt
     print("before seal=0 after restart=1 resubmissions=0")
+
+
+def batch(owner, digest, parent=None):
+    selection = {"input": digest}
+    if parent:
+        selection.update(parent=parent, step=1)
+    return dict(
+        search=owner,
+        key="batch",
+        tasks=[selection],
+        parameters={"model": "openai/scripted", "options": {}},
+        outputs=["trajectory"],
+    )
+
+
+def boundary(service, exp, writer, reader, owners):
+    from sprout_ext.client import StrategyApp
+    from sprout_ext.service import Strategy
+
+    secrets_by_search = {owner: secrets.token_urlsafe(32) for owner in owners}
+    grants = {secret: Strategy(owner, reader) for owner, secret in secrets_by_search.items()}
+    return StrategyApp(service, exp, writer, grants), secrets_by_search
+
+
+@pytest.fixture
+def outside(store, tmp_path):
+    import httpx
+
+    from sprout_ext.client import Client
+    from sprout_ext.sampling import initialize_sampling
+    from tests.extension.test_search import Tree
+
+    t = Tree(store, tmp_path)
+    initialize_sampling(store)
+    t.a, t.b = t.split()
+    app, keys = boundary(t.study.service, "study", t.writer, t.reader, ["base", t.a, t.b])
+    with httpx.Client(transport=httpx.WSGITransport(app=app), base_url="https://strategy.invalid") as http:
+        t.http = http
+        t.clients = {s: Client(http, k) for s, k in keys.items()}
+        t.keys = keys
+        t.batch = batch(t.a, t.study.bundle.digest, t.root.attempt)
+        yield t
+
+
+def counts(db):
+    with db.transaction() as conn:
+        return conn.execute("""SELECT (SELECT count(*) FROM submitted_tasks),
+            (SELECT count(*) FROM strategy_requests),(SELECT count(*) FROM sample_requests),
+            (SELECT count(*) FROM ledger_calls)""").fetchone()
+
+
+def test_external_atomic(outside):
+    import httpx
+
+    from sprout_ext.client import SubmissionConflict
+
+    t = outside
+    api = t.clients[t.a]
+    spec = t.batch
+    before = counts(t.store)
+    with pytest.raises(httpx.HTTPStatusError) as bad:
+        api.strategy("submit", **dict(spec, tasks=spec["tasks"] + [{"input": "unknown"}]))
+    assert bad.value.response.status_code in (400, 403) and counts(t.store) == before
+    two = dict(spec, tasks=spec["tasks"] * 2)
+    with ThreadPoolExecutor(4) as pool:
+        replies = list(pool.map(lambda _: api.strategy("submit", **two), range(4)))
+    assert all(r == replies[0] for r in replies)
+    assert len(set(replies[0]["handles"])) == 2
+    for changes in [dict(parameters={"model": "changed"}), dict(outputs=[]), dict(tasks=spec["tasks"])]:
+        with pytest.raises(SubmissionConflict):
+            api.strategy("submit", **(two | changes))
+    assert tuple(a - b for a, b in zip(counts(t.store), before, strict=True)) == (2, 1, 2, 0)
+    print("rollback=complete concurrent=4 tasks=2 decisions=1 requests=2 calls=0 changed=409")
+
+
+def test_external_scope(outside):
+    import httpx
+
+    t = outside
+    a = t.clients[t.a]
+    other = t.finish(t.b, "sibling", t.fork, ".02")
+    for action, data in [
+        ("read", dict(search=t.b)),
+        ("read", dict(search=t.a, result=other.attempt)),
+        ("poll", dict(search=t.b, key="batch")),
+        ("poll", dict(search=t.a, key="batch", result=other.attempt)),
+        ("ack", dict(search=t.b, key="batch", delivery="unknown")),
+        ("submit", batch(t.a, t.study.bundle.digest, other.attempt)),
+    ]:
+        with pytest.raises(httpx.HTTPStatusError) as denied:
+            a.strategy(action, **data)
+        assert denied.value.response.status_code == 403
+    for route in ("session", "reopen", "submit", "history", "export", "results", "strategy/export"):
+        assert (
+            t.http.post(
+                "/v1/" + route, json={}, headers={"Authorization": "Bearer " + t.keys[t.a]}
+            ).status_code
+            == 404
+        )
+    assert a.strategy("read", search=t.a)["results"] == [t.root.attempt]
+    print("sibling read,poll,parent,ack=403 coordinator routes=404 frozen=1")
+
+
+def test_external_delivery(outside, sink):
+    import httpx
+
+    from sprout._run.events import RUN_FINISHED
+    from sprout._run.journal import JournalWriter
+    from sprout_ext import worker
+    from tests.extension.test_history import raw
+
+    t = outside
+    client = t.clients["base"]
+    spec = batch("base", t.study.bundle.digest)
+    reply = client.strategy("submit", **spec)
+    (task,) = reply["handles"]
+    api = t.recovery("base")
+    lease = api.claim(t.token, "study", task, "external").lease
+    before = counts(t.store)
+    api.report(t.token, lease, worker.Evidence("infrastructure", None, "ConnectionError"), handback=True)
+    retry = api.reclaim(t.token, "study", task, "retry").lease
+    stream = t.lab.api.register(api, t.token, retry, "winner")
+    with JournalWriter(t.lab.path("winner"), run_id="winner") as writer:
+        raw(writer, 1)
+        writer.emit(RUN_FINISHED, status="completed")
+    t.lab.sender(stream).sync(t.token, closed=True)
+    assert api.reserve(t.token, retry, "call", units())
+    api.book.settle(retry.attempt, "call", Receipt("provider", D(".07"), units(1, 3)))
+    bind(t, stream, 1, "call")
+    assert api.report(t.token, retry, worker.Evidence("completed", {"reward": 0})) == "unsuccessful"
+    assert api.report(t.token, lease, worker.Evidence("completed", {"reward": 1})) == "late"
+    assert client.strategy("submit", **spec) == reply
+    assert counts(t.store)[:3] == before[:3]
+    query = dict(search="base", key="batch")
+    (item,) = client.strategy("poll", **query)
+    assert item["result"] == retry.attempt and payload(item)["outcome"]["reward"] == 0
+    assert payload(item)["calls"][0]["units"] == units(1, 3)
+    d7.worker(sink, {"item": item, "choice": d7.KEEP})
+    assert client.strategy("poll", cursor=item["cursor"], **query) == [item]
+    with pytest.raises(httpx.HTTPStatusError) as denied:
+        t.clients[t.a].strategy("ack", search=t.a, key="batch", delivery=item["delivery"])
+    assert denied.value.response.status_code == 403
+    for _ in range(2):
+        assert client.strategy("ack", delivery=item["delivery"], **query) == {"ack": True}
+    assert client.strategy("poll", **query) == []
+    print(
+        "retry=2 late=archive new_tasks=0 decisions=0 reward=0 present=true replay=same cross_ack=403 ack=2"
+    )
+
+
+def test_m3c_live_external(sink, tmp_path):
+    from tests.extension import hosts
+
+    with hosts.recovery("external") as gate:
+        gate.external(sink, tmp_path)
