@@ -454,3 +454,38 @@ def test_stale_refusal(case):
     _write_bundle(c, c.bundle.payload)
     assert asyncio.run(_use(c.parents, token, c.branch, 2, c.local)) == 2
     print("stale version denied, current proof intact, step=2")
+
+
+def test_m2g_live_disconnect():
+    from tests.extension import hosts
+
+    hosts.configuration()
+    with hosts.recovery("return") as gate:
+        baseline = gate.baseline()
+        before = gate.balance()
+        branch = gate.queue()
+        gap = gate.disconnect(branch, baseline)
+        assert gap > LEASE_SECONDS
+        assert gate.balance() == before
+        gate.reject_mismatches(branch)
+        assert gate.proof(branch) and not gate.proof(branch)
+        child = gate.resume(branch, baseline)
+        gate.compare(baseline, child)
+        assert gate.balance() > before
+        print("C4 releases=1 replay=0 cost_delta=", gate.balance() - before)
+
+
+def test_m2g_live_loss():
+    from tests.extension import hosts
+
+    hosts.configuration()
+    with hosts.recovery("loss") as gate:
+        baseline = gate.baseline()
+        before = gate.balance()
+        branches = [gate.queue() for _ in range(3)]
+        gate.remove_snapshot(branches[0])
+        for branch, action in zip(branches, ("cancel", "replace", "root"), strict=True):
+            assert gate.status(branch).state == "needs_choice"
+            gate.choose(branch, action)
+            assert gate.balance() == before
+        gate.check_export(baseline)

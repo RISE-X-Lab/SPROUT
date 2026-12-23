@@ -508,3 +508,29 @@ def test_cutoff(store, tmp_path, monkeypatch, order, cleanup):
                 assert balance.confirmed == 0 and row.pending == balance.pending == D(".20")
     finally:
         run.stop()
+
+
+def test_m2g_live_fence():
+    from tests.extension import hosts
+
+    hosts.configuration()
+    with hosts.recovery("fence") as gate:
+        t = gate.drop_acknowledgments()
+        assert t["last_send"] < t["process"] < t["earliest"]
+        assert t["last_send"] < t["container"] < t["earliest"]
+        assert t["earliest"] < t["latest"] < t["replacement"]
+        assert t["winners"] == t["archived"] == 1
+        print("C6", json.dumps(t, sort_keys=True))
+
+
+def test_m2g_live_costs():
+    from tests.extension import hosts
+
+    hosts.configuration()
+    with hosts.recovery("costs") as gate:
+        results = gate.charges()
+        assert results["attempts"] == [3, 1, 1]
+        assert results["forwards"] == results["ledger_calls"]
+        assert results["sum"] == results["confirmed"]
+        assert results["pending"] > 0
+        print("C7", results)
