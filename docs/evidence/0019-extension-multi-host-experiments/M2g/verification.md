@@ -1,6 +1,6 @@
 ## Reproduce
 
-Use the reviewed revision at the repository root on one machine. The measured test implementation is [8cf75ae](https://github.com/RISE-X-Lab/SPROUT/commit/8cf75aea5c88de4824a8c60109861fa91ff06fc0). One unprivileged worker needs a dedicated btrfs store, a private rootless Podman graph and an active user session. The control service uses PostgreSQL through a private Unix socket. No model credentials are required. Allow installation of the OpenHands dependencies and access to the scripted endpoint. The trial gateway sees only a disposable key.
+Use the repository root at the reviewed revision on one machine. [8ef556f](https://github.com/RISE-X-Lab/SPROUT/commit/8ef556f54938ab3b5d5325a73553bf2eb825e692) is the measured implementation. The final commit changes evidence only. One unprivileged worker needs a dedicated btrfs store, a private rootless Podman graph and an active user session. The control service uses PostgreSQL through a private Unix socket. No model credentials are required. Allow installation of the OpenHands dependencies and access to the scripted endpoint. The trial gateway sees only a disposable key.
 
 Measured versions were Python 3.12.16, pytest 9.2.0, Harbor 0.22.0, HTTPX 0.28.1, psycopg 3.3.10, PostgreSQL 16.16 and Podman 6.1.3. Create the environment outside the repository.
 
@@ -16,11 +16,69 @@ Set `PRIVATE` to an owner-only scratch directory before running the block. Follo
 
 Replace the M1h case names with `return`, `loss`, `fence`, `costs` and `offline`. Give each its own empty directories and wrapper. The tests share no experiments. Set the disposable flag only after verifying isolation. Run each command once per fresh configuration. Recreate directories, graphs and the database for a second round. Keep only one active worker. For cleanup, stop the private cluster and verify each graph identity and empty container list before deleting only that fixture's subvolumes, images and temporary files. Do not prune a shared graph.
 
-Each section selects one test. Require one pass, zero failures, errors or skips and exit 0. A missing configuration skips the gate. The snippets retain selected output lines, with identifiers shortened. The [two-round transcripts](transcripts.txt) include the corresponding observations. Times are seconds unless specified. All amounts are simulated.
+Each C4–C8 section selects one test. The standalone snapshot check uses its own disposable directories and no worker process. Require one pass, zero failures, errors or skips and exit 0. A missing configuration skips the gate. The snippets retain selected output lines, with identifiers shortened. The [two-round transcripts](transcripts.txt) include the corresponding observations. Times are seconds unless specified. All amounts are simulated.
 
-### Snapshot identity
+## Default snapshot reader
 
-The default M2b command for subvolume details attempted a filesystem-wide tree search and failed without elevated privileges. The live fixture supplies the existing `Local.subvolume` probe. It opens the individual snapshot directory without following symlinks, requires a subvolume root, reads its real UUID through Linux `BTRFS_IOC_GET_SUBVOL_INFO` and verifies read-only status with `btrfs property get`. The fixture uses the Linux amd64 ABI from `linux/btrfs.h` with a 504-byte structure and a 16-byte UUID at offset 296. Three retained snapshots returned distinct identities and all were read-only. This verifies the explicit probe only. The default command remains unsuitable in this environment. Do not grant extra permissions.
+**Question** — Can the unprivileged worker verify snapshot identity even when a broad tree search fails?
+
+**Expected** — The default reader must return stable, distinct UUIDs for a writable source and a read-only snapshot. Each flag must agree with the independent property command. A nested directory must be refused.
+
+**Run and compare** — Set `M2G_SCRATCH` to an absolute path inside an empty private btrfs directory with user subvolume removal enabled. This command creates and cleans its own temporary pair. No other test data is needed.
+
+```bash
+python3 - <<'PY'
+import os, subprocess, tempfile
+from pathlib import Path
+from uuid import UUID
+from sprout_ext.parents import Local
+
+assert os.geteuid() != 0
+def btrfs(*args):
+    return subprocess.check_output(["btrfs", *args], text=True).strip()
+
+with tempfile.TemporaryDirectory(dir=os.environ["M2G_SCRATCH"]) as tmp:
+    root = Path(tmp)
+    source, snap = root / "source", root / "snapshot"
+    local = Local(root, root)
+    try:
+        btrfs("subvolume", "create", source)
+        (source / "child").mkdir()
+        btrfs("subvolume", "snapshot", "-r", source, snap)
+        old = subprocess.run(["btrfs", "subvolume", "show", snap], capture_output=True, text=True)
+        print("show exit", old.returncode, old.stderr.strip().replace(tmp, "[scratch]"))
+        seen = set()
+        for path, expected in [(source, False), (snap, True)]:
+            uid, ro = local.subvolume(path)
+            assert UUID(uid).int and (uid, ro) == local.subvolume(path)
+            assert ro is expected
+            assert btrfs("property", "get", "-ts", path, "ro") == "ro=" + str(ro).lower()
+            seen.add(uid)
+            print(path.name, "stable UUID, readonly", ro)
+        assert len(seen) == 2
+        try:
+            local.subvolume(snap / "child")
+        except ValueError as error:
+            print("nested rejected", error)
+        else:
+            raise AssertionError("accepted ordinary directory")
+    finally:
+        for path in (snap, source):
+            if path.exists():
+                btrfs("property", "set", "-ts", path, "ro", "false")
+                btrfs("subvolume", "delete", path)
+PY
+```
+
+```text
+show exit 1 ERROR: Could not search B-tree: Operation not permitted
+source stable UUID, readonly False
+snapshot stable UUID, readonly True
+nested rejected not a subvolume root
+exit=0
+```
+
+**Decision** — The original command failed at the tree search. The overall command exited 0 because the default reader returned both identities and flags correctly and rejected the nested path. The diagnostic command may succeed elsewhere. The gate does not require it to fail or use its output for admission.
 
 ## C4 Restore after disconnect
 
@@ -36,11 +94,11 @@ python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k 
 
 ```text
 offline 601.107 waiting_for_parent leases=0 calls=0 delta=0
-C4 control reads 22 branch a1290f7fe6f6 checkpoint b1bd3980634f
+C4 control reads 22 branch c6a5d895f550 checkpoint 172fc2d45506
 C4 rejected=store,task,directory,run,step,snapshot
-ordered [('0b8dbf1126', 1, 3, 200, 'a156dcf160fc'), ('37d83a08f8', 2, 4, 200, '0cd4a4cccc96'), ('37d83a08f8', 3, 7, 200, '10215f8bbe7b')]
+ordered [('1200417fe7', 1, 3, 200, '5fbad403c08a'), ('c1151b4ec7', 2, 4, 200, 'a246567d6769'), ('c1151b4ec7', 3, 7, 200, '607a2f8b6018')]
 C4 releases=1 replay=0 cost_delta= 0.02
-1 passed, 463 deselected, 2 warnings in 677.24s (0:11:17)
+1 passed, 466 deselected, 2 warnings in 680.79s (0:11:20)
 exit=0
 ```
 
@@ -50,7 +108,7 @@ exit=0
 
 **Question** — What happens when a retained checkpoint disappears?
 
-**Expected** — Refuse another enrollment. Remove a disposable snapshot under the exclusive pin, require a separate permanent loss confirmation, then resolve each dependent once with no new calls.
+**Expected** — Require the default Local reader to match the recorded UUID and read-only status and reject the nested directory. Refuse another enrollment. Remove a disposable snapshot under the exclusive pin, require a separate permanent loss confirmation, then resolve each dependent once with no new calls.
 
 **Run and compare** (round 1)
 
@@ -59,12 +117,13 @@ python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k 
 ```
 
 ```text
+C5 default Local uuid=matched readonly=true nested=refused
 other enrollment refused
-C5 snapshot removed, permanent loss confirmed sprout-59350
-C5 64bf459f4497 cancel calls 3 3 budget None
-C5 41376b7e5268 replace calls 3 3 budget None
-C5 76fad87ea3be root calls 3 3 budget 1.00
-1 passed, 463 deselected, 1 warning in 54.65s
+C5 snapshot removed, permanent loss confirmed sprout-e9495
+C5 30ca7777a093 cancel calls 3 3 budget None
+C5 b3de8f9783a2 replace calls 3 3 budget None
+C5 b5cf64ebfa5f root calls 3 3 budget 1.00
+1 passed, 466 deselected, 1 warning in 51.14s
 exit=0
 ```
 
@@ -83,10 +142,10 @@ python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k 
 ```
 
 ```text
-winner sample [('ee79ee103904', 3), ('ee79ee103904', 6), ('ee79ee103904', 9)]
-generation=1,2 0936ef14f9e6 e295c7669d20 lost 17
-C6 {"archived": 1, "container": 543.5383185159881, "earliest": 600.0013972024608, "last_send": 0, "latest": 630.1004288892436, "process": 540.0201785609825, "replacement": 630.3019490937877, "uncertainty": 0.0001807212, "winners": 1}
-1 passed, 463 deselected, 1 warning in 685.69s (0:11:25)
+winner sample [('ec85a1a72fe1', 3), ('ec85a1a72fe1', 6), ('ec85a1a72fe1', 9)]
+generation=1,2 72ef621119c1 b05bdbf895c2 lost 17
+C6 {"archived": 1, "container": 543.5883551889856, "earliest": 600.0014691930264, "last_send": 0, "latest": 630.1455302815884, "process": 540.0201720469922, "replacement": 630.3468561749905, "uncertainty": 0.0001840591, "winners": 1}
+1 passed, 466 deselected, 1 warning in 682.24s (0:11:22)
 exit=0
 ```
 
@@ -107,7 +166,7 @@ python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k 
 ```text
 states ['exhausted', 'finished', 'budget_exhausted'] late=settled replay=duplicate available 0.19
 C7 {'attempts': [3, 1, 1], 'forwards': 6, 'ledger_calls': 6, 'sum': Decimal('0.21'), 'confirmed': Decimal('0.21'), 'pending': Decimal('0.60')}
-1 passed, 463 deselected in 4.38s
+1 passed, 466 deselected in 4.38s
 exit=0
 ```
 
@@ -126,11 +185,11 @@ python3 -u -m pytest -q -s -rs --disable-warnings --tb=short tests/extension -k 
 ```
 
 ```text
-replayed seq=2 Manifest(final=10, raw=2, digest='1341169eae')
-ordered [('64de694f10', 1, 3, 503, '349cc4a07094'), ('64de694f10', 1, 5, 200, 'ef18ed14bc4f'), ('fcf4abab39', 2, 4, 200, 'dc93f572ec16'), ('fcf4abab39', 3, 7, 200, 'e2958ed7b21e')]
+replayed seq=2 Manifest(final=10, raw=2, digest='89bc5b89d2')
+ordered [('d64824ae91', 1, 3, 503, '815079c6debc'), ('d64824ae91', 1, 5, 200, 'e2416de38af1'), ('297c0936ce', 2, 4, 200, 'ab4e6a2acdbe'), ('297c0936ce', 3, 7, 200, '2669116f280e')]
 C8 middle ((5, 5),) sample=withheld
 C8 tail ((10, 10),) sample=withheld
-1 passed, 463 deselected, 2 warnings in 81.47s (0:01:21)
+1 passed, 466 deselected, 2 warnings in 84.00s (0:01:24)
 exit=0
 ```
 

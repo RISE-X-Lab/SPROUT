@@ -6,16 +6,16 @@
 <rect x="32" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
 <text x="49" y="184" fill="#00665f" font-size="22" font-weight="700">Worker stops</text>
 <text x="49" y="218" fill="#122c43" font-size="19" font-weight="400">Group gone at 540.020</text>
-<text x="49" y="246" fill="#122c43" font-size="19" font-weight="400">Container gone at 543.538</text>
+<text x="49" y="246" fill="#122c43" font-size="19" font-weight="400">Container gone at 543.588</text>
 <text x="357" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="398" y="150" width="322" height="122" rx="12" fill="white" stroke="#8a440b" stroke-width="2"/>
 <text x="415" y="184" fill="#8a440b" font-size="22" font-weight="700">Expiry bounds</text>
 <text x="415" y="218" fill="#122c43" font-size="19" font-weight="400">Initial lease 600.001</text>
-<text x="415" y="246" fill="#122c43" font-size="19" font-weight="400">Renewal 630.100</text>
+<text x="415" y="246" fill="#122c43" font-size="19" font-weight="400">Renewal 630.146</text>
 <text x="723" y="222" fill="#486178" font-size="34" font-weight="400">→</text>
 <rect x="764" y="150" width="322" height="122" rx="12" fill="white" stroke="#2750a0" stroke-width="2"/>
 <text x="781" y="184" fill="#2750a0" font-size="22" font-weight="700">New generation</text>
-<text x="781" y="218" fill="#122c43" font-size="19" font-weight="400">Grant at 630.302</text>
+<text x="781" y="218" fill="#122c43" font-size="19" font-weight="400">Grant at 630.347</text>
 <text x="781" y="246" fill="#122c43" font-size="19" font-weight="400">Old token refused</text>
 <rect x="32" y="303" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
 <text x="49" y="337" fill="#00665f" font-size="22" font-weight="700">PostgreSQL</text>
@@ -31,5 +31,5 @@
 <text x="781" y="337" fill="#486178" font-size="22" font-weight="700">Training</text>
 <text x="781" y="371" fill="#122c43" font-size="19" font-weight="400">Outside this gate</text>
 <text x="781" y="399" fill="#122c43" font-size="19" font-weight="400">No samples consumed</text>
-<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">The control service denied replacement before the committed expiry. Clock interval width 0.181 ms.</text>
+<text x="32" y="486" fill="#122c43" font-size="18" font-weight="700">The control service denied replacement before the committed expiry. Clock interval width 0.184 ms.</text>
 </svg>

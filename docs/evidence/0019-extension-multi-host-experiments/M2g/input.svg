@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Which records reach a reader?</title><desc>The live export includes four calls. Sequence numbers belong to each run.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 516" width="1120" height="516" role="img" font-family="DejaVu Sans, sans-serif"><title>Which records reach a reader?</title><desc>Step 1 is pinned through the default reader. Each run has its own sequence numbers.</desc>
 <rect width="1120" height="516" fill="#f1f6f9"/><rect width="1120" height="126" fill="#122c43"/>
 <text x="32" y="31" fill="#8bdfcf" font-size="16" font-weight="700">SPROUT     /     UC-3–6    •    C4–C8      /      M2g       02</text>
 <text x="32" y="73" fill="white" font-size="33" font-weight="700">Which records reach a reader?</text>
-<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">The live export includes four calls. Sequence numbers belong to each run.</text>
+<text x="32" y="105" fill="#d3eaf7" font-size="19" font-weight="400">Step 1 is pinned through the default reader. Each run has its own sequence numbers.</text>
 <rect x="32" y="150" width="322" height="122" rx="12" fill="white" stroke="#00665f" stroke-width="2"/>
 <text x="49" y="184" fill="#00665f" font-size="22" font-weight="700">Parent stream</text>
 <text x="49" y="218" fill="#122c43" font-size="19" font-weight="400">Step 1 • seq 3 and 5</text>
