@@ -219,6 +219,7 @@ class Meter:
                 # The ledger requires a positive output ceiling. Prefill requests zero new tokens.
                 meta: Row = {}
                 scores = None
+                issue: str | None
                 if not valid:
                     issue = "prompt_mismatch"
                 elif span.score is not True:

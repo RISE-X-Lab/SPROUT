@@ -219,13 +219,16 @@ def test_masks(worker_study, store, monkeypatch, fault):
     assert ins["origin"] == "inserted" and ins["loss_mask"] == ([1, 1] if not fault else [0, 0])
     assert bool(another(r, "need", require_prefill=True).poll(r.s.reader)) == (fault is None)
     assert (ins["logprobs"] is None) == bool(fault)
-    assert ins["score_issue"] == {
-        None: None,
-        "off": "disabled",
-        "shift": "invalid_scores",
-        "boundary": "prompt_mismatch",
-        "unavailable": "upstream_error",
-    }[fault]
+    assert (
+        ins["score_issue"]
+        == {
+            None: None,
+            "off": "disabled",
+            "shift": "invalid_scores",
+            "boundary": "prompt_mismatch",
+            "unavailable": "upstream_error",
+        }[fault]
+    )
 
 
 def test_short(worker_study, store, monkeypatch):
