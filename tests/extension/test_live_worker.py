@@ -92,7 +92,7 @@ def test_reject_upstream(url):
             upstream_url(url, "key")
 
 
-def setup_run(s, store, url, agent, flags, **options):
+def setup_run(s, store, url, agent, flags, *, rate=Decimal(0), **options):
     from sprout_ext.runtime import Live
 
     bundle = pack_task(
@@ -105,7 +105,7 @@ def setup_run(s, store, url, agent, flags, **options):
     write = s.service.login(s.keys[WRITER])[1]
     initialize_history(store)
     book = Ledger(store, "tree")
-    book.open("study", Decimal(1), dict(input=Decimal(0), output=Decimal(0)))
+    book.open("study", Decimal(1), dict(input=rate, output=rate))
     initialize_searches(store)
     initialize_sampling(store)
     searches = Searches(s.service, "study")
@@ -241,6 +241,7 @@ def test_fork(worker_study, store, monkeypatch):
     from dataclasses import replace
 
     from sprout_ext.parents import Local, Parents, install
+    from sprout_ext.policy import Policy, register_load
     from sprout_ext.search import Fork
     from sprout_ext.worker import NotReady
 
@@ -257,12 +258,13 @@ def test_fork(worker_study, store, monkeypatch):
         parents = Parents(s.service, r.worker.session.principal, marker, filesystem)
         baseline = asyncio.run(r.worker.run_once())
         assert not baseline.error
+        register_load(store, "study", "example-model", "default", "a" * 64, "seq", 0)
         pid = asyncio.run(parents.record(r.worker._token, baseline.task_id, 1, local))
         branch = parents.queue(r.write, pid)
         child = submit(s.service, r.write, "study", "child", r.bundle, options=RootOptions(search="tree"))
         r.searches.bind(r.write, "tree", child.task_id, Fork(baseline.attempt, 1))
         with store.transaction() as db:
-            request_result(db, r.scope, child.task_id)
+            request_result(db, r.scope, child.task_id, policy=Policy())
         with pytest.raises(NotReady, match="parent binding"):
             asyncio.run(r.worker.run_once())
         assert s.states() == ["finished", "queued"] and len(seen) == 1
@@ -277,6 +279,10 @@ def test_fork(worker_study, store, monkeypatch):
         assert [e["from_parent"] for e in sample["trajectory"]] == [True, False]
         assert [e["step"] for e in sample["trajectory"]] == [1, 2]
         assert sample["edges"][0]["parent"]["attempt"] == baseline.attempt
+        assert [t["run"] for t in sample["policy"]["generated"]] == [
+            e["run_id"] for e in sample["trajectory"]
+        ]
+        assert [t["policy_step"] for t in sample["policy"]["generated"]] == [0, 0]
         print("fork=1 inherited=1 child=1 forwards=2")
 
 

@@ -320,6 +320,7 @@ class StrategyApp(SubmissionApp):
             "/v1/strategy/submit",
             "/v1/strategy/read",
             "/v1/strategy/poll",
+            "/v1/strategy/issues",
             "/v1/strategy/ack",
         }:
             start_response("404 Not Found", [])
@@ -348,7 +349,18 @@ class StrategyApp(SubmissionApp):
         if action == "submit":
             return HTTPStatus.OK, {"handles": self._batch(scope, body, reader)}
         inbox = Sampling(self.service, scope, scoped=True)
+        if action == "issues":
+            if set(body) != {"key", "search"}:
+                raise ValueError
+            return HTTPStatus.OK, inbox.issues(reader)
         if action == "ack":
+            if set(body) == {"key", "search", "delivery", "decision"}:
+                from sprout_ext.history import Conflict
+
+                try:
+                    return HTTPStatus.OK, inbox.receipt(reader, _field(body, "delivery"), body["decision"])
+                except Conflict as exc:
+                    raise SubmissionConflict from exc
             if set(body) != {"key", "search", "delivery"}:
                 raise ValueError
             if not inbox.ack(reader, _field(body, "delivery")):
@@ -393,11 +405,24 @@ class StrategyApp(SubmissionApp):
             if row[1]:
                 return list(row[1])
             tasks = body.get("tasks")
+            from sprout_ext.policy import Policy
+
+            policy = None
+            if body.get("outputs") == ["trajectory", "policy"]:
+                flags = body.get("policy", {})
+                if not isinstance(flags, dict) or flags.keys() - {
+                    "require_generated",
+                    "require_prefill",
+                    "inserted_loss",
+                }:
+                    raise ValueError
+                policy = Policy(**flags)
+            elif body.get("outputs") != ["trajectory"] or "policy" in body:
+                raise ValueError
             if (
-                set(body) != {"search", "key", "tasks", "parameters", "outputs"}
+                set(body) - {"policy"} != {"search", "key", "tasks", "parameters", "outputs"}
                 or not isinstance(tasks, list)
                 or not tasks
-                or body["outputs"] != ["trajectory"]
             ):
                 raise ValueError
             handles = []
@@ -429,7 +454,7 @@ class StrategyApp(SubmissionApp):
                     RootOptions(search=scope.search),
                 )
                 self.searches._bind(db, session, scope.search, task.task_id, fork)
-                request_result(db, scope, task.task_id)
+                request_result(db, scope, task.task_id, policy=policy)
                 handles.append(task.task_id)
             db.execute(
                 """UPDATE strategy_requests SET handles=%s

@@ -27,6 +27,7 @@ from sprout_ext.leases import HEARTBEAT_SECONDS, Grant, LeaseLost, Watchdog, _lo
 from sprout_ext.ledger import Units
 from sprout_ext.meter import Meter, upstream_url
 from sprout_ext.parents import Local, Parents
+from sprout_ext.policy import Locate
 from sprout_ext.sampling import Request, Sampling, bind_call
 from sprout_ext.search import Searches
 from sprout_ext.service import Forbidden, Service
@@ -77,6 +78,7 @@ class Live:
     parents: Parents | None = None
     local: Local | None = None
     branches: dict[str, str] = field(default_factory=dict)
+    insertion: Locate | None = None
 
     def __post_init__(self) -> None:
         upstream_url(self.upstream, self.provider_key)
@@ -154,6 +156,7 @@ class Live:
                 token_evidence=self.token_evidence,
                 default_max_tokens=self.ceiling["output"],
                 on_completion=remember,
+                insertion=self.insertion,
                 mount=False,
                 read_timeout=900,
             )
@@ -260,6 +263,14 @@ class Live:
                 view = history.read(self.reader, upload.stream)
                 if view.issues:
                     raise Withheld("incomplete journal")
+                for event in view.events:
+                    if event["type"] == GATEWAY_RAW and event["status"] == "inserted":
+                        identifier = event["response"]["id"]
+                        if identifier in calls:
+                            raise Withheld("ambiguous insertion")
+                        local_call = uuid4().hex
+                        api.inserted(token, lease, local_call)
+                        calls[identifier] = local_call
                 with api.writing(token, lease) as db:
                     for event in view.events:
                         if event["type"] == GATEWAY_RAW:

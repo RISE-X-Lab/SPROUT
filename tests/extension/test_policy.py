@@ -4,6 +4,7 @@ import asyncio
 import json
 from contextlib import contextmanager
 from dataclasses import replace
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
@@ -93,9 +94,9 @@ def engine(fault):
 def rollout(s, store, monkeypatch, fault=None):
     from sprout_ext.policy import Insertion, Policy, register_load
 
-    agent_fixture(monkeypatch, "openhands", {}, [])
+    agent_fixture(monkeypatch, "openhands", {"messages": [dict(role="user", content="A 字!")]}, [])
     with engine(fault) as (url, sent):
-        r = setup_run(s, store, url, "openhands", True, policy=Policy())
+        r = setup_run(s, store, url, "openhands", True, rate=Decimal(".001"), policy=Policy())
         for version, step in [("alpha", 100), ("beta", 101), ("v999", 103), ("score", 140)]:
             if version != "score":
                 with httpx.Client(trust_env=False) as http:
@@ -105,7 +106,9 @@ def rollout(s, store, monkeypatch, fault=None):
             register_load(store, "study", "example-model", version, "a" * 64, "seq", step)
 
         def insert(request, response):
-            return Insertion((1, 2, 3, 4), 1, (" ", "字"), " 字", "tok1", "template1", score=fault != "off")
+            text = request["messages"][0]["content"]
+            ids = tuple("A 字!".index(c) + 1 for c in text)
+            return Insertion(ids, 1, tuple(text[1:3]), " 字", "tok1", "template1", score=fault != "off")
 
         live = replace(r.live, insertion=insert)
         result = asyncio.run(s.connect(live=live).run_once())
@@ -132,6 +135,7 @@ def test_loop(worker_study, store, monkeypatch):
     r = rollout(worker_study, store, monkeypatch)
     token = r.s.reader
     before = r.book.balance()
+    assert before.confirmed == Decimal(".011") and before.pending == 0
     for limit in (8, 9, 10):
         feed = r.feed if limit == 8 else another(r, str(limit))
         (item,) = feed.poll(token)
@@ -166,10 +170,11 @@ def test_loop(worker_study, store, monkeypatch):
         assert not feed.ack(token, item["delivery"])
         assert len(trainer.queue()) == int(limit == 10)
         print(
-            f"steps=100,101,103 current=110 limit={limit} outcome={outcome} queue={len(trainer.queue())} replay=0"
+            f"steps=100,101,103 current=110 limit={limit} outcome={outcome} "
+            f"queue={len(trainer.queue())} replay=0"
         )
     assert before == r.book.balance()
-    print("inserted=2 scorer=140 mask=0,0 forwards=2")
+    print(f"inserted=2 scorer=140 mask=0,0 forwards=2 simulated={before.confirmed}")
 
 
 @pytest.mark.parametrize("fault", ["missing", "conflicting", "unregistered"])
@@ -205,3 +210,137 @@ def test_short(worker_study, store, monkeypatch):
     r = rollout(worker_study, store, monkeypatch, "short")
     assert not r.feed.poll(r.s.reader)
     assert r.feed.issues(r.s.reader) == {r.task.task_id: "generated alignment"}
+
+
+def test_external_receipt(worker_study, store, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sprout_ext.client import Client, SubmissionConflict
+    from sprout_ext.trainer import Trainer
+    from tests.extension.test_sampling import boundary
+
+    r = rollout(worker_study, store, monkeypatch)
+    app, keys = boundary(r.s.service, "study", r.write, r.s.reader, ["tree"])
+    with httpx.Client(transport=httpx.WSGITransport(app=app), base_url="https://strategy.invalid") as http:
+        client = Client(http, keys["tree"])
+        query = dict(search="tree", key="batch")
+        (item,) = client.strategy("poll", **query)
+        trainer = Trainer(store)
+        decision = trainer.commit(item, "seq", 110, 8)
+        assert client.strategy("poll", **query) == [item]
+        with pytest.raises(Conflict):
+            trainer.commit(dict(item, delivery="remapped"), "seq", 110, 10)
+        with ThreadPoolExecutor(3) as workers:
+            assert (
+                list(workers.map(lambda _: client.strategy("ack", **query, **decision), range(3)))
+                == [decision] * 3
+            )
+        with pytest.raises(SubmissionConflict):
+            client.strategy("ack", **query, delivery=item["delivery"], decision=dict(outcome="consumed"))
+        assert not client.strategy("poll", **query)
+        (pending,) = Trainer(store).pending()
+        trainer.confirm(client.strategy("ack", **query, **pending))
+        assert not trainer.pending() and not trainer.queue()
+        spec = dict(
+            search="tree",
+            key="next",
+            tasks=[dict(input=r.bundle.digest)],
+            parameters={k: r.bundle.manifest["run"][k] for k in ("model", "options")},
+            outputs=["trajectory", "policy"],
+            policy={"inserted_loss": True},
+        )
+        reply = client.strategy("submit", **spec)
+        assert client.strategy("submit", **spec) == reply
+        with pytest.raises(SubmissionConflict):
+            client.strategy("submit", **(spec | {"policy": {}}))
+
+
+def test_binding_conflict(worker_study, store, monkeypatch):
+    from sprout_ext.policy import register_load
+
+    r = rollout(worker_study, store, monkeypatch)
+    frozen = r.feed.poll(r.s.reader)
+    args = store, "study", "example-model", "beta", "a" * 64, "seq"
+    for step in (True, 1.0, "100", -1):
+        with pytest.raises(ValueError):
+            register_load(*args, step)
+    assert register_load(*args, 101)
+    assert not register_load(*args, 0)
+    assert not register_load(*args, 101)
+    assert r.feed.poll(r.s.reader) == frozen
+    (other,) = another(r, "other").poll(r.s.reader)
+    token = json.loads(other["payload"])["policy"]["generated"][1]
+    assert token["reason"] == "conflicting" and token["policy_step"] is None
+
+
+def test_selection():
+    from sprout_ext.policy import summary
+    from sprout_ext.trainer import decide
+
+    token = dict(model="m", sequence="seq", origin="generated", policy_step=100, reason=None, loss_mask=1)
+    ignored = [dict(token, origin="inserted", policy_step=140), dict(token, loss_mask=0, policy_step=None)]
+    assert decide(summary(ignored), "seq", 110, 8, reject_unknown=True) is None
+    valid = summary([token, *ignored, dict(token, policy_step=103)])
+    assert not valid["has_unknown_policy"] and valid["count"] == 2
+    assert decide(valid, "seq", 110, 10) == {"outcome": "consumed"}
+    assert decide(valid, "reset", 110, 10, reject_unknown=True)["reason"] == "different_sequence"
+    assert decide(valid, "seq", 102, 0, reject_unknown=True) is None
+    mixed = summary([token, dict(token, model="other")])
+    assert mixed["min_policy_step"] is mixed["max_policy_step"] is None
+    assert decide(mixed, "seq", 110, 0, reject_unknown=True)["reason"] == "different_sequence"
+    assert decide(summary([dict(token, policy_step=0)]), "seq", 0, 0) == {"outcome": "consumed"}
+
+
+def test_evidence_faults():
+    from sprout_ext.policy import _probabilities, _versions
+
+    assert _versions({}, 1) == [(None, "missing")]
+    assert _versions({"weight_version": "x", "weight_versions": [dict(version="y", start=0, end=1)]}, 1) == [
+        (None, "conflicting")
+    ]
+    for field in (
+        {"bytes": [120]},
+        {"token_id": 6},
+        {"logprob": None},
+        {"index": 1},
+        {"logprob": float("nan")},
+    ):
+        row = dict(token="a", token_id=5, logprob=0) | field
+        assert _probabilities(dict(logprobs=dict(content=[row]), message=dict(content="a")), [5]) is None
+
+
+def test_restart(worker_study, store, monkeypatch, cluster):
+    from contextlib import closing
+
+    from sprout_ext.service import Service
+    from sprout_ext.store import Store
+    from sprout_ext.trainer import Trainer
+
+    r = rollout(worker_study, store, monkeypatch)
+    token = worker_study.reader
+    (item,) = r.feed.poll(token)
+    trainer = Trainer(store)
+    receipt = trainer.commit(item, "seq", 110, 8)
+    assert receipt["decision"] == {"outcome": "dropped_stale", "lag": 10}
+    store.close()
+    cluster.stop()
+    cluster.start()
+    with closing(Store(cluster.directory)) as db:
+        trainer = Trainer(db)
+        feed = Sampling(Service(db, worker_study.keys), r.scope, scoped=True)
+        assert feed.poll(token) == [item] and trainer.pending() == [receipt]
+        assert trainer.commit(item, "seq", 110, 10) == receipt
+        assert feed.receipt(token, **receipt) == receipt
+        with pytest.raises(Conflict):
+            trainer.confirm(dict(receipt, decision=dict(outcome="consumed")))
+    cluster.stop()
+    cluster.start()
+    with closing(Store(cluster.directory)) as db:
+        trainer = Trainer(db)
+        feed = Sampling(Service(db, worker_study.keys), r.scope, scoped=True)
+        assert not feed.poll(token)
+        (saved,) = trainer.pending()
+        trainer.confirm(feed.receipt(token, **saved))
+        assert not trainer.pending() and not trainer.queue()
+        assert trainer.commit(item, "seq", 110, 10) is None
+        print("restart=2 pending=0 stale=1 queue=0 replay=0")
