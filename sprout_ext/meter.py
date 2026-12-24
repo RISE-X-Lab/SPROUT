@@ -24,6 +24,7 @@ import httpx
 from psycopg import Connection, Error
 from psycopg.types.json import Jsonb
 
+from sprout._run.export import _parse_json_number
 from sprout._run.journal import encode_json
 from sprout.gateway.routing import ModelRoute, endpoint
 from sprout_ext.client import Task
@@ -201,7 +202,9 @@ class Meter:
         call = uuid4().hex
         raw = self._metered(bearer, lease, verifier, call, bounds, body)
         if self._on_completion is not None:
-            data = json.loads(raw, parse_float=Decimal)
+            # Hash the same lossless numeric representation as the exported journal.
+            # Decimal and float can spell the same small logprob differently.
+            data = json.loads(raw, parse_float=_parse_json_number)
             identifier = data.get("id")
             if not isinstance(identifier, str) or not identifier:
                 raise UpstreamError
