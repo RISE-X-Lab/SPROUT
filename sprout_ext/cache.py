@@ -326,7 +326,7 @@ class Cache:
         deadline = time.monotonic() + ttl
         manifest = bundle.manifest
         held = {pin.image: pin for pin in pins}
-        valid = task.digest == bundle.digest and manifest["run"]["model"] == "openai/scripted"
+        valid = task.digest == bundle.digest
         for image in required_images(manifest):
             pin = held.get(image)
             if not valid or pin is None or pin.state != "ready":

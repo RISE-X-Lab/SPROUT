@@ -1,4 +1,4 @@
-"""One funded Worker with a loopback provider and a sandbox-free agent fixture."""
+"""One funded Worker with a loopback provider and a scripted agent commands."""
 
 import asyncio
 import json
@@ -14,22 +14,15 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from sprout._run.events import RUN_FINISHED
-from sprout._run.journal import JournalWriter
-from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable
-from sprout.gateway.server import GatewayServer
 from sprout_ext.client import RootOptions, submit
 from sprout_ext.history import initialize_history
 from sprout_ext.inputs import pack_task
 from sprout_ext.ledger import Ledger
 from sprout_ext.sampling import Request, Sampling, initialize_sampling, request_result
 from sprout_ext.search import Searches, initialize_searches
-from tests.extension.test_submission import (
-    SOURCE,
-    WRITER,
-    worker_host as worker_host,
-    worker_study as worker_study,
-)
+from tests.extension.test_submission import SOURCE, WRITER
+from tests.extension.test_submission import worker_host as worker_host
+from tests.extension.test_submission import worker_study as worker_study
 
 
 @contextmanager
@@ -129,40 +122,54 @@ def setup_run(s, store, url, agent, flags):
 
 
 def agent_fixture(monkeypatch, agent, fields, events, block=None):
-    async def run(path, **kw):
-        assert kw["model"] == "openai/example-model" and kw["agent"] == agent
-        env = kw["agent_env"]
+    from harbor.agents.installed.mini_swe_agent import MiniSweAgent
+    from harbor.agents.installed.openhands_sdk import OpenHandsSDK
+
+    from sprout.harbor import PodmanEnvironment, SproutMiniSweAgent
+    from tests.extension.test_submission import _scripted_trial
+
+    _scripted_trial(monkeypatch)
+    stop = PodmanEnvironment.stop
+
+    async def stopped(self, delete):
+        await stop(self, delete)
+        if delete:
+            events.append("container removed")
+
+    async def skip_install(self, environment):
+        pass
+
+    async def ask(self, instruction, environment, context):
+        assert self.model_name == "openai/example-model"
+        env = environment._merge_env(None)
         key, base = (
             ("LLM_API_KEY", "LLM_BASE_URL") if agent == "openhands" else ("OPENAI_API_KEY", "OPENAI_BASE_URL")
         )
-        table = RoutingTable({DEFAULT_ROUTE: ModelRoute(env[base], env[key])})
-        token = table.mint(agent)
-        trial = kw["trials_dir"] / kw["trial_name"]
+        url = env[base].replace("host.containers.internal", "127.0.0.1")
         events.append("trial")
-        with JournalWriter(trial / "agent" / "trajectory.jsonl") as log:
-            with GatewayServer(table, journal=log) as gateway:
-                async with httpx.AsyncClient(trust_env=False) as client:
-                    response = await client.post(
-                        gateway.base_url + "/v1/chat/completions",
-                        headers={"Authorization": "Bearer " + token.token},
-                        json={
-                            "model": "example-model",
-                            "messages": [{"role": "user", "content": "hi"}],
-                            **fields,
-                        },
-                    )
-                    response.raise_for_status()
-                    events.append("forward")
-                    if block:
-                        block.set()
-                        try:
-                            await asyncio.Future()
-                        finally:
-                            events.append("stopped")
-            log.emit(RUN_FINISHED, status="completed")
-        return SimpleNamespace(trial_dir=trial, rewards={"reward": 1}, exception_type=None)
+        async with httpx.AsyncClient(trust_env=False) as client:
+            response = await client.post(
+                url + "/chat/completions",
+                headers={"Authorization": "Bearer " + env[key]},
+                json={
+                    "model": "example-model",
+                    "messages": [{"role": "user", "content": instruction}],
+                    **fields,
+                },
+            )
+            response.raise_for_status()
+            events.append("forward")
+            if block:
+                block.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    events.append("stopped")
 
-    monkeypatch.setattr("sprout.run", run)
+    monkeypatch.setattr(SproutMiniSweAgent, "install", skip_install)
+    monkeypatch.setattr(MiniSweAgent, "run", ask)
+    monkeypatch.setattr(OpenHandsSDK, "run", ask)
+    monkeypatch.setattr(PodmanEnvironment, "stop", stopped)
 
 
 @pytest.mark.parametrize(
@@ -171,6 +178,7 @@ def agent_fixture(monkeypatch, agent, fields, events, block=None):
         ("mini-swe-agent", True, {}),
         ("openhands", True, {}),
         ("openhands", False, {}),
+        ("openhands", True, {"logprobs": False}),
         ("mini-swe-agent", True, {"logprobs": False, "return_token_ids": False}),
     ],
 )
@@ -180,10 +188,11 @@ def test_delivery(worker_study, store, monkeypatch, agent, flags, fields):
     with provider() as (url, seen):
         r = setup_run(worker_study, store, url, agent, flags)
         answer = asyncio.run(r.worker.run_once())
-    assert answer.error is None and events == ["trial", "forward"]
+    assert answer.error is None and events == ["trial", "forward", "container removed"]
     (body,) = seen
     actual = {key: body[key] for key in ("logprobs", "return_token_ids") if key in body}
-    assert actual == (fields or (dict(logprobs=True, return_token_ids=True) if flags else {}))
+    expected = dict(logprobs=True, return_token_ids=True) if flags else {}
+    assert actual == expected | fields
     (item,) = r.feed.poll(r.s.reader)
     sample = json.loads(item["payload"])
     assert sample["calls"][0]["units"] == dict(input=2, output=1)
@@ -194,6 +203,10 @@ def test_delivery(worker_study, store, monkeypatch, agent, flags, fields):
         assert choice["prompt_token_ids"] == [10] and choice["response_token_ids"] == [42]
         assert choice["logprobs"]["content"][0]["logprob"] == -0.125
         print(f"agent={agent} forwards=1 samples=1 token=42 logprob=-0.125")
+    from sprout_ext.runtime import cancel
+
+    assert not cancel(r.s.service, r.write, "study", r.task.task_id)
+    assert not list((r.worker._root / "pins").iterdir())
     assert r.feed.ack(r.s.reader, item["delivery"])
     assert not r.feed.poll(r.s.reader)
 
@@ -208,16 +221,87 @@ def test_cancel(worker_study, store, monkeypatch):
         with provider() as (url, seen):
             r = setup_run(worker_study, store, url, "openhands", True)
             task = asyncio.create_task(r.worker.run_once())
-            await asyncio.wait_for(started.wait(), 5)
+            await asyncio.wait_for(started.wait(), 20)
             for _ in range(2):
                 assert cancel(r.s.service, r.write, "study", r.task.task_id)
             assert await asyncio.wait_for(task, 5) is None
-            assert events == ["trial", "forward", "stopped"] and len(seen) == 1
+            assert events == ["trial", "forward", "stopped", "container removed"] and len(seen) == 1
             assert r.s.states() == ["cancelled"] and not r.feed.poll(r.s.reader)
             assert r.book.balance().pending == 0
+            print("cancel=twice trial=stopped container=removed forwards=1 samples=0")
 
     asyncio.run(exercise())
 
 
 def test_cli():
     assert "worker" in subprocess.check_output([sys.executable, "-m", "sprout_ext", "--help"], text=True)
+
+
+def test_fork(worker_study, store, monkeypatch):
+    from dataclasses import replace
+
+    from sprout_ext.parents import Local, Parents, install
+    from sprout_ext.search import Fork
+    from sprout_ext.worker import NotReady
+
+    s = worker_study
+    events = []
+    agent_fixture(monkeypatch, "openhands", {}, events)
+    with provider() as (url, seen):
+        r = setup_run(s, store, url, "openhands", True)
+        install(store)
+        volume = s.host.pool.store.path
+        marker, filesystem, snapshot = map(str, (uuid4(), uuid4(), uuid4()))
+        (volume / ".sprout-store-id").write_text(marker)
+        local = Local(r.worker._root, volume, lambda _: filesystem, lambda _: (snapshot, True))
+        parents = Parents(s.service, r.worker.session.principal, marker, filesystem)
+        baseline = asyncio.run(r.worker.run_once())
+        assert not baseline.error
+        pid = asyncio.run(parents.record(r.worker._token, baseline.task_id, 1, local))
+        branch = parents.queue(r.write, pid)
+        child = submit(s.service, r.write, "study", "child", r.bundle, options=RootOptions(search="tree"))
+        r.searches.bind(r.write, "tree", child.task_id, Fork(baseline.attempt, 1))
+        with store.transaction() as db:
+            request_result(db, r.scope, child.task_id)
+        with pytest.raises(NotReady, match="parent binding"):
+            asyncio.run(r.worker.run_once())
+        assert s.states() == ["finished", "queued"] and len(seen) == 1
+        worker = s.connect(
+            live=replace(r.live, parents=parents, local=local, branches={child.task_id: branch})
+        )
+        resumed = asyncio.run(worker.run_once())
+        assert not resumed.error
+        (item,) = r.feed.poll(s.reader, result_id=resumed.attempt)
+        sample = json.loads(item["payload"])
+        assert len(seen) == 2
+        assert [e["from_parent"] for e in sample["trajectory"]] == [True, False]
+        assert [e["step"] for e in sample["trajectory"]] == [1, 2]
+        assert sample["edges"][0]["parent"]["attempt"] == baseline.attempt
+        print("fork=1 inherited=1 child=1 forwards=2")
+
+
+def test_queued_cancel(worker_study, store):
+    from sprout_ext.runtime import cancel
+
+    with provider() as (url, seen):
+        r = setup_run(worker_study, store, url, "openhands", False)
+        assert cancel(r.s.service, r.write, "study", r.task.task_id)
+        assert asyncio.run(r.worker.run_once()) is None
+        assert r.book.balance().calls == {} and not seen
+
+
+def test_cli_once(worker_study, store, monkeypatch):
+    from types import ModuleType
+
+    from sprout_ext.__main__ import main
+
+    agent_fixture(monkeypatch, "openhands", {}, [])
+    with provider() as (url, seen):
+        configured = setup_run(worker_study, store, url, "openhands", True)
+        module = ModuleType("operator_config")
+        module.make_worker = lambda: configured.worker
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+        monkeypatch.setattr(sys, "argv", ["sprout_ext", "operator_config:make_worker", "--once"])
+        main()
+        assert len(seen) == len(configured.feed.poll(configured.s.reader)) == 1
+        print("once=1 samples=1")

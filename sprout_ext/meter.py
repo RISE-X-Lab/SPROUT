@@ -7,6 +7,7 @@ must bound every accepted payload and report disjoint units or a direct charge.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from collections.abc import Callable, Iterator
@@ -28,6 +29,19 @@ from sprout_ext.client import Task
 from sprout_ext.leases import Lease, LeaseLost
 from sprout_ext.ledger import Denied, FundedLeases, Receipt, Units
 from sprout_ext.service import Forbidden, Session, Unauthorized, _digest
+
+
+def _local(url: str) -> bool:
+    return (
+        re.fullmatch(r"http://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?(?:/[^\\?#]*)?", url) is not None
+    )
+
+
+def upstream_url(upstream: str, provider_key: str | None) -> str:
+    base = endpoint(upstream)
+    if not _local(base) and not (base.startswith("https://") and provider_key):
+        raise ValueError("expected HTTPS with provider key or loopback HTTP")
+    return base + "/v1/chat/completions"
 
 
 def _receipt(usage: Any, request_id: str | None, dimensions: Units) -> Receipt:
@@ -86,15 +100,24 @@ class Meter:
         *,
         base_url: str,
         upstream: str,
-        provider_key: str,
+        provider_key: str | None = None,
+        token_evidence: bool = False,
+        mount: bool = True,
+        read_timeout: float = 5,
+        default_max_tokens: int | None = None,
+        on_completion: Callable[[str, str], None] | None = None,
         bounds: Callable[[dict[str, Any]], Units],
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._base = endpoint(base_url)
-        self._url = endpoint(upstream) + "/v1/chat/completions"
-        if not all(url.startswith("https://") for url in (self._base, self._url)) or not provider_key:
-            raise ValueError("expected HTTPS endpoints and provider key")
-        self._key = provider_key
+        self._url = upstream_url(upstream, provider_key)
+        if not self._base.startswith("https://") and not _local(self._base):
+            raise ValueError("expected HTTPS or loopback gateway")
+        self._key = provider_key or secrets.token_urlsafe(32)
+        self._token_evidence = token_evidence
+        self._timeout = httpx.Timeout(5, read=read_timeout)
+        self._default_max = default_max_tokens
+        self._on_completion = on_completion
         self._transport = transport
         self._bounds = bounds
         self._leases = leases
@@ -108,7 +131,8 @@ class Meter:
                     verifier BYTEA NOT NULL
                 )
             """)
-        leases._service.chat = self
+        if mount:
+            leases._service.chat = self
 
     @contextmanager
     def gateway(self, bearer: str, lease: Lease) -> Iterator[ModelRoute]:
@@ -147,6 +171,11 @@ class Meter:
             payload = json.loads(environ["wsgi.input"].read(size))
             if not isinstance(payload, dict) or payload.get("stream", False) is not False:
                 raise Denied
+            if self._token_evidence:
+                payload.setdefault("logprobs", True)
+                payload.setdefault("return_token_ids", True)
+            if self._default_max is not None and "max_completion_tokens" not in payload:
+                payload.setdefault("max_tokens", self._default_max)
             maximum = payload.get("max_completion_tokens", payload.get("max_tokens"))
             if (
                 type(maximum) is not int
@@ -250,7 +279,9 @@ class Meter:
             transport = _Handoff(
                 self._transport or httpx.HTTPTransport(retries=0, trust_env=False), self._leases._handoff()
             )
-            with httpx.Client(transport=transport, trust_env=False, follow_redirects=False) as client:
+            with httpx.Client(
+                transport=transport, trust_env=False, follow_redirects=False, timeout=self._timeout
+            ) as client:
                 request = client.build_request("POST", self._url, content=body, headers=headers)
                 response = send(client, request, transport)
             request_id = response.headers.get("x-request-id", "").strip() or None
@@ -264,19 +295,35 @@ class Meter:
         except (httpx.HTTPError, ValueError, RecursionError, InvalidOperation) as exc:
             self._leases.book.settle(attempt, call, Receipt("unknown", request_id=request_id))
             raise UpstreamError from exc
-        receipt = _receipt(data.get("usage"), request_id, bounds)
+        usage = data.get("usage")
+        if _local(self._url) and isinstance(usage, dict) and "billable_units" not in usage:
+            usage = dict(
+                usage,
+                billable_units={
+                    "input": usage.get("prompt_tokens"),
+                    "output": usage.get("completion_tokens"),
+                },
+            )
+        receipt = _receipt(usage, request_id, bounds)
         self._leases.book.settle(attempt, call, receipt)
         # A successful provider may echo headers in a diagnostic field. Keep its charge.
         if self._key.encode() in response.content or self._key in json.dumps(
             data, ensure_ascii=False, default=str
         ):
             raise UpstreamError
+        if self._on_completion is not None:
+            identifier = data.get("id")
+            if not isinstance(identifier, str) or not identifier:
+                raise UpstreamError
+            self._on_completion(identifier, call)
         return response.content
 
     def __call__(self, environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
         status = HTTPStatus.OK
         try:
-            if environ["REQUEST_METHOD"] != "POST":
+            if environ["PATH_INFO"] != "/v1/chat/completions":
+                status = HTTPStatus.NOT_FOUND
+            elif environ["REQUEST_METHOD"] != "POST":
                 status = HTTPStatus.METHOD_NOT_ALLOWED
             else:
                 body = self._dispatch(environ)

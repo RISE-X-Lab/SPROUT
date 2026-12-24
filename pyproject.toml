@@ -29,6 +29,8 @@ Homepage = "https://github.com/dreamyang-liu/sprout"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sprout", "src/sprout_sandbox"]
+# Make python -m sprout_ext available in an editable installation without changing the core wheel.
+dev-mode-dirs = ["src", "."]
 
 # Lint and format for every Python file (gate/checks/lint.py runs both).
 [tool.ruff]

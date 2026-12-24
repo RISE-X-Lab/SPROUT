@@ -1,4 +1,4 @@
-"""Local scripted root worker. Only trusted Run Store code handles database transactions."""
+"""Local scripted and metered worker. Only trusted Run Store code handles database transactions."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from harbor.publisher.packager import Packager
@@ -40,6 +40,11 @@ from sprout_ext.leases import HEARTBEAT_SECONDS, Admission, Grant, Lease, LeaseL
 from sprout_ext.ledger import Denied, FundedLeases, Ledger, Units
 from sprout_ext.service import Forbidden, Principal, Service, Session
 from sprout_ext.store import Store
+
+if TYPE_CHECKING:
+    from sprout.gateway.routing import ModelRoute
+    from sprout_ext.history import Parent
+    from sprout_ext.runtime import Live
 
 
 class NotReady(Exception):
@@ -147,13 +152,19 @@ def read_results(service: Service, bearer: str, experiment: str) -> list[Result]
 
 
 def _timeout(run: dict[str, Any]) -> float:
-    if run["model"] != "openai/scripted" or run["agent"] != "openhands":
-        raise NotReady("only scripted OpenHands roots are enabled")
+    if run["agent"] not in {"openhands", "mini-swe-agent"}:
+        raise NotReady("unsupported agent")
     options = run["options"]
     value = options.get("timeout_multiplier", 1)
     if options.keys() - {"timeout_multiplier"} or type(value) not in (int, float) or not 0 < value < math.inf:
-        raise NotReady("unsupported scripted options")
+        raise NotReady("unsupported options")
     return float(value)
+
+
+def agent_env(bundle: Bundle, url: str, key: str) -> dict[str, str]:
+    if bundle.manifest["run"]["agent"] == "mini-swe-agent":
+        return {"OPENAI_API_KEY": key, "OPENAI_BASE_URL": url}
+    return {"LLM_API_KEY": key, "LLM_BASE_URL": url}
 
 
 class WorkerLeases(Leases):
@@ -167,7 +178,7 @@ class WorkerLeases(Leases):
 
 
 class Worker:
-    """One local slot for a trusted Run Store adapter and an operator-owned loopback script."""
+    """One local slot for a trusted Run Store adapter."""
 
     def __init__(
         self,
@@ -178,13 +189,15 @@ class Worker:
         root: Path,
         cache: Cache,
         platform: str,
-        scripted_url: str,
+        scripted_url: str = "",
+        live: Live | None = None,
         reserve: Callable[[Task], AbstractAsyncContextManager[Reservation]],
         can_stage: Callable[[Session, Task], bool],
         guard: Admission,
     ) -> None:
         match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1", scripted_url)
-        if not match or int(match[1]) > 65535:
+        self._live = live
+        if live is None and (not match or int(match[1]) > 65535):
             raise ValueError("expected a local scripted endpoint")
         self.session, self._token = service.login(credential)
         if identity.role != "worker" or self.session.principal != identity:
@@ -212,6 +225,8 @@ class Worker:
             )
             for row in rows:
                 task = Task(experiment, *row)
+                if self._live and not self._live.requested(db, task):
+                    continue
                 if self._can_stage(worker, task) is True:
                     try:
                         return task, read_input(db, experiment, task.task_id)
@@ -229,6 +244,8 @@ class Worker:
         if self._slot.locked():
             return None
         async with self._slot:
+            if self._live:
+                self._live.publish(self._service)
             hint = self._poll(task_id)
             if hint is None:
                 return None
@@ -237,6 +254,8 @@ class Worker:
             if manifest["run"]["platform"] != self._platform:
                 raise NotReady("worker platform mismatch")
             timeout = _timeout(manifest["run"])
+            if not self._live and manifest["run"]["model"] != "openai/scripted":
+                raise NotReady("model requires a metered worker")
             async with self._reserve(task) as hold:
                 if hold.manager.cache is not self._cache:
                     raise NotReady("reservation belongs to a different cache")
@@ -244,6 +263,8 @@ class Worker:
                 path = stage(self._root / "inputs", bundle, task.digest)
                 for image in required_images(manifest):
                     await self._cache.prepare(image, policy=hold)
+                if self._live:
+                    return await self._live.execute(self, task, bundle, path, hold, timeout)
                 async with self._authority(task, bundle, hold) as leases:
                     _verify(path, bundle.manifest["execution"])
                     sent = time.monotonic()
@@ -252,21 +273,36 @@ class Worker:
                     return None
                 return await self._execute(task, bundle, path, hold, timeout, grant, sent)
 
-    async def _trial(self, path: Path, name: str, timeout: float, bundle: Bundle, grant: Grant) -> Result:
+    async def _trial(
+        self,
+        path: Path,
+        name: str,
+        timeout: float,
+        bundle: Bundle,
+        grant: Grant,
+        *,
+        route: ModelRoute | None = None,
+        parent: Parent | None = None,
+    ) -> Result:
         pool = self._cache.pool
+        run = bundle.manifest["run"]
+        url, key = (route.base_url + "/v1", route.resolve_key()) if route else (self._url, "scripted")
+        if not key:
+            raise NotReady("missing gateway credential")
+        options: dict[str, Any] = dict(
+            model=run["model"],
+            snapshots=run["snapshots"],
+            trials_dir=self._root / "trials",
+            trial_name=name,
+            store=pool.store.path,
+            podman_bin=pool.podman_bin,
+            agent_env=agent_env(bundle, url, key),
+        )
         try:
-            trial = await sprout.run(
-                path,
-                model="openai/scripted",
-                agent="openhands",
-                snapshots=bundle.manifest["run"]["snapshots"],
-                trials_dir=self._root / "trials",
-                trial_name=name,
-                store=pool.store.path,
-                podman_bin=pool.podman_bin,
-                agent_env={"LLM_API_KEY": "scripted", "LLM_BASE_URL": self._url},
-                timeout_multiplier=timeout,
-            )
+            if parent:
+                trial = await sprout.resume(parent.trial, step=parent.step, **options)
+            else:
+                trial = await sprout.run(path, agent=run["agent"], timeout_multiplier=timeout, **options)
         except Exception as exc:
             return Result(grant.lease.task, grant.lease.attempt, name, None, type(exc).__name__)
         return Result(grant.lease.task, grant.lease.attempt, name, trial.rewards, trial.exception_type)
