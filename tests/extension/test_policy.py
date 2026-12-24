@@ -56,6 +56,8 @@ def engine(fault):
                 probs = [
                     dict(token=t, bytes=[ord(t)], logprob=-0.1, token_id=i) for i, t in enumerate("abc", 5)
                 ]
+                if fault == "small_logprob":
+                    probs[0]["logprob"] = -1.3232318451628089e-05
                 if fault == "short":
                     probs.pop()
                 choice = dict(
@@ -127,6 +129,14 @@ def another(r, key, **kwargs):
     feed = Sampling(r.s.service, scope, scoped=True)
     feed.publish(r.s.reader)
     return feed
+
+
+def test_scientific_logprob_survives_journal(worker_study, store, monkeypatch):
+    r = rollout(worker_study, store, monkeypatch, "small_logprob")
+    assert not r.feed.issues(r.s.reader)
+    (item,) = r.feed.poll(r.s.reader)
+    sample = json.loads(item["payload"])
+    assert sample["policy"]["generated"][0]["logprob"] == -1.3232318451628089e-05
 
 
 def test_loop(worker_study, store, monkeypatch):
