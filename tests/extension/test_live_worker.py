@@ -92,7 +92,7 @@ def test_reject_upstream(url):
             upstream_url(url, "key")
 
 
-def setup_run(s, store, url, agent, flags):
+def setup_run(s, store, url, agent, flags, **options):
     from sprout_ext.runtime import Live
 
     bundle = pack_task(
@@ -114,7 +114,7 @@ def setup_run(s, store, url, agent, flags):
     searches.bind(write, "tree", task.task_id, None)
     scope = Request("study", "tree", "observer", "batch")
     with store.transaction() as db:
-        request_result(db, scope, task.task_id)
+        request_result(db, scope, task.task_id, **options)
     live = Live(scope, s.reader, url, {"input": 128, "output": 16}, token_evidence=flags)
     worker = s.connect(live=live)
     feed = Sampling(s.service, scope, scoped=True)
