@@ -311,3 +311,34 @@ def test_cli_once(worker_study, store, monkeypatch):
         main()
         assert len(seen) == len(configured.feed.poll(configured.s.reader)) == 1
         print("once=1 samples=1")
+
+
+def test_parallel_slots_share_session(worker_study, monkeypatch):
+    import sprout
+
+    s = worker_study
+    tasks = [s.submit(str(i)) for i in range(3)]
+    worker = s.connect(slots=2)
+    both = asyncio.Barrier(3)
+    release = asyncio.Event()
+
+    async def run(path, **kwargs):
+        await both.wait()
+        await release.wait()
+        return sprout.TrialRun(kwargs["trial_name"], path, "root", {"reward": 1})
+
+    monkeypatch.setattr(sprout, "run", run)
+
+    async def check():
+        running = [asyncio.create_task(worker.run_once(t.task_id)) for t in tasks[:2]]
+        try:
+            await asyncio.wait_for(both.wait(), timeout=10)
+            assert await worker.run_once(tasks[2].task_id) is None
+            assert s.states().count("leased") == 2
+        finally:
+            release.set()
+        assert all(r and not r.error for r in await asyncio.gather(*running))
+
+    asyncio.run(check())
+    assert s.states().count("finished") == 2
+    assert s.states().count("queued") == 1

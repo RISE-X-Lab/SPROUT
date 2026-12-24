@@ -33,6 +33,9 @@ def engine(fault):
                 assert body["input_ids"] == [1, 2, 3, 4]
                 assert body["logprob_start_len"] == 0 and body["return_logprob"]
                 assert body["sampling_params"]["max_new_tokens"] == 0
+                if fault == "unavailable":
+                    self.send_error(503)
+                    return
                 scores = [[None, 1, None], [-0.3, 2, " "], [0, 3, "字"], [-1, 4, "!"]]
                 if fault == "shift":
                     scores[2][1] = 4
@@ -110,12 +113,14 @@ def rollout(s, store, monkeypatch, fault=None):
         def insert(request, response):
             text = request["messages"][0]["content"]
             ids = tuple("A 字!".index(c) + 1 for c in text)
+            if fault == "boundary":
+                ids = ids[1:]
             return Insertion(ids, 1, tuple(text[1:3]), " 字", "tok1", "template1", score=fault != "off")
 
         live = replace(r.live, insertion=insert)
         result = asyncio.run(s.connect(live=live).run_once())
         assert result and not result.error
-    assert sent == ["/v1/chat/completions"] + ([] if fault == "off" else ["/generate"])
+    assert sent == ["/v1/chat/completions"] + ([] if fault in ("off", "boundary") else ["/generate"])
     assert len(r.book.entries(result.attempt)) == len(sent)
     return r
 
@@ -206,7 +211,7 @@ def test_unknown(worker_study, store, monkeypatch, fault):
     assert not r.feed.poll(r.s.reader) and not t.queue()
 
 
-@pytest.mark.parametrize("fault", [None, "off", "shift"])
+@pytest.mark.parametrize("fault", [None, "off", "shift", "boundary", "unavailable"])
 def test_masks(worker_study, store, monkeypatch, fault):
     r = rollout(worker_study, store, monkeypatch, fault)
     (item,) = another(r, "opt", inserted_loss=True).poll(r.s.reader)
@@ -214,6 +219,13 @@ def test_masks(worker_study, store, monkeypatch, fault):
     assert ins["origin"] == "inserted" and ins["loss_mask"] == ([1, 1] if not fault else [0, 0])
     assert bool(another(r, "need", require_prefill=True).poll(r.s.reader)) == (fault is None)
     assert (ins["logprobs"] is None) == bool(fault)
+    assert ins["score_issue"] == {
+        None: None,
+        "off": "disabled",
+        "shift": "invalid_scores",
+        "boundary": "prompt_mismatch",
+        "unavailable": "upstream_error",
+    }[fault]
 
 
 def test_short(worker_study, store, monkeypatch):
