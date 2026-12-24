@@ -218,7 +218,14 @@ class Meter:
                 valid = span.aligned(prompt)
                 # The ledger requires a positive output ceiling. Prefill requests zero new tokens.
                 meta: Row = {}
-                if valid and span.score is True and len(prompt) <= bounds["input"]:
+                scores = None
+                if not valid:
+                    issue = "prompt_mismatch"
+                elif span.score is not True:
+                    issue = "disabled"
+                elif len(prompt) > bounds["input"]:
+                    issue = "input_limit"
+                else:
                     query = dict(
                         input_ids=prompt,
                         return_logprob=True,
@@ -238,10 +245,14 @@ class Meter:
                         )
                         meta = json.loads(result, parse_float=Decimal)["meta_info"]
                         revision = key
+                        if meta.get("completion_tokens") == 0 and meta.get("prompt_tokens") == len(prompt):
+                            scores = scored(span, meta)
+                        issue = None if scores is not None else "invalid_scores"
                     except Denied:
-                        pass
+                        issue = "denied"
                     except UpstreamError:
                         revision = key
+                        issue = "upstream_error"
                 version = meta.get("weight_version")
                 ids = span.prompt[span.start : span.start + len(span.pieces)]
                 insertion = encode_json(
@@ -257,11 +268,8 @@ class Meter:
                         template=span.template,
                         revision=revision,
                         scorer_version=version if isinstance(version, str) else None,
-                        logprobs=scored(span, meta)
-                        if valid
-                        and meta.get("completion_tokens") == 0
-                        and meta.get("prompt_tokens") == len(prompt)
-                        else None,
+                        logprobs=scores,
+                        score_issue=issue,
                     )
                 )
             with self._leases.writing(bearer, lease) as db:

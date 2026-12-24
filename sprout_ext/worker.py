@@ -178,7 +178,7 @@ class WorkerLeases(Leases):
 
 
 class Worker:
-    """One local slot for a trusted Run Store adapter."""
+    """Bounded local slots sharing one authenticated worker session."""
 
     def __init__(
         self,
@@ -189,6 +189,7 @@ class Worker:
         root: Path,
         cache: Cache,
         platform: str,
+        slots: int = 1,
         scripted_url: str = "",
         live: Live | None = None,
         reserve: Callable[[Task], AbstractAsyncContextManager[Reservation]],
@@ -196,6 +197,8 @@ class Worker:
         guard: Admission,
     ) -> None:
         match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/v1", scripted_url)
+        if type(slots) is not int or slots < 1:
+            raise ValueError("expected positive slot count")
         self._live = live
         if live is None and (not match or int(match[1]) > 65535):
             raise ValueError("expected a local scripted endpoint")
@@ -210,7 +213,7 @@ class Worker:
         self._reserve = reserve
         self._can_stage = can_stage
         self._guard = guard
-        self._slot = asyncio.Lock()
+        self._slot = asyncio.Semaphore(slots)
 
     def _poll(self, task_id: str | None) -> tuple[Task, Bundle] | None:
         experiment = self.session.principal.experiment
