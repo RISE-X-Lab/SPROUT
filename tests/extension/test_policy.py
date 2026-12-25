@@ -71,6 +71,10 @@ def engine(fault):
                     response_token_ids=[5, 6, 7],
                     logprobs=dict(content=probs),
                 )
+                if fault in ("reasoning", "bad_reasoning", "bad_answer"):
+                    choice["message"].update(reasoning_content="a", content="bc")
+                if fault in ("bad_plain", "bad_reasoning", "bad_answer"):
+                    probs[0 if fault == "bad_reasoning" else 2]["bytes"] = [120]
                 answer = dict(
                     id="generation",
                     model=body["model"],
@@ -369,3 +373,19 @@ def test_restart(worker_study, store, monkeypatch, cluster):
         assert not trainer.pending() and not trainer.queue()
         assert trainer.commit(item, "seq", 110, 10) is None
         print("restart=2 pending=0 stale=1 queue=0 replay=0")
+
+
+@pytest.mark.parametrize("fault", ["bad_plain", "reasoning", "bad_reasoning", "bad_answer"])
+def test_reasoning_bytes(worker_study, store, monkeypatch, fault):
+    from sprout_ext.trainer import Trainer
+
+    r = rollout(worker_study, store, monkeypatch, fault)
+    items = r.feed.poll(r.s.reader)
+    trainer = Trainer(store)
+    for item in items:
+        trainer.commit(item, "seq", 110, 10)
+    issues = list(r.feed.issues(r.s.reader).values())
+    print(f"{fault} issues={issues} deliveries={len(items)} queue={len(trainer.queue())}")
+    valid = fault == "reasoning"
+    assert issues == ([] if valid else ["generated alignment"])
+    assert len(items) == len(trainer.queue()) == int(valid)

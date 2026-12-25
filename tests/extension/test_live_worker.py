@@ -342,3 +342,55 @@ def test_parallel_slots_share_session(worker_study, monkeypatch):
     asyncio.run(check())
     assert s.states().count("finished") == 2
     assert s.states().count("queued") == 1
+
+
+@pytest.mark.parametrize("path", ["sweep", "reclaim", "settled", "late", "held"])
+def test_cancel_disconnected(worker_study, store, path):
+    from sprout_ext.leases import hold_expired
+    from sprout_ext.ledger import Receipt
+    from sprout_ext.runtime import cancel
+
+    s = worker_study
+    with provider() as (url, seen):
+        r = setup_run(s, store, url, "openhands", True, rate=Decimal(".001"))
+        api = r.searches.recovery("tree", lambda *_: True, lambda _: r.live.ceiling)
+        task = r.task.task_id
+        lease = api.claim(r.worker._token, "study", task, "first").lease
+        charged = path in ("settled", "late")
+        receipt = Receipt("usage", units={"input": 2, "output": 1})
+        if charged:
+            assert api.reserve(r.worker._token, lease, "sent", r.live.ceiling)
+            if path == "settled":
+                r.book.settle(lease.attempt, "sent", receipt)
+        if path != "held":
+            assert cancel(s.service, r.write, "study", task)
+            with store.transaction() as db:
+                assert not hold_expired(db, "study", task)
+            assert s.states() == ["cancelling"]
+        with store.transaction() as db:
+            db.execute("UPDATE task_leases SET expires_at=0 WHERE attempt=%s", (lease.attempt,))
+            if path != "reclaim":
+                assert hold_expired(db, "study", task)
+        if path == "held":
+            assert s.states() == ["held"]
+            assert cancel(s.service, r.write, "study", task)
+        if path == "sweep":
+            assert s.states() == ["cancelled"] and r.book.balance().pending == 0
+        replacement = s.connect(live=r.live)
+        assert api.reclaim(replacement._token, "study", task, "next") is None
+        assert s.states() == ["cancelled"]
+        assert cancel(s.service, r.write, "study", task)
+        if path == "late":
+            assert r.book.balance().pending > 0
+            r.book.settle(lease.attempt, "sent", receipt)
+        balance = r.book.balance()
+        print(path, s.states()[0], "confirmed", balance.confirmed, "pending", balance.pending)
+        assert not seen and not r.feed.poll(s.reader)
+        assert balance.calls == {lease.attempt: int(charged)}
+        assert balance.pending == 0 and balance.confirmed == (Decimal(".003") if charged else 0)
+        assert balance.available == 1 - balance.confirmed
+        with store.transaction() as db:
+            assert not hold_expired(db, "study", task)
+            assert db.execute("SELECT cause FROM task_leases WHERE task_id=%s", (task,)).fetchall() == [
+                ("cancelled",)
+            ]
