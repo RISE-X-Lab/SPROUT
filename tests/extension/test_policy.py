@@ -72,6 +72,7 @@ def engine(fault):
                     logprobs=dict(content=probs),
                 )
                 if fault == "stop_token":
+                    choice["matched_stop"] = 7
                     stop = "<|im_end|>"
                     probs[-1].update(token=stop, bytes=list(stop.encode()))
                     keep = body.get("no_stop_trim") and not body.get("skip_special_tokens", True)
@@ -158,7 +159,10 @@ def test_stop_token_with_prefill(worker_study, store, monkeypatch):
     assert not r.feed.issues(r.s.reader)
     (item,) = r.feed.poll(r.s.reader)
     sample = json.loads(item["payload"])
-    assert sample["trajectory"][0]["response"]["choices"][0]["message"]["content"] == "ab<|im_end|>"
+    choice = sample["trajectory"][0]["response"]["choices"][0]
+    assert choice["message"]["content"] == "ab"
+    assert choice["logprobs"]["content"][-1]["bytes"] == list(b"<|im_end|>")
+    assert sample["policy"]["generated"][-1]["token_id"] == choice["matched_stop"]
     assert sample["policy"]["insertions"][0]["scorer_step"] == 140
 
 
@@ -477,3 +481,27 @@ def test_masked_generation_preserves_positions(worker_study, store, monkeypatch)
     assert payload["policy"]["summary"]["count"] == 0
     assert payload["policy"]["summary"]["min_policy_step"] is None
     assert r.feed.poll(r.s.reader) == [item]
+
+
+@pytest.mark.parametrize("fault", ["missing", "other_id", "length", "text", "stop_bytes", "prefix_bytes"])
+def test_trimmed_stop_requires_exact_evidence(fault):
+    from sprout_ext.policy import _probabilities
+
+    stop = "<|im_end|>"
+    rows = [dict(token=t, bytes=list(t.encode()), logprob=-0.25) for t in ["a", stop]]
+    choice = dict(
+        finish_reason="stop", matched_stop=7, message=dict(content="a"), logprobs=dict(content=rows)
+    )
+    if fault == "missing":
+        choice.pop("matched_stop")
+    elif fault == "other_id":
+        choice["matched_stop"] = 6
+    elif fault == "length":
+        choice["finish_reason"] = "length"
+    elif fault == "text":
+        rows[-1]["token"] = "x"
+    elif fault == "stop_bytes":
+        rows[-1]["bytes"] = [120]
+    else:
+        rows[0]["bytes"] = [120]
+    assert _probabilities(choice, [6, 7]) is None
