@@ -449,3 +449,19 @@ def test_initial_revision_survives_late_registration(worker_study, store, monkey
     print("same revision, old replay unchanged, steps:", before["scorer_step"], after["scorer_step"])
     assert after["scorer_step"] is None
     assert after == before
+
+
+def test_masked_generation_preserves_positions(worker_study, store, monkeypatch):
+    r = rollout(worker_study, store, monkeypatch)
+    (item,) = r.feed.poll(r.s.reader)
+    original = json.loads(item["payload"])
+    call = original["calls"][0]["call"]
+    (masked,) = another(r, "masked", masked_calls=[call]).poll(r.s.reader)
+    payload = json.loads(masked["payload"])
+    assert payload["calls"] == original["calls"]
+    assert payload["policy"]["generated"] == [
+        dict(t, loss_mask=0) for t in original["policy"]["generated"]
+    ]
+    assert payload["policy"]["summary"]["count"] == 0
+    assert payload["policy"]["summary"]["min_policy_step"] is None
+    assert r.feed.poll(r.s.reader) == [item]
