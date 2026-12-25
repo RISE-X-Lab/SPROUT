@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 from http import HTTPStatus
 from threading import Event, Lock
 from typing import Any
@@ -30,7 +31,7 @@ from sprout.gateway.routing import ModelRoute, endpoint
 from sprout_ext.client import Task
 from sprout_ext.leases import Lease, LeaseLost
 from sprout_ext.ledger import Denied, FundedLeases, Receipt, Units
-from sprout_ext.policy import Locate, Row, body_hash, scored
+from sprout_ext.policy import Insertion, Locate, Row, bindings, body_hash, scored
 from sprout_ext.service import Forbidden, Session, Unauthorized, _digest
 
 
@@ -70,6 +71,15 @@ def _receipt(usage: Any, request_id: str | None, dimensions: Units) -> Receipt:
     if units is not None:
         return Receipt("usage", units=units, request_id=request_id)
     return unknown
+
+
+def _scorer(db: Connection, experiment: str, response: Row, meta: Row) -> Row:
+    version = meta.get("weight_version")
+    return bindings(db, experiment)(
+        response.get("model", ""),
+        version if isinstance(version, str) else None,
+        None if isinstance(version, str) and version else "missing",
+    )
 
 
 class _Handoff(httpx.BaseTransport):
@@ -227,24 +237,9 @@ class Meter:
                 elif len(prompt) > bounds["input"]:
                     issue = "input_limit"
                 else:
-                    query = dict(
-                        input_ids=prompt,
-                        return_logprob=True,
-                        logprob_start_len=0,
-                        sampling_params=dict(max_new_tokens=0),
-                    )
                     key = uuid4().hex
                     try:
-                        result = self._metered(
-                            bearer,
-                            lease,
-                            verifier,
-                            key,
-                            dict(input=len(prompt), output=1),
-                            json.dumps(query).encode(),
-                            prefill=True,
-                        )
-                        meta = json.loads(result, parse_float=Decimal)["meta_info"]
+                        meta = self._prefill(bearer, lease, verifier, key, span)
                         revision = key
                         if meta.get("completion_tokens") == 0 and meta.get("prompt_tokens") == len(prompt):
                             scores = scored(span, meta)
@@ -254,31 +249,110 @@ class Meter:
                     except UpstreamError:
                         revision = key
                         issue = "upstream_error"
-                version = meta.get("weight_version")
                 ids = span.prompt[span.start : span.start + len(span.pieces)]
-                insertion = encode_json(
-                    dict(
-                        text=span.text,
-                        context_digest=body_hash(
-                            dict(prompt=span.prompt, tokenizer=span.tokenizer, template=span.template)
-                        ),
-                        start=span.start,
-                        end=span.start + len(ids),
-                        token_ids=ids,
-                        tokenizer=span.tokenizer,
-                        template=span.template,
-                        revision=revision,
-                        scorer_version=version if isinstance(version, str) else None,
-                        logprobs=scores,
-                        score_issue=issue,
-                    )
+                insertion = dict(
+                    text=span.text,
+                    context_digest=span.context_digest,
+                    start=span.start,
+                    end=span.start + len(ids),
+                    token_ids=ids,
+                    tokenizer=span.tokenizer,
+                    template=span.template,
+                    revision=revision,
+                    logprobs=scores,
+                    score_issue=issue,
                 )
             with self._leases.writing(bearer, lease) as db:
+                if insertion is not None:
+                    insertion["scorer"] = _scorer(db, lease.experiment, data, meta)
                 db.execute(
                     "INSERT INTO policy_calls VALUES (%s,%s,%s,%s,%s)",
-                    (lease.attempt, call, digest, insertion, revision),
+                    (lease.attempt, call, digest, encode_json(insertion) if insertion else None, revision),
                 )
         return raw
+
+    def _prefill(self, bearer: str, lease: Lease, verifier: bytes, key: str, span: Insertion) -> Row:
+        query = dict(
+            input_ids=span.prompt,
+            return_logprob=True,
+            logprob_start_len=0,
+            sampling_params=dict(max_new_tokens=0),
+        )
+        result = self._metered(
+            bearer,
+            lease,
+            verifier,
+            key,
+            dict(input=len(span.prompt), output=1),
+            json.dumps(query).encode(),
+            prefill=True,
+        )
+        meta: Row = json.loads(result, parse_float=Decimal)["meta_info"]
+        return meta
+
+    def rescore(self, bearer: str, lease: Lease, delivery: str, chat: str, span: Insertion) -> str:
+        """Operator-only. Use a separate funded scoring task, never reopen the rollout."""
+        with self._leases.writing(bearer, lease) as db:
+            row = db.execute(
+                """SELECT q.payload,q.digest,a.bounds,t.request_body
+                   FROM sample_requests q JOIN submitted_tasks t ON t.task_id=%s AND q.task<>t.task_id
+                   JOIN ledger_attempts a ON a.attempt=%s AND a.account=q.search
+                   WHERE q.delivery=%s AND q.experiment=%s AND q.search=%s""",
+                (lease.task, lease.attempt, delivery, lease.experiment, self._leases.book.account),
+            ).fetchone()
+        if not row or sha256(row[0].encode()).hexdigest() != row[1]:
+            raise Denied("missing or damaged delivery")
+        options = json.loads(row[3])
+        if not options.get("prefill") or options.get("search") != self._leases.book.account:
+            raise Denied("expected a scoring task for this search")
+        sample = json.loads(row[0])
+        matches = [
+            (c, record)
+            for c, record in zip(sample["calls"], sample["trajectory"], strict=True)
+            if c["call"] == chat
+        ]
+        originals = [i for i in sample.get("policy", {}).get("insertions", []) if i["call"] == chat]
+        if len(matches) != 1 or len(originals) != 1:
+            raise Denied("expected one delivered insertion")
+        ((call, record),) = matches
+        (old,) = originals
+        if not old.get("context_digest"):
+            raise Denied("missing scoring context")
+        prompt = record["response"]["choices"][0]["prompt_token_ids"]
+        if (
+            span.score is not True
+            or not span.aligned(prompt)
+            or span.context_digest != old["context_digest"]
+            or span.start != old["start"]
+            or span.start + len(span.pieces) != old["end"]
+            or span.text != old["text"]
+            or prompt[old["start"] : old["end"]] != old["token_ids"]
+            or len(prompt) > row[2]["input"]
+        ):
+            raise Denied("scoring context mismatch")
+
+        key = uuid4().hex
+        with self.gateway(bearer, lease) as route:
+            assert route.api_key
+            meta = self._prefill(bearer, lease, _digest(route.api_key), key, span)
+        scores = scored(span, meta)
+        if scores is None or meta.get("completion_tokens") != 0 or meta.get("prompt_tokens") != len(prompt):
+            raise Denied("invalid rescore")
+        with self._leases.writing(bearer, lease) as db:
+            scorer = _scorer(db, lease.experiment, record["response"], meta)
+            db.execute(
+                """INSERT INTO policy_rescores(attempt,chat,scoring_attempt,revision,scorer,scores)
+                   VALUES (%s,%s,%s,%s,%s,%s)""",
+                (
+                    call["attempt"],
+                    chat,
+                    lease.attempt,
+                    key,
+                    Jsonb(scorer),
+                    encode_json(scores),
+                ),
+            )
+        return key
 
     def _metered(
         self,

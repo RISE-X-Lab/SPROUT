@@ -212,7 +212,14 @@ class Sampling:
                     payload: Row = dict(trajectory=sample.records, edges=edges, calls=calls, outcome=outcome)
                     revisions = []
                     if policy is not None:
-                        facts = evidence(db, self.scope.experiment, sample.records, calls, Policy(**policy))
+                        facts = evidence(
+                            db,
+                            self.scope.experiment,
+                            sample.records,
+                            calls,
+                            Policy(**policy),
+                            self.scope.search,
+                        )
                         payload["policy"] = facts
                         revisions = [span["revision"] for span in facts["insertions"] if span.get("revision")]
                     body = encode_json(payload)
