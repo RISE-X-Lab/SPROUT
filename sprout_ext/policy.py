@@ -45,6 +45,10 @@ class Insertion:
     template: str
     score: bool = False
 
+    @property
+    def context_digest(self) -> str:
+        return body_hash(dict(prompt=self.prompt, tokenizer=self.tokenizer, template=self.template))
+
     def aligned(self, prompt: Any) -> bool:
         return (
             _ids(prompt)
@@ -75,6 +79,13 @@ def install(db: Connection) -> None:
             PRIMARY KEY(attempt,chat), UNIQUE(attempt,scoring),
             FOREIGN KEY(attempt,chat) REFERENCES ledger_calls,
             FOREIGN KEY(attempt,scoring) REFERENCES ledger_calls
+        );
+        CREATE TABLE IF NOT EXISTS policy_rescores (
+            position BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            attempt TEXT, chat TEXT, scoring_attempt TEXT, revision TEXT UNIQUE,
+            scorer JSONB NOT NULL, scores TEXT NOT NULL,
+            FOREIGN KEY(attempt,chat) REFERENCES policy_calls,
+            FOREIGN KEY(scoring_attempt,revision) REFERENCES ledger_calls
         )
     """)
 
@@ -217,9 +228,7 @@ def summary(tokens: list[Row]) -> Row:
     )
 
 
-def evidence(
-    db: Connection, experiment: str, records: tuple[Row, ...], calls: list[Row], options: Policy
-) -> Row:
+def bindings(db: Connection, experiment: str) -> Callable[..., Row]:
     loads = {
         v: (m, d, s, k, c)
         for v, m, d, s, k, c in db.execute(
@@ -243,6 +252,18 @@ def evidence(
             policy_step=load[3] if load and not reason else None,
         )
 
+    return bind
+
+
+def evidence(
+    db: Connection,
+    experiment: str,
+    records: tuple[Row, ...],
+    calls: list[Row],
+    options: Policy,
+    search: str | None = None,
+) -> Row:
+    bind = bindings(db, experiment)
     generated: list[Row] = []
     seen: set[str] = set()
     insertions: list[Row] = []
@@ -296,7 +317,35 @@ def evidence(
             )
         if row[1]:
             span = json.loads(row[1], parse_float=Decimal)
-            scorer = bind(model, span["scorer_version"], None if span["scorer_version"] else "missing")
+            # Select only while building a new envelope. Poll never consults later revisions.
+            latest = db.execute(
+                """SELECT r.scoring_attempt,r.revision,r.scorer,r.scores,
+                          c.actual,c.pending,c.conflict,c.receipt
+                   FROM policy_rescores r JOIN ledger_attempts a ON a.attempt=r.scoring_attempt
+                   JOIN ledger_calls c ON c.attempt=a.attempt AND c.call_id=r.revision
+                   WHERE a.account=%s AND r.attempt=%s AND r.chat=%s
+                   ORDER BY r.position DESC LIMIT 1 FOR SHARE OF c""",
+                (search, call["attempt"], call["call"]),
+            ).fetchone()
+            if latest:
+                attempt, revision, scorer, scores, actual, pending, conflict, receipt = latest
+                if conflict or pending or actual is None or not receipt:
+                    raise Withheld("unsettled rescore")
+                span.update(
+                    scoring_attempt=attempt,
+                    revision=revision,
+                    scorer_version=scorer["weight_version"],
+                    logprobs=json.loads(scores, parse_float=Decimal),
+                    score_issue=None,
+                )
+                call["prefill"] = dict(
+                    units=receipt["units"],
+                    cost=str(actual),
+                    pending=str(pending),
+                    provider_request=receipt["request_id"],
+                )
+            else:
+                scorer = bind(model, span["scorer_version"], None if span["scorer_version"] else "missing")
             if span["revision"] and not call.get("prefill", {}).get("units"):
                 span["logprobs"] = None
             enabled = options.inserted_loss and span["logprobs"] is not None
