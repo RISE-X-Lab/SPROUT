@@ -71,6 +71,11 @@ def engine(fault):
                     response_token_ids=[5, 6, 7],
                     logprobs=dict(content=probs),
                 )
+                if fault == "stop_token":
+                    stop = "<|im_end|>"
+                    probs[-1].update(token=stop, bytes=list(stop.encode()))
+                    keep = body.get("no_stop_trim") and not body.get("skip_special_tokens", True)
+                    choice["message"]["content"] = "ab" + (stop if keep else "")
                 if fault in ("reasoning", "bad_reasoning", "bad_answer"):
                     choice["message"].update(reasoning_content="a", content="bc")
                 if fault in ("bad_plain", "bad_reasoning", "bad_answer"):
@@ -146,6 +151,15 @@ def test_scientific_logprob_survives_journal(worker_study, store, monkeypatch):
     (item,) = r.feed.poll(r.s.reader)
     sample = json.loads(item["payload"])
     assert sample["policy"]["generated"][0]["logprob"] == -1.3232318451628089e-05
+
+
+def test_stop_token_with_prefill(worker_study, store, monkeypatch):
+    r = rollout(worker_study, store, monkeypatch, "stop_token")
+    assert not r.feed.issues(r.s.reader)
+    (item,) = r.feed.poll(r.s.reader)
+    sample = json.loads(item["payload"])
+    assert sample["trajectory"][0]["response"]["choices"][0]["message"]["content"] == "ab<|im_end|>"
+    assert sample["policy"]["insertions"][0]["scorer_step"] == 140
 
 
 def test_loop(worker_study, store, monkeypatch):

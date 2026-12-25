@@ -178,6 +178,7 @@ def agent_fixture(monkeypatch, agent, fields, events, block=None):
         ("mini-swe-agent", True, {}),
         ("openhands", True, {}),
         ("openhands", False, {}),
+        ("openhands", True, {"no_stop_trim": False, "skip_special_tokens": True}),
         ("openhands", True, {"logprobs": False}),
         ("mini-swe-agent", True, {"logprobs": False, "return_token_ids": False}),
     ],
@@ -190,9 +191,9 @@ def test_delivery(worker_study, store, monkeypatch, agent, flags, fields):
         answer = asyncio.run(r.worker.run_once())
     assert answer.error is None and events == ["trial", "forward", "container removed"]
     (body,) = seen
-    actual = {key: body[key] for key in ("logprobs", "return_token_ids") if key in body}
-    expected = dict(logprobs=True, return_token_ids=True) if flags else {}
-    assert actual == expected | fields
+    defaults = dict(logprobs=True, return_token_ids=True, no_stop_trim=True, skip_special_tokens=False)
+    actual = {key: body[key] for key in defaults if key in body}
+    assert actual == (defaults if flags else {}) | fields
     (item,) = r.feed.poll(r.s.reader)
     sample = json.loads(item["payload"])
     assert sample["calls"][0]["units"] == dict(input=2, output=1)
