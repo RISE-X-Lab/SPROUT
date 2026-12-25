@@ -454,8 +454,6 @@ class Run:
                         model=MODEL,
                         messages=messages,
                         max_tokens=48,
-                        no_stop_trim=True,
-                        skip_special_tokens=False,
                         temperature=0,
                         chat_template_kwargs={"enable_thinking": False},
                         logprobs=True,

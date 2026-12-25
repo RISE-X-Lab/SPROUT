@@ -189,6 +189,8 @@ class Meter:
             if self._token_evidence:
                 payload.setdefault("logprobs", True)
                 payload.setdefault("return_token_ids", True)
+                payload.setdefault("no_stop_trim", True)
+                payload.setdefault("skip_special_tokens", False)
             if self._default_max is not None and "max_completion_tokens" not in payload:
                 payload.setdefault("max_tokens", self._default_max)
             maximum = payload.get("max_completion_tokens", payload.get("max_tokens"))
