@@ -7,6 +7,7 @@ must bound every accepted payload and report disjoint units or a direct charge.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from collections.abc import Callable, Iterator
@@ -23,11 +24,27 @@ import httpx
 from psycopg import Connection, Error
 from psycopg.types.json import Jsonb
 
+from sprout._run.export import _parse_json_number
+from sprout._run.journal import encode_json
 from sprout.gateway.routing import ModelRoute, endpoint
 from sprout_ext.client import Task
 from sprout_ext.leases import Lease, LeaseLost
 from sprout_ext.ledger import Denied, FundedLeases, Receipt, Units
+from sprout_ext.policy import Locate, Row, body_hash, scored
 from sprout_ext.service import Forbidden, Session, Unauthorized, _digest
+
+
+def _local(url: str) -> bool:
+    return (
+        re.fullmatch(r"http://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?(?:/[^\\?#]*)?", url) is not None
+    )
+
+
+def upstream_url(upstream: str, provider_key: str | None) -> str:
+    base = endpoint(upstream)
+    if not _local(base) and not (base.startswith("https://") and provider_key):
+        raise ValueError("expected HTTPS with provider key or loopback HTTP")
+    return base + "/v1/chat/completions"
 
 
 def _receipt(usage: Any, request_id: str | None, dimensions: Units) -> Receipt:
@@ -86,16 +103,27 @@ class Meter:
         *,
         base_url: str,
         upstream: str,
-        provider_key: str,
+        provider_key: str | None = None,
+        token_evidence: bool = False,
+        insertion: Locate | None = None,
+        mount: bool = True,
+        read_timeout: float = 5,
+        default_max_tokens: int | None = None,
+        on_completion: Callable[[str, str], None] | None = None,
         bounds: Callable[[dict[str, Any]], Units],
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._base = endpoint(base_url)
-        self._url = endpoint(upstream) + "/v1/chat/completions"
-        if not all(url.startswith("https://") for url in (self._base, self._url)) or not provider_key:
-            raise ValueError("expected HTTPS endpoints and provider key")
-        self._key = provider_key
+        self._url = upstream_url(upstream, provider_key)
+        if not self._base.startswith("https://") and not _local(self._base):
+            raise ValueError("expected HTTPS or loopback gateway")
+        self._key = provider_key or secrets.token_urlsafe(32)
+        self._token_evidence = token_evidence
+        self._timeout = httpx.Timeout(5, read=read_timeout)
+        self._default_max = default_max_tokens
+        self._on_completion = on_completion
         self._transport = transport
+        self._insertion = insertion
         self._bounds = bounds
         self._leases = leases
         self._lock = Lock()
@@ -108,7 +136,8 @@ class Meter:
                     verifier BYTEA NOT NULL
                 )
             """)
-        leases._service.chat = self
+        if mount:
+            leases._service.chat = self
 
     @contextmanager
     def gateway(self, bearer: str, lease: Lease) -> Iterator[ModelRoute]:
@@ -147,6 +176,11 @@ class Meter:
             payload = json.loads(environ["wsgi.input"].read(size))
             if not isinstance(payload, dict) or payload.get("stream", False) is not False:
                 raise Denied
+            if self._token_evidence:
+                payload.setdefault("logprobs", True)
+                payload.setdefault("return_token_ids", True)
+            if self._default_max is not None and "max_completion_tokens" not in payload:
+                payload.setdefault("max_tokens", self._default_max)
             maximum = payload.get("max_completion_tokens", payload.get("max_tokens"))
             if (
                 type(maximum) is not int
@@ -165,6 +199,98 @@ class Meter:
         except (KeyError, ValueError, TypeError, RecursionError) as exc:
             raise Denied from exc
 
+        call = uuid4().hex
+        raw = self._metered(bearer, lease, verifier, call, bounds, body)
+        if self._on_completion is not None:
+            # Hash the same lossless numeric representation as the exported journal.
+            # Decimal and float can spell the same small logprob differently.
+            data = json.loads(raw, parse_float=_parse_json_number)
+            identifier = data.get("id")
+            if not isinstance(identifier, str) or not identifier:
+                raise UpstreamError
+            self._on_completion(identifier, call)
+            digest = body_hash(data)
+            span = self._insertion(payload, data) if self._insertion else None
+            insertion = None
+            revision = None
+            if span:
+                prompt = data["choices"][0].get("prompt_token_ids")
+                valid = span.aligned(prompt)
+                # The ledger requires a positive output ceiling. Prefill requests zero new tokens.
+                meta: Row = {}
+                scores = None
+                issue: str | None
+                if not valid:
+                    issue = "prompt_mismatch"
+                elif span.score is not True:
+                    issue = "disabled"
+                elif len(prompt) > bounds["input"]:
+                    issue = "input_limit"
+                else:
+                    query = dict(
+                        input_ids=prompt,
+                        return_logprob=True,
+                        logprob_start_len=0,
+                        sampling_params=dict(max_new_tokens=0),
+                    )
+                    key = uuid4().hex
+                    try:
+                        result = self._metered(
+                            bearer,
+                            lease,
+                            verifier,
+                            key,
+                            dict(input=len(prompt), output=1),
+                            json.dumps(query).encode(),
+                            prefill=True,
+                        )
+                        meta = json.loads(result, parse_float=Decimal)["meta_info"]
+                        revision = key
+                        if meta.get("completion_tokens") == 0 and meta.get("prompt_tokens") == len(prompt):
+                            scores = scored(span, meta)
+                        issue = None if scores is not None else "invalid_scores"
+                    except Denied:
+                        issue = "denied"
+                    except UpstreamError:
+                        revision = key
+                        issue = "upstream_error"
+                version = meta.get("weight_version")
+                ids = span.prompt[span.start : span.start + len(span.pieces)]
+                insertion = encode_json(
+                    dict(
+                        text=span.text,
+                        context_digest=body_hash(
+                            dict(prompt=span.prompt, tokenizer=span.tokenizer, template=span.template)
+                        ),
+                        start=span.start,
+                        end=span.start + len(ids),
+                        token_ids=ids,
+                        tokenizer=span.tokenizer,
+                        template=span.template,
+                        revision=revision,
+                        scorer_version=version if isinstance(version, str) else None,
+                        logprobs=scores,
+                        score_issue=issue,
+                    )
+                )
+            with self._leases.writing(bearer, lease) as db:
+                db.execute(
+                    "INSERT INTO policy_calls VALUES (%s,%s,%s,%s,%s)",
+                    (lease.attempt, call, digest, insertion, revision),
+                )
+        return raw
+
+    def _metered(
+        self,
+        bearer: str,
+        lease: Lease,
+        verifier: bytes,
+        call: str,
+        bounds: Units,
+        body: bytes,
+        *,
+        prefill: bool = False,
+    ) -> bytes:
         def admitted(db: Connection, session: Session, task: Task) -> bool:
             with self._lock:
                 if verifier not in self._active:
@@ -178,7 +304,6 @@ class Meter:
 
         leases = self._leases
         scoped = FundedLeases(leases._service, admitted, leases.book, leases.ceiling)
-        call = uuid4().hex
         if not scoped.reserve(bearer, lease, call, bounds):
             raise Denied
 
@@ -219,7 +344,7 @@ class Meter:
                     raise
                 return response.result()
 
-        return self._forward(lease.attempt, call, bounds, body, send)
+        return self._forward(lease.attempt, call, bounds, body, send, prefill)
 
     def _unsent(self, attempt: str, call: str) -> None:
         """Retain this ID as a non-forward. Never release a call with provider evidence."""
@@ -239,6 +364,7 @@ class Meter:
         bounds: Units,
         body: bytes,
         send: Callable[[httpx.Client, httpx.Request, _Handoff], httpx.Response],
+        prefill: bool,
     ) -> bytes:
         headers = {
             "Authorization": "Bearer " + self._key,
@@ -250,8 +376,11 @@ class Meter:
             transport = _Handoff(
                 self._transport or httpx.HTTPTransport(retries=0, trust_env=False), self._leases._handoff()
             )
-            with httpx.Client(transport=transport, trust_env=False, follow_redirects=False) as client:
-                request = client.build_request("POST", self._url, content=body, headers=headers)
+            with httpx.Client(
+                transport=transport, trust_env=False, follow_redirects=False, timeout=self._timeout
+            ) as client:
+                url = self._url.removesuffix("/v1/chat/completions") + "/generate" if prefill else self._url
+                request = client.build_request("POST", url, content=body, headers=headers)
                 response = send(client, request, transport)
             request_id = response.headers.get("x-request-id", "").strip() or None
             if request_id and self._key in request_id:
@@ -259,12 +388,25 @@ class Meter:
             response.raise_for_status()
             data = json.loads(response.content, parse_float=Decimal)
             choices = data.get("choices") if isinstance(data, dict) else None
-            if not isinstance(choices, list) or not choices or "error" in data:
+            if prefill:
+                meta = data.get("meta_info") if isinstance(data, dict) else None
+                if not isinstance(meta, dict) or "error" in data:
+                    raise ValueError("ambiguous prefill response")
+            elif not isinstance(choices, list) or not choices or "error" in data:
                 raise ValueError("ambiguous provider response")
         except (httpx.HTTPError, ValueError, RecursionError, InvalidOperation) as exc:
             self._leases.book.settle(attempt, call, Receipt("unknown", request_id=request_id))
             raise UpstreamError from exc
-        receipt = _receipt(data.get("usage"), request_id, bounds)
+        usage = data.get("meta_info" if prefill else "usage")
+        if _local(self._url) and isinstance(usage, dict) and "billable_units" not in usage:
+            usage = dict(
+                usage,
+                billable_units={
+                    "input": usage.get("prompt_tokens"),
+                    "output": usage.get("completion_tokens"),
+                },
+            )
+        receipt = _receipt(usage, request_id, bounds)
         self._leases.book.settle(attempt, call, receipt)
         # A successful provider may echo headers in a diagnostic field. Keep its charge.
         if self._key.encode() in response.content or self._key in json.dumps(
@@ -276,7 +418,9 @@ class Meter:
     def __call__(self, environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
         status = HTTPStatus.OK
         try:
-            if environ["REQUEST_METHOD"] != "POST":
+            if environ["PATH_INFO"] != "/v1/chat/completions":
+                status = HTTPStatus.NOT_FOUND
+            elif environ["REQUEST_METHOD"] != "POST":
                 status = HTTPStatus.METHOD_NOT_ALLOWED
             else:
                 body = self._dispatch(environ)

@@ -237,7 +237,7 @@ class Ledger:
             ]
 
     def reconcile_unused(self, attempt: str) -> bool:
-        """Close an expired or sealed attempt only if the hold never funded a forward."""
+        """Release an unused hold, or acknowledge one already released by cancellation."""
         with self.store.transaction() as db:
             # Take the same task lock as renew before checking expiry in a fresh statement.
             db.execute(
@@ -246,17 +246,24 @@ class Ledger:
                 (attempt,),
             )
             self._lock(db)
-            return (
+            if db.execute(
+                """UPDATE ledger_attempts a SET hold=NULL,closed=TRUE
+                   FROM task_leases l WHERE a.attempt=l.attempt AND a.account=%s AND a.attempt=%s
+                   AND a.hold IS NOT NULL AND (l.result_digest IS NOT NULL
+                   OR l.expires_at<=extract(epoch FROM clock_timestamp()))""",
+                (self.account, attempt),
+            ).rowcount:
+                return True
+            # Cancellation may have closed the attempt before the client reconciled.
+            # An inserted reply has no bounds and never consumes the hold.
+            return bool(
                 db.execute(
-                    """
-                UPDATE ledger_attempts a SET hold=NULL,closed=TRUE
-                FROM task_leases l WHERE a.attempt=l.attempt AND a.account=%s AND a.attempt=%s
-                    AND a.hold IS NOT NULL AND (l.result_digest IS NOT NULL
-                    OR l.expires_at<=extract(epoch FROM clock_timestamp()))
-            """,
+                    """SELECT 1 FROM ledger_attempts a JOIN task_leases l USING(attempt)
+                       WHERE a.account=%s AND a.attempt=%s AND a.closed AND l.cause='cancelled'
+                       AND NOT EXISTS (SELECT FROM ledger_calls c
+                                       WHERE c.attempt=a.attempt AND c.bounds IS NOT NULL)""",
                     (self.account, attempt),
-                ).rowcount
-                == 1
+                ).fetchone()
             )
 
     def settle(self, attempt: str, call_id: str, receipt: Receipt) -> str:

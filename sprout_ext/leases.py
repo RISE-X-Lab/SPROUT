@@ -93,20 +93,41 @@ def _lock(db: Connection, experiment: str, task: str) -> Task | None:
     return Task(experiment, *row) if row else None
 
 
-def hold_expired(db: Connection, experiment: str, task: str) -> bool:
-    """Server sweep for one overdue task. Leave its history intact for M2."""
-    current = _lock(db, experiment, task)
-    if current is None or current.state != "leased":
-        return False
-    return (
+def _finish_cancel(db: Connection, task: str) -> None:
+    """Caller holds the task lock and has observed shutdown or fenced the writer."""
+    row = db.execute(
+        """UPDATE task_leases SET cause='cancelled'
+           WHERE task_id=%s AND cause IS NULL AND result_digest IS NULL RETURNING attempt""",
+        (task,),
+    ).fetchone()
+    # Scripted workers can run without a ledger. Release only an unused hold,
+    # never a reservation for a call that may already have reached the provider.
+    if row and db.execute("SELECT to_regclass('ledger_attempts')").fetchone() != (None,):
         db.execute(
-            """UPDATE submitted_tasks SET state='held' WHERE task_id=%s
-           AND EXISTS (SELECT FROM task_leases WHERE task_id=%s
-                       AND cause IS NULL AND expires_at<=%s AND result_digest IS NULL)""",
-            (task, task, _now(db)),
-        ).rowcount
-        == 1
-    )
+            """SELECT id FROM ledger_accounts WHERE id=(
+                   SELECT account FROM ledger_attempts WHERE attempt=%s) FOR UPDATE""",
+            row,
+        )
+        db.execute("UPDATE ledger_attempts SET closed=TRUE,hold=NULL WHERE attempt=%s", row)
+    db.execute("UPDATE submitted_tasks SET state='cancelled' WHERE task_id=%s", (task,))
+
+
+def hold_expired(db: Connection, experiment: str, task: str) -> bool:
+    """Fence a timed-out writer. Cancellation takes precedence over recovery."""
+    current = _lock(db, experiment, task)
+    if current is None or current.state not in ("leased", "cancelling"):
+        return False
+    if not db.execute(
+        """SELECT 1 FROM task_leases WHERE task_id=%s
+           AND cause IS NULL AND expires_at<=%s AND result_digest IS NULL""",
+        (task, _now(db)),
+    ).fetchone():
+        return False
+    if current.state == "cancelling":
+        _finish_cancel(db, task)
+    else:
+        db.execute("UPDATE submitted_tasks SET state='held' WHERE task_id=%s", (task,))
+    return True
 
 
 def _token(bearer: str, attempt: str) -> str:
