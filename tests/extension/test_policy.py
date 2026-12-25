@@ -389,3 +389,40 @@ def test_reasoning_bytes(worker_study, store, monkeypatch, fault):
     valid = fault == "reasoning"
     assert issues == ([] if valid else ["generated alignment"])
     assert len(items) == len(trainer.queue()) == int(valid)
+
+
+def test_independent_consumers(worker_study, store, monkeypatch):
+    import secrets
+
+    from sprout_ext.policy import Policy
+    from sprout_ext.service import Forbidden, Principal, Service
+    from sprout_ext.trainer import Trainer
+
+    r = rollout(worker_study, store, monkeypatch)
+    token = r.s.reader
+    (first,) = r.feed.poll(token)
+    other = replace(r.scope, consumer="second")
+    secret = secrets.token_urlsafe(32)
+    service = Service(store, {Principal(other.consumer, "reader", "study"): secret})
+    second = service.login(secret)[1]
+    feed = Sampling(service, other, scoped=True)
+    with store.transaction() as db:
+        request_result(db, other, r.task.task_id, policy=Policy())
+    assert feed.publish(second) == 1
+    before = r.s.results(), r.book.entries(first["result"]), r.book.balance()
+    trainer = Trainer(store)
+    drop = trainer.commit(first, "seq", 110, 8)
+    assert drop["decision"] == dict(outcome="dropped_stale", lag=10)
+    trainer.confirm(r.feed.receipt(token, **drop))
+    assert not r.feed.poll(token) and not trainer.queue()
+    (item,) = feed.poll(second)
+    assert item["result"] == first["result"] and item["payload"] == first["payload"]
+    with pytest.raises(Forbidden):
+        feed.receipt(second, **drop)
+    assert feed.poll(second) == [item]
+    keep = trainer.commit(item, "seq", 110, 10)
+    assert keep["decision"] == dict(outcome="consumed")
+    trainer.confirm(feed.receipt(second, **keep))
+    assert not feed.poll(second) and trainer.queue() == [item]
+    assert before == (r.s.results(), r.book.entries(first["result"]), r.book.balance())
+    print("A=dropped_stale cross=forbidden B=consumed queue=1 same_payload=True ledger_unchanged=True")

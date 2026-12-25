@@ -959,3 +959,63 @@ def test_m1h_live_pickup():
         host.queued()
         host.run()
         host.finished()
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_submission_commit_window(store, when):
+    initialize_submissions(store)
+    keys = {p: secrets.token_urlsafe(32) for p in (WRITER, READER)}
+    service = Service(store, keys)
+    writer, reader = (service.login(k)[1] for k in keys.values())
+    bundle, other = pack(), pack(message=b"changed")
+    interrupted = []
+
+    class Interrupted(Service):
+        @contextmanager
+        def authorized(self, *args, **kwargs):
+            with super().authorized(*args, **kwargs) as auth:
+                yield auth
+                db, _ = auth
+                row = db.execute("SELECT task_id FROM submitted_tasks").fetchone()
+                if not row:  # The initial authorization precedes verification.
+                    return
+                interrupted.append(row[0])
+                if when == "before":
+                    raise ConnectionError
+            raise ConnectionError
+
+    with pytest.raises(ConnectionError):
+        submit(Interrupted(store, keys), writer, "study", "key", bundle)
+    durable = reopen(service, reader, "study")
+    assert len(interrupted) == 1
+    assert [t.task_id for t in durable] == (interrupted if when == "after" else [])
+
+    barrier = Barrier(4)
+    connections = set()
+
+    class Racing(Service):
+        @contextmanager
+        def authorized(self, *args, **kwargs):
+            with super().authorized(*args, **kwargs) as auth:
+                connections.add(auth[0].info.backend_pid)
+                barrier.wait(timeout=10)
+                yield auth
+
+    def replay(index):
+        client = Racing(store, keys)
+        # The interrupted key is still free after rollback. Race conflicts
+        # against a committed key so scheduling cannot decide the expected winner.
+        return submit(client, writer, "study", "key", other if index == 3 else bundle)
+
+    if when == "before":
+        submit(service, writer, "study", "key", bundle)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = [pool.submit(replay, i) for i in range(4)]
+        tasks = [job.result() for job in jobs[:3]]
+        with pytest.raises(SubmissionConflict):
+            jobs[-1].result()
+    assert len(connections) == 4
+    assert tasks == reopen(service, reader, "study") * 3
+    if durable:
+        assert tasks[0] == durable[0]
+    print(when, "connections=4 identical=3 conflicts=1 durable=1")
