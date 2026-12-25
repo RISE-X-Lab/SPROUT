@@ -491,10 +491,11 @@ class Run:
                     calls.append((event["seq"], call))
                     if fault == "503":
                         continue
-                    answer = data["choices"][0]["message"]["content"].removesuffix("<|im_end|>")
+                    answer = data["choices"][0]["message"]["content"]
                     messages.append(dict(role="assistant", content=answer))
                     state = json.dumps(messages, ensure_ascii=False).encode()
                     snapshot = digest(state)
+                    assert b"<|im_end|>" not in state
                     (trial / "checkpoint").write_bytes(state)
                     writer.emit(CHECKPOINT_CAPTURED, step=turn, captured=True, snapshot_id=snapshot)
             writer.emit(RUN_FINISHED, status="completed")
@@ -690,6 +691,8 @@ class Run:
                 tokens = [t for t in gen if t["call"] == cid]
                 if record["status"] == "ok" and facts:
                     choice = record["response"]["choices"][0]
+                    assert "<|im_end|>" not in choice["message"]["content"]
+                    assert all("<|im_end|>" not in m["content"] for m in record["request"]["messages"])
                     assert [t["token_id"] for t in tokens] == choice["response_token_ids"]
                     for i, t in enumerate(tokens):
                         assert (t["run"], t["seq"], t["offset"]) == (call["run"], call["seq"], i)

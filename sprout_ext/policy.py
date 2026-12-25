@@ -213,7 +213,21 @@ def _probabilities(choice: Row, ids: list[int]) -> list[Any] | None:
             answer = ""
         if not isinstance(reasoning, str) or not isinstance(answer, str):
             return None
-        if (reasoning + answer).encode() != content:
+        expected = (reasoning + answer).encode()
+        # SGLang omits a matched stop from the message but still scores it.
+        # Reconstruct only the comparison bytes. Never trim the agent's text.
+        stop = choice.get("matched_stop")
+        if (
+            expected != content
+            and choice.get("finish_reason") == "stop"
+            and type(stop) is int
+            and ids
+            and ids[-1] == stop
+            and scores[-1].get("token") == "<|im_end|>"
+            and scores[-1].get("bytes") == list(b"<|im_end|>")
+        ):
+            expected += b"<|im_end|>"
+        if expected != content:
             return None
     return [row["logprob"] for row in scores]
 
