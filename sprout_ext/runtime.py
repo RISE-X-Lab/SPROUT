@@ -23,7 +23,7 @@ from sprout_ext.capacity import Reservation
 from sprout_ext.client import Task
 from sprout_ext.history import History, Parent, RecordID, Stream, Uploader, Withheld
 from sprout_ext.inputs import Bundle
-from sprout_ext.leases import HEARTBEAT_SECONDS, Grant, LeaseLost, Watchdog, _lock
+from sprout_ext.leases import HEARTBEAT_SECONDS, Grant, LeaseLost, Watchdog, _finish_cancel, _lock
 from sprout_ext.ledger import Units
 from sprout_ext.meter import Meter, upstream_url
 from sprout_ext.parents import Local, Parents
@@ -50,8 +50,10 @@ def cancel(service: Service, bearer: str, experiment: str, task: str) -> bool:
             return True
         if current.state not in ("queued", "leased", "held"):
             return False
-        state = "cancelling" if current.state == "leased" else "cancelled"
-        db.execute("UPDATE submitted_tasks SET state=%s WHERE task_id=%s", (state, task))
+        if current.state == "leased":
+            db.execute("UPDATE submitted_tasks SET state='cancelling' WHERE task_id=%s", (task,))
+        else:
+            _finish_cancel(db, task)
         return True
 
 
@@ -208,13 +210,7 @@ class Live:
                         ).fetchone()
                     ):
                         raise
-                    api._close_hold(db, grant.lease.attempt)
-                    db.execute(
-                        "UPDATE task_leases SET cause='cancelled' WHERE attempt=%s", (grant.lease.attempt,)
-                    )
-                    db.execute(
-                        "UPDATE submitted_tasks SET state='cancelled' WHERE task_id=%s", (task.task_id,)
-                    )
+                    _finish_cancel(db, task.task_id)
                 return None
             self.publish(service)
             return answer

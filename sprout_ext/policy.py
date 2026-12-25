@@ -185,14 +185,16 @@ def _probabilities(choice: Row, ids: list[int]) -> list[Any] | None:
             return None
         content.extend(piece)
     message = choice.get("message")
-    text = message.get("content") if isinstance(message, dict) else None
-    if (
-        isinstance(message, dict)
-        and isinstance(text, str)
-        and not message.get("tool_calls")
-        and not message.get("reasoning_content")
-    ):
-        if text.encode() != content:
+    if isinstance(message, dict) and not message.get("tool_calls"):
+        reasoning = message.get("reasoning_content")
+        answer = message.get("content")
+        if reasoning is None:
+            reasoning = ""
+        if answer is None:
+            answer = ""
+        if not isinstance(reasoning, str) or not isinstance(answer, str):
+            return None
+        if (reasoning + answer).encode() != content:
             return None
     return [row["logprob"] for row in scores]
 

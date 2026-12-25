@@ -482,7 +482,7 @@ class Recovery(FundedLeases):
             raise ValueError("missing pull identity")
         with self._service.authorized(bearer, role="worker", experiment=experiment) as (db, session):
             current = authority._lock(db, experiment, task)
-            if not current or current.state not in ("leased", "held"):
+            if not current or current.state not in ("leased", "held", "cancelling"):
                 return None
             row = db.execute(
                 """
@@ -500,6 +500,9 @@ class Recovery(FundedLeases):
             if authority._now(db) < expiry:
                 if cause is None and current.state == "leased":
                     return self._pull(db, session, bearer, current, request_id, generation, replay=True)
+                return None
+            if current.state == "cancelling":
+                authority._finish_cancel(db, task)
                 return None
             db.execute("UPDATE task_leases SET cause=coalesce(cause,'expired') WHERE attempt=%s", (attempt,))
             self._close_hold(db, attempt)
