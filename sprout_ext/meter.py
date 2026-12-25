@@ -73,6 +73,15 @@ def _receipt(usage: Any, request_id: str | None, dimensions: Units) -> Receipt:
     return unknown
 
 
+def _scorer(db: Connection, experiment: str, response: Row, meta: Row) -> Row:
+    version = meta.get("weight_version")
+    return bindings(db, experiment)(
+        response.get("model", ""),
+        version if isinstance(version, str) else None,
+        None if isinstance(version, str) and version else "missing",
+    )
+
+
 class _Handoff(httpx.BaseTransport):
     """Signal HTTPX transport entry separately from the provider response."""
 
@@ -240,27 +249,25 @@ class Meter:
                     except UpstreamError:
                         revision = key
                         issue = "upstream_error"
-                version = meta.get("weight_version")
                 ids = span.prompt[span.start : span.start + len(span.pieces)]
-                insertion = encode_json(
-                    dict(
-                        text=span.text,
-                        context_digest=span.context_digest,
-                        start=span.start,
-                        end=span.start + len(ids),
-                        token_ids=ids,
-                        tokenizer=span.tokenizer,
-                        template=span.template,
-                        revision=revision,
-                        scorer_version=version if isinstance(version, str) else None,
-                        logprobs=scores,
-                        score_issue=issue,
-                    )
+                insertion = dict(
+                    text=span.text,
+                    context_digest=span.context_digest,
+                    start=span.start,
+                    end=span.start + len(ids),
+                    token_ids=ids,
+                    tokenizer=span.tokenizer,
+                    template=span.template,
+                    revision=revision,
+                    logprobs=scores,
+                    score_issue=issue,
                 )
             with self._leases.writing(bearer, lease) as db:
+                if insertion is not None:
+                    insertion["scorer"] = _scorer(db, lease.experiment, data, meta)
                 db.execute(
                     "INSERT INTO policy_calls VALUES (%s,%s,%s,%s,%s)",
-                    (lease.attempt, call, digest, insertion, revision),
+                    (lease.attempt, call, digest, encode_json(insertion) if insertion else None, revision),
                 )
         return raw
 
@@ -331,13 +338,8 @@ class Meter:
         scores = scored(span, meta)
         if scores is None or meta.get("completion_tokens") != 0 or meta.get("prompt_tokens") != len(prompt):
             raise Denied("invalid rescore")
-        version = meta.get("weight_version")
         with self._leases.writing(bearer, lease) as db:
-            scorer = bindings(db, lease.experiment)(
-                record["response"].get("model", ""),
-                version if isinstance(version, str) else None,
-                None if isinstance(version, str) and version else "missing",
-            )
+            scorer = _scorer(db, lease.experiment, record["response"], meta)
             db.execute(
                 """INSERT INTO policy_rescores(attempt,chat,scoring_attempt,revision,scorer,scores)
                    VALUES (%s,%s,%s,%s,%s,%s)""",

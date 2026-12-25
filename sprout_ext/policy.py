@@ -317,6 +317,12 @@ def evidence(
             )
         if row[1]:
             span = json.loads(row[1], parse_float=Decimal)
+            # Older rows have only a version label. Never infer a past binding from current loads.
+            scorer = span.pop("scorer", None)
+            if scorer is None:
+                scorer = dict(policy_step=None, reason="missing", sequence=None, weights_sha256=None)
+            else:
+                span["scorer_version"] = scorer["weight_version"]
             # Select only while building a new envelope. Poll never consults later revisions.
             latest = db.execute(
                 """SELECT r.scoring_attempt,r.revision,r.scorer,r.scores,
@@ -344,8 +350,6 @@ def evidence(
                     pending=str(pending),
                     provider_request=receipt["request_id"],
                 )
-            else:
-                scorer = bind(model, span["scorer_version"], None if span["scorer_version"] else "missing")
             if span["revision"] and not call.get("prefill", {}).get("units"):
                 span["logprobs"] = None
             enabled = options.inserted_loss and span["logprobs"] is not None
