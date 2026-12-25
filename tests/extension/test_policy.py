@@ -42,7 +42,7 @@ def engine(fault):
                 answer = dict(
                     meta_info=dict(
                         input_token_logprobs=scores,
-                        weight_version="score",
+                        weight_version="late" if fault == "late_score" else "score",
                         prompt_tokens=4,
                         completion_tokens=0,
                         id="prefill",
@@ -428,3 +428,24 @@ def test_independent_consumers(worker_study, store, monkeypatch):
     (after,) = another(r, "verify").poll(token)
     assert after["payload"] == first["payload"]
     print("A=dropped_stale cross=forbidden B=consumed queue=1 same_payload=True ledger_unchanged=True")
+
+
+def test_initial_revision_survives_late_registration(worker_study, store, monkeypatch):
+    from sprout_ext.policy import register_load
+
+    r = rollout(worker_study, store, monkeypatch, "late_score")
+    reader = r.s.reader
+    (first,) = r.feed.poll(reader)
+    (before,) = json.loads(first["payload"])["policy"]["insertions"]
+    assert before["revision"] and before["scorer_version"] == "late"
+    assert before["scorer_step"] is None and before["scorer_reason"] == "unregistered"
+
+    assert register_load(store, "study", "example-model", "late", "c" * 64, "seq", 160)
+    (second,) = another(r, "after-registration").poll(reader)
+    (after,) = json.loads(second["payload"])["policy"]["insertions"]
+    assert r.feed.poll(reader) == [first]
+    assert first["delivery"] != second["delivery"]
+    assert before["revision"] == after["revision"] and before["logprobs"] == after["logprobs"]
+    print("same revision, old replay unchanged, steps:", before["scorer_step"], after["scorer_step"])
+    assert after["scorer_step"] is None
+    assert after == before
