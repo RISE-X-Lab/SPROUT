@@ -6,7 +6,7 @@ import json
 import math
 import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from decimal import Decimal
 from hashlib import sha256
 from typing import Any, TypeGuard
@@ -27,10 +27,18 @@ class Policy:
     require_generated: bool = True
     require_prefill: bool = False
     inserted_loss: bool = False
+    masked_calls: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if not all(type(flag) is bool for flag in asdict(self).values()):
+        if not all(
+            type(flag) is bool for flag in (self.require_generated, self.require_prefill, self.inserted_loss)
+        ):
             raise ValueError("expected policy flags")
+        if not isinstance(self.masked_calls, (list, tuple)) or not all(
+            isinstance(call, str) and call for call in self.masked_calls
+        ):
+            raise ValueError("expected masked call IDs")
+        object.__setattr__(self, "masked_calls", tuple(self.masked_calls))
 
 
 @dataclass(frozen=True)
@@ -311,7 +319,7 @@ def evidence(
                     offset=i,
                     token_id=ids[i],
                     logprob=probs[i] if probs else None,
-                    loss_mask=1,
+                    loss_mask=int(call["call"] not in options.masked_calls),
                     **bind(model, version, reason, meta.get("weights_sha256")),
                 )
             )
@@ -366,6 +374,8 @@ def evidence(
                     **call.get("prefill", {}),
                 )
             )
+    if set(options.masked_calls) - {token["call"] for token in generated}:
+        raise Withheld("unknown masked call")
     if options.require_prefill and any(i["logprobs"] is None for i in insertions):
         raise Withheld("insertion alignment")
     return dict(generated=generated, insertions=insertions, summary=summary(generated))
