@@ -26,7 +26,7 @@ import pytest
 
 from sprout._run.events import CHECKPOINT_CAPTURED, FORK_ORIGIN, GATEWAY_RAW, RUN_FINISHED
 from sprout._run.export import _parse_json_number, export_records
-from sprout._run.journal import JournalWriter
+from sprout._run.journal import JournalWriter, encode_json
 from sprout_ext.client import RootOptions, StrategyApp, submit
 from sprout_ext.history import History, Parent, RecordID, Uploader, initialize_history
 from sprout_ext.inputs import pack_task
@@ -54,7 +54,7 @@ def persist(path, data):
     # A single atomic file commits the decision and its queue effect together.
     temp = path.with_suffix(".tmp")
     with temp.open("w") as out:
-        json.dump(data, out)
+        out.write(encode_json(data))
         out.flush()
         os.fsync(out.fileno())
     temp.replace(path)
@@ -346,6 +346,7 @@ class Run:
         self.verifier = source / "tests" / "test.sh"
         self.root = root
         self.api = self.search.recovery(SEARCH, lambda *_: True, lambda _: LIMITS)
+        self.providers = {}
         self.source = {}
         self.tasks = {}
         self.trials = root / "trials"
@@ -415,7 +416,6 @@ class Run:
         meter = self.meter()
         turn = 0
         self.score = score
-        self.providers = {}
         with JournalWriter(journal, run_id=stream.run) as writer, meter.gateway(self.worker, lease) as route:
             if parent:
                 turn = 2
@@ -454,6 +454,8 @@ class Run:
                         model=MODEL,
                         messages=messages,
                         max_tokens=48,
+                        no_stop_trim=True,
+                        skip_special_tokens=False,
                         temperature=0,
                         chat_template_kwargs={"enable_thinking": False},
                         logprobs=True,
@@ -461,10 +463,11 @@ class Run:
                     )
                     self.engine.inject = fault if fault in ("503", "slow") else None
                     reply = gateway.post("/v1/chat/completions", json=payload)
-                    keys = list(self.engine.trace)
-                    call = keys[-1]
-                    if self.engine.trace[call]["path"] == "/generate":
-                        call = keys[-2]
+                    if fault == "503":
+                        (call,) = [cid for cid, t in self.engine.trace.items() if t["fault"] == "503"]
+                    else:
+                        reply.raise_for_status()
+                        call = self.providers[reply.json()["id"]]
                     audit = self.engine.trace[call]
                     raw = (self.engine.raw / (call + ".response")).read_bytes()
                     data = json.loads(raw, parse_float=_parse_json_number)
@@ -490,7 +493,7 @@ class Run:
                     calls.append((event["seq"], call))
                     if fault == "503":
                         continue
-                    answer = data["choices"][0]["message"]["content"]
+                    answer = data["choices"][0]["message"]["content"].removesuffix("<|im_end|>")
                     messages.append(dict(role="assistant", content=answer))
                     state = json.dumps(messages, ensure_ascii=False).encode()
                     snapshot = digest(state)
@@ -717,7 +720,7 @@ class Run:
                         )
                         scored = raw["meta_info"]["input_token_logprobs"][i["start"] : i["end"]]
                         assert [x[1] for x in scored] == i["token_ids"]
-                        assert [x[0] for x in scored] == i["logprobs"]
+                        assert [x[0] for x in scored] == [Decimal(str(p)) for p in i["logprobs"]]
                 joins.append(
                     dict(
                         experiment=exp,
