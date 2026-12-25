@@ -78,7 +78,7 @@ def request_result(db: Connection, scope: Request, task: str, *, policy: Policy 
                         (experiment,search,consumer,request,task)=(%s,%s,%s,%s,%s)""",
             (*astuple(scope), task),
         ).fetchone()
-        if not row or row[0] != (asdict(policy) if policy else None):
+        if not row or (Policy(**row[0]) if row[0] is not None else None) != policy:
             raise Conflict("request identity or policy changed")
 
 

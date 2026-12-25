@@ -71,6 +71,12 @@ def engine(fault):
                     response_token_ids=[5, 6, 7],
                     logprobs=dict(content=probs),
                 )
+                if fault == "stop_token":
+                    choice["matched_stop"] = 7
+                    stop = "<|im_end|>"
+                    probs[-1].update(token=stop, bytes=list(stop.encode()))
+                    keep = body.get("no_stop_trim") and not body.get("skip_special_tokens", True)
+                    choice["message"]["content"] = "ab" + (stop if keep else "")
                 if fault in ("reasoning", "bad_reasoning", "bad_answer"):
                     choice["message"].update(reasoning_content="a", content="bc")
                 if fault in ("bad_plain", "bad_reasoning", "bad_answer"):
@@ -146,6 +152,18 @@ def test_scientific_logprob_survives_journal(worker_study, store, monkeypatch):
     (item,) = r.feed.poll(r.s.reader)
     sample = json.loads(item["payload"])
     assert sample["policy"]["generated"][0]["logprob"] == -1.3232318451628089e-05
+
+
+def test_stop_token_with_prefill(worker_study, store, monkeypatch):
+    r = rollout(worker_study, store, monkeypatch, "stop_token")
+    assert not r.feed.issues(r.s.reader)
+    (item,) = r.feed.poll(r.s.reader)
+    sample = json.loads(item["payload"])
+    choice = sample["trajectory"][0]["response"]["choices"][0]
+    assert choice["message"]["content"] == "ab"
+    assert choice["logprobs"]["content"][-1]["bytes"] == list(b"<|im_end|>")
+    assert sample["policy"]["generated"][-1]["token_id"] == choice["matched_stop"]
+    assert sample["policy"]["insertions"][0]["scorer_step"] == 140
 
 
 def test_loop(worker_study, store, monkeypatch):
@@ -449,3 +467,41 @@ def test_initial_revision_survives_late_registration(worker_study, store, monkey
     print("same revision, old replay unchanged, steps:", before["scorer_step"], after["scorer_step"])
     assert after["scorer_step"] is None
     assert after == before
+
+
+def test_masked_generation_preserves_positions(worker_study, store, monkeypatch):
+    r = rollout(worker_study, store, monkeypatch)
+    (item,) = r.feed.poll(r.s.reader)
+    original = json.loads(item["payload"])
+    call = original["calls"][0]["call"]
+    (masked,) = another(r, "masked", masked_calls=[call]).poll(r.s.reader)
+    payload = json.loads(masked["payload"])
+    assert payload["calls"] == original["calls"]
+    assert payload["policy"]["generated"] == [dict(t, loss_mask=0) for t in original["policy"]["generated"]]
+    assert payload["policy"]["summary"]["count"] == 0
+    assert payload["policy"]["summary"]["min_policy_step"] is None
+    assert r.feed.poll(r.s.reader) == [item]
+
+
+@pytest.mark.parametrize("fault", ["missing", "other_id", "length", "text", "stop_bytes", "prefix_bytes"])
+def test_trimmed_stop_requires_exact_evidence(fault):
+    from sprout_ext.policy import _probabilities
+
+    stop = "<|im_end|>"
+    rows = [dict(token=t, bytes=list(t.encode()), logprob=-0.25) for t in ["a", stop]]
+    choice = dict(
+        finish_reason="stop", matched_stop=7, message=dict(content="a"), logprobs=dict(content=rows)
+    )
+    if fault == "missing":
+        choice.pop("matched_stop")
+    elif fault == "other_id":
+        choice["matched_stop"] = 6
+    elif fault == "length":
+        choice["finish_reason"] = "length"
+    elif fault == "text":
+        rows[-1]["token"] = "x"
+    elif fault == "stop_bytes":
+        rows[-1]["bytes"] = [120]
+    else:
+        rows[0]["bytes"] = [120]
+    assert _probabilities(choice, [6, 7]) is None

@@ -121,7 +121,7 @@ def setup_run(s, store, url, agent, flags, *, rate=Decimal(0), **options):
     return SimpleNamespace(**locals())
 
 
-def agent_fixture(monkeypatch, agent, fields, events, block=None):
+def agent_fixture(monkeypatch, agent, fields, events, block=None, *, followup=False):
     from harbor.agents.installed.mini_swe_agent import MiniSweAgent
     from harbor.agents.installed.openhands_sdk import OpenHandsSDK
 
@@ -158,6 +158,19 @@ def agent_fixture(monkeypatch, agent, fields, events, block=None):
                 },
             )
             response.raise_for_status()
+            if followup:
+                assistant = response.json()["choices"][0]["message"]
+                messages = [
+                    {"role": "user", "content": instruction},
+                    assistant,
+                    {"role": "tool", "tool_call_id": "first", "content": "ok"},
+                ]
+                reply = await client.post(
+                    url + "/chat/completions",
+                    headers={"Authorization": "Bearer " + env[key]},
+                    json={"model": "example-model", "messages": messages, **fields},
+                )
+                reply.raise_for_status()
             events.append("forward")
             if block:
                 block.set()
@@ -178,6 +191,7 @@ def agent_fixture(monkeypatch, agent, fields, events, block=None):
         ("mini-swe-agent", True, {}),
         ("openhands", True, {}),
         ("openhands", False, {}),
+        ("openhands", True, {"no_stop_trim": False, "skip_special_tokens": True}),
         ("openhands", True, {"logprobs": False}),
         ("mini-swe-agent", True, {"logprobs": False, "return_token_ids": False}),
     ],
@@ -190,9 +204,9 @@ def test_delivery(worker_study, store, monkeypatch, agent, flags, fields):
         answer = asyncio.run(r.worker.run_once())
     assert answer.error is None and events == ["trial", "forward", "container removed"]
     (body,) = seen
-    actual = {key: body[key] for key in ("logprobs", "return_token_ids") if key in body}
-    expected = dict(logprobs=True, return_token_ids=True) if flags else {}
-    assert actual == expected | fields
+    defaults = dict(logprobs=True, return_token_ids=True)
+    actual = {key: body[key] for key in (*defaults, "no_stop_trim", "skip_special_tokens") if key in body}
+    assert actual == (defaults if flags else {}) | fields
     (item,) = r.feed.poll(r.s.reader)
     sample = json.loads(item["payload"])
     assert sample["calls"][0]["units"] == dict(input=2, output=1)
@@ -397,3 +411,60 @@ def test_cancel_disconnected(worker_study, store, path):
             assert db.execute("SELECT cause FROM task_leases WHERE task_id=%s", (task,)).fetchall() == [
                 ("cancelled",)
             ]
+
+
+@pytest.mark.parametrize("agent", ["mini-swe-agent", "openhands"])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_stop_token_round_trip(worker_study, store, monkeypatch, agent, explicit):
+    from functools import partial
+
+    from sprout_ext import runtime
+    from sprout_ext.policy import Policy
+    from tests.support.http import chat_completion
+
+    seen = []
+    marker = "<|im_end|>"
+    fields = dict(no_stop_trim=True, skip_special_tokens=False) if explicit else {}
+
+    def engine(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        keep = body.get("no_stop_trim") and not body.get("skip_special_tokens", True)
+        first = len(seen) == 1
+        # The final answer intentionally ends in the same text, encoded as ordinary tokens.
+        pieces = ["Working."] if first else ["Done.", "<|im", "_end|>"]
+        content = "".join(pieces) + (marker if keep else "")
+        out = chat_completion("echo ok", content=content, reasoning="", ids=("first",))
+        out.update(id=str(len(seen)), model=body["model"])
+        choice = out["choices"][0]
+        if not first:
+            choice["message"].pop("tool_calls")
+            choice.update(finish_reason="stop", matched_stop=248046)
+        choice.update(
+            prompt_token_ids=[1],
+            response_token_ids=[*range(10, 10 + len(pieces)), 248046],
+            logprobs={
+                "content": [dict(token=t, bytes=list(t.encode()), logprob=-0.125) for t in [*pieces, marker]]
+            },
+        )
+        return httpx.Response(200, json=out)
+
+    agent_fixture(monkeypatch, agent, fields, [], followup=True)
+    monkeypatch.setattr(runtime, "Meter", partial(runtime.Meter, transport=httpx.MockTransport(engine)))
+    with provider() as (url, _):
+        r = setup_run(worker_study, store, url, agent, True, policy=Policy())
+        assert asyncio.run(r.worker.run_once()).error is None
+    expected = "Working." + (marker if explicit else "")
+    assert seen[1]["messages"][1]["content"] == expected
+    assert not r.feed.issues(r.s.reader)
+    (item,) = r.feed.poll(r.s.reader)
+    sample = json.loads(item["payload"])
+    first, second = sample["trajectory"]
+    assert first["response"]["choices"][0]["message"]["content"] == expected
+    assert second["request"]["messages"][1]["content"] == expected
+    final = second["response"]["choices"][0]
+    assert final["message"]["content"] == "Done." + marker * (2 if explicit else 1)
+    assert final["logprobs"]["content"][-1]["bytes"] == list(marker.encode())
+    tokens = sample["policy"]["generated"]
+    assert [t["token_id"] for t in tokens] == [10, 248046, 10, 11, 12, 248046]
+    assert all(t["logprob"] == -0.125 for t in tokens)
