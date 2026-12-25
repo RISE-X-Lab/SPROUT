@@ -963,6 +963,8 @@ def test_m1h_live_pickup():
 
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_submission_commit_window(store, when):
+    import psycopg
+
     initialize_submissions(store)
     keys = {p: secrets.token_urlsafe(32) for p in (WRITER, READER)}
     service = Service(store, keys)
@@ -981,10 +983,10 @@ def test_submission_commit_window(store, when):
                     return
                 interrupted.append(row[0])
                 if when == "before":
-                    raise ConnectionError
+                    db.execute("SELECT pg_terminate_backend(pg_backend_pid())")
             raise ConnectionError
 
-    with pytest.raises(ConnectionError):
+    with pytest.raises(psycopg.OperationalError if when == "before" else ConnectionError):
         submit(Interrupted(store, keys), writer, "study", "key", bundle)
     durable = reopen(service, reader, "study")
     assert len(interrupted) == 1

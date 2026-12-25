@@ -425,4 +425,6 @@ def test_independent_consumers(worker_study, store, monkeypatch):
     trainer.confirm(feed.receipt(second, **keep))
     assert not feed.poll(second) and trainer.queue() == [item]
     assert before == (r.s.results(), r.book.entries(first["result"]), r.book.balance())
+    (after,) = another(r, "verify").poll(token)
+    assert after["payload"] == first["payload"]
     print("A=dropped_stale cross=forbidden B=consumed queue=1 same_payload=True ledger_unchanged=True")

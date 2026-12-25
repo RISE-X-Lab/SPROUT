@@ -19,7 +19,7 @@ from tests.extension.test_submission import worker_study as worker_study
 
 
 def score_task(r, upstream, *, transport=None, capacity=128):
-    worker = Principal("C", "worker", "study")
+    worker = Principal("B", "worker", "study")
     bearer = r.s.service.login(r.s.keys[worker])[1]
     task = submit(
         r.s.service, r.write, "study", "rescore", r.bundle, options=RootOptions(search="tree", prefill=True)
@@ -39,7 +39,7 @@ def score_task(r, upstream, *, transport=None, capacity=128):
     return meter, bearer, lease
 
 
-@pytest.mark.parametrize("version", ["new", None])
+@pytest.mark.parametrize("version", ["new", "late", None])
 def test_rescore_replay(worker_study, store, monkeypatch, version):
     r = rollout(worker_study, store, monkeypatch)
     (first,) = r.feed.poll(r.s.reader)
@@ -73,13 +73,16 @@ def test_rescore_replay(worker_study, store, monkeypatch, version):
     assert calls == [revision] and revision != old["revision"]
     (bill,) = r.book.entries(lease.attempt)
     assert bill.call_id == revision and bill.actual == Decimal(".004")
+    if version == "late":
+        # Later registration must not rewrite a revision captured without a step.
+        register_load(store, "study", "example-model", "late", "c" * 64, "seq", 160)
     (second,) = another(r, "later").poll(r.s.reader)
     assert second["delivery"] != first["delivery"] and second["score_revision"] == [revision]
     (new,) = json.loads(second["payload"])["policy"]["insertions"]
     assert new["origin"] == "inserted" and new["loss_mask"] == [0, 0]
     assert new["logprobs"] == [-0.2, -0.5] and new["scorer_version"] == version
-    assert new["scorer_step"] == (150 if version else None)
-    assert new["scorer_reason"] == (None if version else "missing")
+    assert new["scorer_step"] == (150 if version == "new" else None)
+    assert new["scorer_reason"] == {"new": None, "late": "unregistered", None: "missing"}[version]
     assert new["scoring_attempt"] == lease.attempt and new["cost"] == str(bill.actual)
     assert Sampling(r.s.service, r.scope, scoped=True).poll(r.s.reader) == [first]
     print("d1=unchanged d2=new revision scorer_step=", new["scorer_step"], "prefill_calls=1")
