@@ -380,6 +380,9 @@ def test_cancel_disconnected(worker_study, store, path):
         assert api.reclaim(replacement._token, "study", task, "next") is None
         assert s.states() == ["cancelled"]
         assert cancel(s.service, r.write, "study", task)
+        # A client may still reconcile after the sweep has released the unused hold.
+        assert r.book.reconcile_unused(lease.attempt) is (not charged)
+        assert cancel(s.service, r.write, "study", task)
         if path == "late":
             assert r.book.balance().pending > 0
             r.book.settle(lease.attempt, "sent", receipt)
