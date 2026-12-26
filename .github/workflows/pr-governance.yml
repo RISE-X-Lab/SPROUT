@@ -1,0 +1,117 @@
+name: PR Governance
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+    branches: [main, dev, refactor, "feat/**"]
+
+concurrency:
+  group: pr-governance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  governance:
+    name: PR Template & Risk Tier Check
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate PR template and compute risk tiers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          import urllib.error
+          import urllib.request
+
+          body = os.environ.get("PR_BODY") or ""
+          required = ("## What Changed", "## Verification", "## Risk")
+          headings = {line.strip() for line in body.splitlines()}
+          missing = [h for h in required if h not in headings]
+
+          repo = os.environ["REPO_NAME"]
+          pr_num = os.environ["PR_NUMBER"]
+          token = os.environ["GH_TOKEN"]
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          files = []
+          page = 1
+          while page <= 20:
+              url = f"https://api.github.com/repos/{repo}/pulls/{pr_num}/files?per_page=100&page={page}"
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  batch = json.loads(resp.read().decode("utf-8"))
+              files.extend(item["filename"] for item in batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+
+          result = {"risk_tiers": [], "docs": [], "checks": []}
+          if files:
+              proc = subprocess.run(
+                  ["python3", "gate/rules.py", "for", *files, "--json"],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              result = json.loads(proc.stdout)
+
+          tiers = result["risk_tiers"]
+          high_risk = [t for t in tiers if t in {
+              "touches:core",
+              "touches:schema",
+              "touches:security-billing",
+              "touches:gate",
+          }]
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("## PR Governance Summary\n\n")
+                  fh.write(f"- **Touched files**: {len(files)}\n")
+                  fh.write(f"- **Risk tiers**: {', '.join(f'`{t}`' for t in tiers) or 'none'}\n")
+                  fh.write(
+                      f"- **Review depth**: {'High-risk (independent repro / invariant check required)' if high_risk else 'Standard (CI + lightweight review)'}\n"
+                  )
+                  if result["docs"]:
+                      fh.write("\n### Governing Docs\n")
+                      for doc in result["docs"]:
+                          fh.write(f"- `{doc}`\n")
+                  if missing:
+                      fh.write("\n### Missing PR Template Sections\n")
+                      for h in missing:
+                          fh.write(f"- `{h}`\n")
+
+          if os.environ.get("IS_SAME_REPO") == "true" and tiers:
+              label_url = f"https://api.github.com/repos/{repo}/issues/{pr_num}/labels"
+              payload = json.dumps({"labels": tiers}).encode("utf-8")
+              req = urllib.request.Request(label_url, data=payload, headers=headers, method="POST")
+              try:
+                  urllib.request.urlopen(req, timeout=30).read()
+              except urllib.error.HTTPError as err:
+                  print(f"note: skipped auto-labeling ({err.code})", file=sys.stderr)
+
+          if missing:
+              print("PR body is missing required template sections: " + ", ".join(missing), file=sys.stderr)
+              sys.exit(1)
+          PY

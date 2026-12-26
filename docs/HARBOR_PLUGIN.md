@@ -10,7 +10,7 @@ provides the environment and two checkpointed agents that a Harbor user names on
 | `sprout.harbor:SproutMiniSweAgent` | Harbor's `mini-swe-agent` agent (pinned to `2.4.6` by default), with the same per-step snapshots, snapshot switch, resume, and message insertion. |
 
 A new trial can start from any of these snapshots.
-[ADR-0010](decisions/0010-harbor-openhands-resume.md) gives the reasons and the limits.
+[ADR-0002](decisions/0002-harbor-per-step-snapshot-and-resume.md) gives the reasons and the limits.
 
 Read this document to run an OpenHands or mini-swe-agent trial with a snapshot for each step, to start
 a trial from such a step, or if you change the podman sandbox or the Harbor pin.

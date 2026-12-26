@@ -25,7 +25,7 @@ def environment(**overrides):
 def repository(tmp_path, files, *, untracked=None):
     """A git repository with ``files`` (path -> text or bytes) in its index, and ``untracked`` beside them."""
     repo = tmp_path / "repo"
-    repo.mkdir()
+    repo.mkdir(parents=True)
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True, env=environment())
     for name, content in {**files, **(untracked or {})}.items():
         path = repo / name
@@ -86,8 +86,6 @@ DOCS = {
     "docs/figures/plot.png": b"\x89PNG",
     "docs/decisions/README.md": "- [0001](0001-store.md)\n",
     "docs/decisions/0001-store.md": "# 1. Store\n",
-    "docs/evidence/0012-refactor-minimal-core/part2/verify.txt": "ok\n",
-    "docs/evidence/0012-refactor-minimal-core/part2/shot.png": b"\x89PNG",
 }
 
 
@@ -256,3 +254,134 @@ def test_run_sh_fails_on_a_failed_check_and_on_a_check_that_is_not_executable(tm
         "gate: pass  gate/checks/a\n",
         "gate: FAIL  gate/checks/b\ngate: gate/checks/c is not executable\n",
     )
+
+
+def test_src_layout_respects_ratchet_baseline_and_blocks_growth(tmp_path):
+    files = {
+        **files_in("src/sprout_ext", 12),
+        "gate/baselines/src_layout.json": '{"max_files": {"src/sprout_ext": 12}}\n',
+    }
+    repo = repository(tmp_path, files)
+    assert run_check(repo, "checks/src_layout.py") == (0, "")
+
+    over = repository(
+        tmp_path / "over",
+        {
+            **files_in("src/sprout_ext", 13),
+            "gate/baselines/src_layout.json": '{"max_files": {"src/sprout_ext": 12}}\n',
+        },
+    )
+    assert run_check(over, "checks/src_layout.py") == (1, "src/sprout_ext/: 13 files (max 12)\n")
+
+
+def test_arch_guards_blocks_layering_network_sql_except_and_ip_violations(tmp_path):
+    bad_files = {
+        "src/sprout/bad.py": "import sprout_ext\nimport psycopg\ntry:\n    x = 1\nexcept:\n    pass\n",
+        "src/sprout_sandbox/bad.py": "import sprout\n",
+        "src/sprout_ext/worker.py": "import httpx\nimport sprout.cli\n",
+        "src/sprout_ext/cache.py": "def f(cur):\n    cur.execute('SELECT 1')\n",
+        "src/sprout/silent.py": "try:\n    x = 1\nexcept Exception:\n    pass\n",
+        "docs/leak.md": "host is 8.8.8.8\n",
+    }
+    repo = repository(tmp_path, bad_files)
+    code, err = run_check(repo, "checks/arch_guards.py")
+    assert code == 1
+    for rule in (
+        "[core_no_ext_imports]",
+        "[core_no_psycopg]",
+        "[no_bare_except]",
+        "[sandbox_no_sprout_imports]",
+        "[ext_no_cli_imports]",
+        "[ext_network_boundary]",
+        "[ext_host_helpers_no_sql]",
+        "[no_silent_broad_except]",
+        "[no_public_ip_literals]",
+    ):
+        assert rule in err
+
+
+def test_arch_guards_passes_clean_code_and_ratchet_baseline(tmp_path):
+    clean = {
+        "src/sprout/ok.py": "try:\n    x = 1\nexcept Exception:\n    pass\n",
+        "src/sprout_ext/client.py": "import httpx\n",
+        "src/sprout_ext/store.py": "def f(cur):\n    cur.execute('SELECT 1')\n",
+        "docs/net.md": "loopback 127.0.0.1 and RFC5737 192.0.2.10\n",
+        "gate/baselines/arch_guards.json": '{"no_silent_broad_except": {"src/sprout/ok.py": 1}}\n',
+    }
+    repo = repository(tmp_path, clean)
+    assert run_check(repo, "checks/arch_guards.py") == (0, "")
+
+
+def test_test_hygiene_blocks_undocumented_sleep_and_allows_marked_or_baselined(tmp_path):
+    marked = {
+        "tests/t_ok.py": "import time\n# real-wait: wait for child exit\ntime.sleep(0.01)\n",
+        "tests/t_base.py": "import time\ntime.sleep(0.01)\n",
+        "gate/baselines/test_hygiene.json": '{"real_waits": {"tests/t_base.py": 1}}\n',
+    }
+    assert run_check(repository(tmp_path / "ok", marked), "checks/test_hygiene.py") == (0, "")
+
+    bad = {
+        "tests/t_bad.py": "import time\ntime.sleep(0.01)\n",
+        "tests/t_read.py": 'from pathlib import Path\nREPO = Path(".")\nx = REPO / '
+        + '"src"'
+        + ' / "a.py"\n',
+    }
+    code, err = run_check(repository(tmp_path / "bad", bad), "checks/test_hygiene.py")
+    assert code == 1
+    assert "[real_waits]" in err
+    assert "[source_reads]" in err
+
+
+def test_dev_docs_contract_and_rules_lookup(tmp_path):
+    valid = {
+        "AGENTS.md": "Read [arch](docs/ARCHITECTURE.md).\n",
+        "REVIEW.md": "Read [rules](docs/RULE_INDEX.md).\n",
+        "docs/ARCHITECTURE.md": "# Arch\n",
+        "docs/RULE_INDEX.md": (
+            "| Path Pattern | Risk Tier | Read Before Editing | Required Checks |\n"
+            "| --- | --- | --- | --- |\n"
+            "| `src/sprout/**` | `touches:core` | [ARCHITECTURE.md](ARCHITECTURE.md) | `./gate/run.sh` |\n"
+        ),
+        "src/sprout/a.py": "x = 1\n",
+        ".github/pull_request_template.md": "## What Changed\n## Verification\n## Risk\n",
+    }
+    repo = repository(tmp_path / "ok", valid)
+    assert run_check(repo, "checks/dev_docs_contract.py") == (0, "")
+
+    broken = {
+        **valid,
+        "docs/RULE_INDEX.md": (
+            "| Path Pattern | Risk Tier | Read Before Editing | Required Checks |\n"
+            "| --- | --- | --- | --- |\n"
+            "| `src/missing/**` | `touches:core` | [GONE.md](GONE.md) | `./gate/run.sh` |\n"
+        ),
+        ".github/pull_request_template.md": "## What Changed\n",
+    }
+    code, err = run_check(repository(tmp_path / "bad", broken), "checks/dev_docs_contract.py")
+    assert code == 1
+    assert "matches no tracked file" in err
+    assert "broken link target GONE.md" in err
+    assert "missing heading '## Risk'" in err
+
+    import json
+
+    parsed = json.loads(
+        subprocess.run(
+            [
+                sys.executable,
+                str(REPO / "gate/rules.py"),
+                "for",
+                "src/sprout/gateway/server.py",
+                ".github/workflows/ci.yml",
+                "docs/ARCHITECTURE.md",
+                "--json",
+            ],
+            cwd=REPO,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    assert "touches:security-billing" in parsed["risk_tiers"]
+    assert "touches:gate" in parsed["risk_tiers"]
+    assert "touches:docs-only" not in parsed["risk_tiers"]

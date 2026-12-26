@@ -1227,6 +1227,4 @@ sys.exit(int(state.strip()!="false"))
 
 
 if __name__ == "__main__":
-    scan(
-        Path(sys.argv[1]), Path(sys.argv[2]), REPO / "docs/evidence/0019-extension-multi-host-experiments/M1h"
-    )
+    scan(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))

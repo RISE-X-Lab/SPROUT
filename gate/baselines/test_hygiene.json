@@ -1,0 +1,16 @@
+{
+  "real_waits": {
+    "tests/api/test_external_package.py": 1,
+    "tests/extension/hosts.py": 6,
+    "tests/extension/test_cache.py": 3,
+    "tests/extension/test_capacity.py": 4,
+    "tests/extension/test_claims.py": 1,
+    "tests/extension/test_fencing.py": 1,
+    "tests/support/fakes/podman.py": 2,
+    "tests/support/http.py": 1,
+    "tests/support/waiting.py": 1
+  },
+  "source_reads": {
+    "tests/cli/test_resume.py": 1
+  }
+}
