@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <b>Snapshot, resume, and scale Harbor coding-agent rollouts.</b><br>
-  Save progress at every step on Podman and btrfs. Resume or branch from any step, or scale across hosts with PostgreSQL-backed coordination and async RL sampling.
+  <b>Per-step snapshots, branching, and async RL rollouts for Harbor coding agents.</b><br>
+  Save a read-only btrfs snapshot and conversation checkpoint after every model reply. Resume or branch from any step on one host, or scale across hosts with PostgreSQL-backed coordination.
 </p>
 
 <p align="center">
@@ -23,14 +23,25 @@
   <a href="https://github.com/harbor-framework/harbor"><img src="https://img.shields.io/badge/runner-Harbor-4BB85E.svg?style=flat-square&amp;labelColor=1F4A33" alt="Runner: Harbor"></a>
 </p>
 
-SPROUT is structured in two clean layers under `src/`:
+Coding-agent rollouts take minutes and thousands of tokens. Instead of restarting from turn 1 when an agent goes off track, SPROUT captures the container's btrfs filesystem and agent history at every model reply so you can **branch from any step**, **inject user or assistant messages**, **export raw token-level trajectories**, and **feed async RL trainers**.
 
-- **Core (`src/sprout` + `src/sprout_sandbox`)**: Pure-Python Harbor plugin and CLI that captures a read-only btrfs snapshot and agent conversation at every model reply, letting you resume, branch, inject messages, and export raw trajectories on a single host with zero extra database dependencies.
-- **Optional Extension (`src/sprout_ext`)**: PostgreSQL-backed multi-host experiment coordination, fenced leases, budget metering, disk capacity management, and async RL trajectory sampling (`pip install -e '.[ext]'`).
+## Choose your mode
+
+SPROUT is split into two layers under `src/`. Pick the smallest layer that fits your workflow:
+
+| Mode | Package(s) & Install | Use it when you want | Dependencies |
+| --- | --- | --- | --- |
+| **Single-Host Core** | `src/sprout` + `src/sprout_sandbox`<br>`pip install -e .` (or pure-Python wheel) | Per-step btrfs snapshots on Harbor (`OpenHands` or `mini-swe-agent`), branching/resuming, message injection, raw JSONL export, and Python `async` API. | Python 3.12+, Harbor 0.22, rootless Podman + btrfs. **Zero database, zero Go.** |
+| **Multi-Host & Async RL Extension** | `src/sprout_ext`<br>`pip install -e '.[ext]'` | Multi-host worker pools, fenced PostgreSQL leases, upfront call-budget caps, image/btrfs capacity management, token-ID/logprob provenance, and idempotent bounded-staleness delivery for RL trainers. | Core + PostgreSQL (`psycopg` / `psycopg-pool`). |
+
+**What SPROUT handles vs. what you bring:**
+
+- **SPROUT handles**: rootless Podman + btrfs sandboxes, per-step snapshots & branching, local zero-cost message injection, raw trajectory export, and (with Extension) fenced multi-host execution, budget metering, disk reclamation, and immutable RL sample delivery.
+- **You bring**: Harbor tasks, an OpenAI-compatible Chat Completions endpoint (hosted provider or local SGLang/vLLM), and your own search strategy or RL optimizer loop.
 
 ## Quick start
 
-You need a Linux host with Python 3.12+, rootless Podman, and a btrfs store mounted with `user_subvol_rm_allowed`. No Go toolchain is needed.
+You need a Linux host with Python 3.12+, rootless Podman, and a btrfs store mounted with `user_subvol_rm_allowed`. No Go toolchain is required.
 
 ### 1. Install SPROUT and set up the host
 
@@ -47,26 +58,28 @@ Or from a source checkout (`ops/setup_podman.sh` installs rootless Podman, creat
 git clone https://github.com/RISE-X-Lab/SPROUT.git sprout && cd sprout
 ops/setup_podman.sh
 source .venv/bin/activate
-# Add the optional multi-host extension dependencies when using sprout_ext:
+# Optional: add PostgreSQL multi-host & async RL support
 pip install -e '.[ext]'
 sprout doctor
 ```
 
-### 2. Run, inspect, resume, and clean up trials (Core)
+### 2. Single-host rollouts, branching, and export (Core)
+
+Run a Harbor trial with either `SproutOpenHandsSDK` or `SproutMiniSweAgent`, then inspect, branch, inject a message, or export:
 
 ```bash
 export LLM_BASE_URL=https://provider.example/v1 LLM_API_KEY=<key>
 
-# Run a trial with per-step snapshots (pass --agent-kwarg snapshots=false to turn snapshots off)
+# Run a trial with per-step snapshots (or use sprout.harbor:SproutMiniSweAgent)
 harbor trial start --path <task directory> \
     --env sprout.harbor:PodmanEnvironment \
     --agent sprout.harbor:SproutOpenHandsSDK \
     --model openai/<model>
 
-# List SPROUT steps and resumable snapshots
+# List captured steps and resumable snapshots
 sprout snapshots <trial directory>
 
-# Resume from step 2 (plain, with --no-snapshots, or with a JSON --message-file)
+# Resume or branch from step 2 (plain, --no-snapshots, or with a JSON --message-file)
 sprout resume <trial directory> --step 2
 sprout resume <trial directory> --step 2 --message-file <message.json> --no-snapshots
 
@@ -80,20 +93,76 @@ sprout reap --dry-run
 
 `--message-file` takes one UTF-8 JSON Chat Completions message object: `"role": "user"` delivers `"content"` verbatim after step `k` (or wakes an ended final step), and `"role": "assistant"` inserts one reply locally through the gateway with zero upstream calls.
 
-External Python packages can also call the top-level `async` API directly (`import sprout`: `run`, `list_snapshots`, `resume`, `export`, `sweep`).
+You can drive the same workflow from Python via the top-level `async` API:
 
-## Documentation & Governance
+```python
+import sprout
+
+trial = await sprout.run("path/to/task", model="openai/<model>", agent="mini-swe-agent")
+snaps = await sprout.list_snapshots(trial.trial_dir)
+branch = await sprout.resume(trial.trial_dir, step=2, message_file="hint.json")
+await sprout.export(branch.trial_dir, "out.jsonl")
+```
+
+See [docs/HARBOR_PLUGIN.md](docs/HARBOR_PLUGIN.md) for all CLI options, agent flags, and live verification details.
+
+### 3. Multi-host workers and async RL sampling (Optional Extension)
+
+When scaling rollouts across workers or collecting token-level trajectories for async RL training, install `.[ext]` and connect your tasks, workers, and trainer through PostgreSQL:
+
+```text
+  Submitter / Search ──► PostgreSQL Run Store (src/sprout_ext/coord)
+                                │
+         ┌──────────────────────┴──────────────────────┐
+         ▼                                             ▼
+  Worker Pool (src/sprout_ext/host)         Trainer Consumer (src/sprout_ext/rl)
+  • Podman + btrfs + cache/reclaim          • Policy version & step provenance
+  • Metered gateway ─► SGLang / vLLM        • Bounded staleness & idempotent ACK
+```
+
+Verify the extension CLI and run the PostgreSQL-backed test suite (requires `initdb` / `pg_ctl` on `PATH`):
+
+```bash
+pip install -e '.[ext,dev]'
+python3 -m sprout_ext --help
+python3 -m pytest -q tests/extension
+```
+
+Start an operator-configured worker (credentials stay in the operator factory, never on the CLI):
+
+```bash
+python3 -m sprout_ext my_worker:make_worker
+```
+
+See [docs/EXTENSION.md](docs/EXTENSION.md) for the full setup walkthrough (store & role enrollment, task submission, worker factory, policy hot-reload, and trainer consumption) plus validated scope and limits.
+
+## Key guarantees
+
+- **Zero-DB Core**: `src/sprout` and `src/sprout_sandbox` never import `sprout_ext` or `psycopg`.
+- **Safe checkpointing**: a failed snapshot never reuses an earlier snapshot ID; assistant message injection runs locally with zero upstream calls.
+- **Fenced multi-host execution**: monotonic lease epochs prevent stale workers from overwriting newer state after timeout or cancellation.
+- **Hard budget control**: all extension model calls and prefill rescoring flow through `rl/meter.py` and `coord/ledger.py`; cancelled runs stop forwarding and leave zero unsettled reservations.
+- **Immutable RL deliveries**: delivered trajectories keep exact token IDs, logprobs, and serving policy steps; rescoring or replay never mutates delivered samples, and inserted turns stay marked `inserted`.
+
+## Documentation
+
+### User & operator guides
 
 | Guide | What it covers |
 | --- | --- |
-| [Harbor plugin](docs/HARBOR_PLUGIN.md) | Core CLI, per-step snapshots, `--message-file`, raw export, Python async API, and live validation |
-| [Multi-host extension](docs/EXTENSION.md) | `src/sprout_ext` multi-host coordination, PostgreSQL leases/metering, and async RL sampling |
-| [Architecture](docs/ARCHITECTURE.md) | Product boundaries, enforceable invariants, package layering, and PR risk tiers |
+| [Harbor plugin](docs/HARBOR_PLUGIN.md) | Core CLI, `SproutOpenHandsSDK` / `SproutMiniSweAgent`, per-step snapshots, `--message-file`, raw export, Python async API |
+| [Multi-host extension](docs/EXTENSION.md) | `src/sprout_ext` end-to-end walkthrough: PostgreSQL store, worker CLI, metering, async RL sampling, and known limits |
+| [Architecture](docs/ARCHITECTURE.md) | Product boundaries, `src/` layering, enforceable invariants, and PR risk tiers |
+
+### Contributor & governance docs
+
+| Guide | What it covers |
+| --- | --- |
 | [Rule index](docs/RULE_INDEX.md) | Path-to-rule lookup (`python3 gate/rules.py for <paths>`) used by contributors and agents |
-| [Decisions](docs/decisions/README.md) | Active architecture decisions (ADRs) |
-| [Gate](gate/README.md) | Static architecture, test hygiene, layout, lint, and type gates run by `./gate/run.sh` |
+| [Decisions](docs/decisions/README.md) | Active architecture decisions (ADRs `0001`–`0004`) |
+| [Gate](gate/README.md) | Static architecture, layout, test hygiene, lint, and `mypy --strict` gates (`./gate/run.sh`) |
 | [Agent guide](AGENTS.md) | Contributor & coding-agent workflow, commands, and non-negotiable redlines |
-| [Review guide](REVIEW.md) | Code & repro review rubric: what to focus on and what CI already enforces |
+| [Review guide](REVIEW.md) | Code & repro review rubric: what to verify and what CI already enforces |
 
 ## Acknowledgements
 
