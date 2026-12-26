@@ -17,12 +17,13 @@ from psycopg.types.json import Jsonb
 from sprout._run.events import GATEWAY_RAW
 from sprout._run.journal import encode_json
 from sprout.api.types import TrialRun
+from sprout_ext.core.contracts import Result
+from sprout_ext.core.schema import ensure_sampling
 from sprout_ext.history import Conflict, History, RecordID, Sample, Stream, Withheld, _view
-from sprout_ext.policy import Policy, Row, evidence, install
+from sprout_ext.policy import Policy, Row, evidence
 from sprout_ext.service import Forbidden, Service
 from sprout_ext.store import Store
 from sprout_ext.trainer import validate
-from sprout_ext.worker import Result
 
 
 @dataclass(frozen=True)
@@ -36,24 +37,7 @@ class Request:
 def initialize_sampling(store: Store) -> None:
     """Install after history, worker results and funding."""
     with store.transaction() as db:
-        db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS sample_requests (
-                experiment TEXT, search TEXT, consumer TEXT, request TEXT,
-                task TEXT REFERENCES submitted_tasks, position BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-                delivery TEXT UNIQUE, result TEXT REFERENCES task_leases(attempt), run TEXT,
-                payload TEXT, digest TEXT, acknowledged BOOLEAN NOT NULL DEFAULT FALSE,
-                PRIMARY KEY(experiment,search,consumer,request,task),
-                UNIQUE(experiment,search,consumer,request,result)
-            );
-            CREATE TABLE IF NOT EXISTS sample_calls (
-                attempt TEXT, run TEXT NOT NULL, seq BIGINT, call_id TEXT NOT NULL,
-                PRIMARY KEY(attempt,seq), UNIQUE(attempt,call_id),
-                FOREIGN KEY(attempt,run) REFERENCES history_streams(attempt,run),
-                FOREIGN KEY(attempt,call_id) REFERENCES ledger_calls
-            )
-        """)
-        install(db)
+        ensure_sampling(db)
 
 
 def request_result(db: Connection, scope: Request, task: str, *, policy: Policy | None = None) -> None:

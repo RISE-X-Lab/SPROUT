@@ -391,12 +391,12 @@ def test_m1g_stage_and_recheck(tmp_path):
 
 
 def test_m1g_harbor_hash_before_publish(tmp_path, monkeypatch):
-    from sprout_ext import worker
+    from sprout_ext.core import contracts
     from sprout_ext.worker import NotReady, stage
 
     bundle = pack()
     monkeypatch.setattr(
-        worker, "Packager", type("WrongHash", (), {"compute_content_hash": lambda _: ("0" * 64, [])})
+        contracts, "Packager", type("WrongHash", (), {"compute_content_hash": lambda _: ("0" * 64, [])})
     )
     with pytest.raises(NotReady, match="Harbor content hash mismatch"):
         stage(tmp_path, bundle, bundle.digest)

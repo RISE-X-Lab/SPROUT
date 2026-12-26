@@ -25,7 +25,7 @@ import httpx
 import pytest
 
 from sprout._run.events import CHECKPOINT_CAPTURED, FORK_ORIGIN, GATEWAY_RAW, RUN_FINISHED
-from sprout._run.export import _parse_json_number, export_records
+from sprout._run.export import export_records, parse_json_number
 from sprout._run.journal import JournalWriter, encode_json
 from sprout_ext.client import RootOptions, StrategyApp, submit
 from sprout_ext.history import History, Parent, RecordID, Uploader, initialize_history
@@ -468,7 +468,7 @@ class Run:
                         call = self.providers[reply.json()["id"]]
                     audit = self.engine.trace[call]
                     raw = (self.engine.raw / (call + ".response")).read_bytes()
-                    data = json.loads(raw, parse_float=_parse_json_number)
+                    data = json.loads(raw, parse_float=parse_json_number)
                     if fault == "503":
                         assert audit["http"] == 503 and reply.status_code == 502
                         assert (
@@ -661,7 +661,7 @@ class Run:
             source = self.source[result]
             assert source.stream.run == run and source.lease.task == task
             assert digest(body.encode()) == checksum
-            payload = json.loads(body, parse_float=_parse_json_number)
+            payload = json.loads(body, parse_float=parse_json_number)
             assert payload["trajectory"] == source.records
             assert payload["outcome"]["reward"] == source.reward
             state = self.disk(who)
@@ -686,7 +686,7 @@ class Run:
                 assert (call["seq"], cid) in self.source[call["attempt"]].calls
                 assert call["provider_request"] == trace["provider"]
                 assert record["response"] == json.loads(
-                    (self.engine.raw / (cid + ".response")).read_bytes(), parse_float=_parse_json_number
+                    (self.engine.raw / (cid + ".response")).read_bytes(), parse_float=parse_json_number
                 )
                 tokens = [t for t in gen if t["call"] == cid]
                 if record["status"] == "ok" and facts:

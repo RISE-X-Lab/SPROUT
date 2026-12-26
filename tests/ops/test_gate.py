@@ -278,7 +278,11 @@ def test_arch_guards_blocks_layering_network_sql_except_and_ip_violations(tmp_pa
     bad_files = {
         "src/sprout/bad.py": "import sprout_ext\nimport psycopg\ntry:\n    x = 1\nexcept:\n    pass\n",
         "src/sprout_sandbox/bad.py": "import sprout\n",
-        "src/sprout_ext/worker.py": "import httpx\nimport sprout.cli\n",
+        "src/sprout_ext/worker.py": (
+            "import httpx\nimport sprout.cli\nfrom sprout._run.export import _parse_json_number\n"
+            "import sprout_ext.runtime\nSQL = 'CREATE TABLE bad (id INT)'\n"
+        ),
+        "src/sprout_ext/runtime.py": "import sprout_ext.worker\n",
         "src/sprout_ext/cache.py": "def f(cur):\n    cur.execute('SELECT 1')\n",
         "src/sprout/silent.py": "try:\n    x = 1\nexcept Exception:\n    pass\n",
         "docs/leak.md": "host is 8.8.8.8\n",
@@ -292,7 +296,10 @@ def test_arch_guards_blocks_layering_network_sql_except_and_ip_violations(tmp_pa
         "[no_bare_except]",
         "[sandbox_no_sprout_imports]",
         "[ext_no_cli_imports]",
+        "[ext_no_core_private_imports]",
         "[ext_network_boundary]",
+        "[single_schema_owner]",
+        "[no_ext_import_cycles]",
         "[ext_host_helpers_no_sql]",
         "[no_silent_broad_except]",
         "[no_public_ip_literals]",

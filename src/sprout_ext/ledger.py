@@ -10,6 +10,7 @@ from typing import Any
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from sprout_ext.core.schema import ensure_ledger
 from sprout_ext.leases import Admission, Lease, Leases
 from sprout_ext.service import Service
 from sprout_ext.store import Store
@@ -132,31 +133,7 @@ class Ledger:
             raise Denied("account, experiment and complete tariff required")
         prices = {k: str(_money(v)) for k, v in rates.items()}
         with self.store.transaction() as db:
-            db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS ledger_accounts (
-                    id TEXT PRIMARY KEY, experiment TEXT NOT NULL, spending_limit NUMERIC NOT NULL,
-                    rates JSONB NOT NULL, frozen BOOLEAN NOT NULL DEFAULT FALSE
-                );
-                CREATE TABLE IF NOT EXISTS ledger_attempts (
-                    attempt TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES ledger_accounts,
-                    bounds JSONB NOT NULL, initial NUMERIC NOT NULL, hold NUMERIC,
-                    closed BOOLEAN NOT NULL DEFAULT FALSE
-                );
-                CREATE TABLE IF NOT EXISTS ledger_calls (
-                    attempt TEXT REFERENCES ledger_attempts, call_id TEXT,
-                    bounds JSONB, reserved NUMERIC NOT NULL, actual NUMERIC, pending NUMERIC NOT NULL,
-                    receipt JSONB, evidence JSONB NOT NULL DEFAULT '[]',
-                    conflict BOOLEAN NOT NULL DEFAULT FALSE,
-                    PRIMARY KEY(attempt,call_id)
-                );
-                CREATE TABLE IF NOT EXISTS ledger_decisions (
-                    attempt TEXT, call_id TEXT, revision INTEGER, selection INTEGER NOT NULL,
-                    PRIMARY KEY(attempt,call_id,revision),
-                    FOREIGN KEY(attempt,call_id) REFERENCES ledger_calls,
-                    CHECK (selection BETWEEN 1 AND revision)
-                )
-            """)
+            ensure_ledger(db)
             db.execute(
                 """INSERT INTO ledger_accounts(id,experiment,spending_limit,rates)
                 VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""",

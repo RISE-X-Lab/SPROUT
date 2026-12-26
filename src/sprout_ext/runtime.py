@@ -20,7 +20,9 @@ from psycopg import Connection
 from sprout._run.events import GATEWAY_RAW
 from sprout.gateway.routing import ModelRoute
 from sprout_ext.capacity import Reservation
-from sprout_ext.client import Task
+from sprout_ext.core.contracts import Evidence, NotReady, Result, Task
+from sprout_ext.core.contracts import verify_execution_tree as _verify
+from sprout_ext.core.recovery import Recovery
 from sprout_ext.history import History, Parent, RecordID, Stream, Uploader, Withheld
 from sprout_ext.inputs import Bundle
 from sprout_ext.leases import HEARTBEAT_SECONDS, Grant, LeaseLost, Watchdog, _finish_cancel, _lock
@@ -31,7 +33,7 @@ from sprout_ext.policy import Locate
 from sprout_ext.sampling import Request, Sampling, bind_call
 from sprout_ext.search import Searches
 from sprout_ext.service import Forbidden, Service
-from sprout_ext.worker import Evidence, NotReady, Recovery, Result, Worker, _verify
+from sprout_ext.worker import Worker
 
 
 def cancel(service: Service, bearer: str, experiment: str, task: str) -> bool:

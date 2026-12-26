@@ -14,6 +14,7 @@ from typing import Any, TypeGuard
 from psycopg import Connection
 
 from sprout._run.journal import encode_json
+from sprout_ext.core.schema import ensure_policy
 from sprout_ext.history import Withheld
 from sprout_ext.store import Store
 
@@ -73,29 +74,7 @@ Locate = Callable[[Row, Row], Insertion | None]
 
 
 def install(db: Connection) -> None:
-    db.execute("""
-        ALTER TABLE sample_requests ADD COLUMN IF NOT EXISTS policy JSONB,
-            ADD COLUMN IF NOT EXISTS issue TEXT, ADD COLUMN IF NOT EXISTS decision JSONB,
-            ADD COLUMN IF NOT EXISTS revisions TEXT[];
-        CREATE TABLE IF NOT EXISTS policy_loads (
-            experiment TEXT, version TEXT, model TEXT NOT NULL, digest TEXT NOT NULL,
-            sequence TEXT NOT NULL, step BIGINT NOT NULL, conflicting BOOLEAN NOT NULL DEFAULT FALSE,
-            PRIMARY KEY(experiment,version)
-        );
-        CREATE TABLE IF NOT EXISTS policy_calls (
-            attempt TEXT, chat TEXT, body_hash TEXT NOT NULL, insertion TEXT, scoring TEXT,
-            PRIMARY KEY(attempt,chat), UNIQUE(attempt,scoring),
-            FOREIGN KEY(attempt,chat) REFERENCES ledger_calls,
-            FOREIGN KEY(attempt,scoring) REFERENCES ledger_calls
-        );
-        CREATE TABLE IF NOT EXISTS policy_rescores (
-            position BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            attempt TEXT, chat TEXT, scoring_attempt TEXT, revision TEXT UNIQUE,
-            scorer JSONB NOT NULL, scores TEXT NOT NULL,
-            FOREIGN KEY(attempt,chat) REFERENCES policy_calls,
-            FOREIGN KEY(scoring_attempt,revision) REFERENCES ledger_calls
-        )
-    """)
+    ensure_policy(db)
 
 
 def register_load(

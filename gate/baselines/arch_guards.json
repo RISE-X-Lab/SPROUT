@@ -1,6 +1,0 @@
-{
-  "no_silent_broad_except": {
-    "src/sprout/_run/journal.py": 1,
-    "src/sprout/gateway/server.py": 1
-  }
-}

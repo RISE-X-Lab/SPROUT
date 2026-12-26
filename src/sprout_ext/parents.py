@@ -20,11 +20,17 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 import sprout
-from sprout_ext.client import read_input
+from sprout_ext.core.contracts import (
+    NotReady,
+    Result,
+    read_input,
+)
+from sprout_ext.core.contracts import sha256_digest as _digest
+from sprout_ext.core.contracts import verify_execution_tree as _verify
+from sprout_ext.core.schema import ensure_parents
 from sprout_ext.inputs import Bundle
 from sprout_ext.service import Forbidden, Principal, Service, Session, Unauthorized
 from sprout_ext.store import Store
-from sprout_ext.worker import NotReady, Result, _digest, _verify
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_images import read_config
 
@@ -144,42 +150,7 @@ class Local:
 def install(store: Store) -> None:
     """Install after the root worker tables. A dependency is never a pollable root."""
     with store.transaction() as db:
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS parent_inputs (
-                id TEXT PRIMARY KEY, experiment TEXT NOT NULL,
-                attempt TEXT NOT NULL REFERENCES scripted_results(attempt),
-                step INTEGER NOT NULL CHECK(step>0), proof JSONB NOT NULL,
-                UNIQUE(attempt,step)
-            )
-        """)
-        db.execute("ALTER TABLE parent_inputs ADD COLUMN IF NOT EXISTS loss_reason TEXT")
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS parent_branches (
-                id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES parent_inputs,
-                version BIGINT NOT NULL DEFAULT 1, proof_epoch BIGINT,
-                needs_choice BOOLEAN NOT NULL DEFAULT FALSE
-            )
-        """)
-
-        db.execute("""
-            ALTER TABLE parent_branches
-            ADD COLUMN IF NOT EXISTS issues TEXT[] NOT NULL DEFAULT '{}',
-            ADD COLUMN IF NOT EXISTS loss_reason TEXT
-        """)
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS parent_choices (
-                branch TEXT PRIMARY KEY REFERENCES parent_branches,
-                version BIGINT NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL,
-                task TEXT UNIQUE, parent_id TEXT REFERENCES parent_inputs, step INTEGER,
-                budget NUMERIC CHECK (budget > 0),
-                CHECK ((action='cancel' AND task IS NULL AND parent_id IS NULL AND step IS NULL
-                        AND budget IS NULL)
-                    OR (action='replace' AND task IS NOT NULL AND parent_id IS NOT NULL
-                        AND step IS NOT NULL AND budget IS NULL)
-                    OR (action='root' AND task IS NOT NULL AND parent_id IS NULL AND step IS NULL
-                        AND budget IS NOT NULL))
-            )
-        """)
+        ensure_parents(db)
 
 
 def _safe(path: Path) -> bool:

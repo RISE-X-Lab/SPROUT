@@ -14,7 +14,8 @@ from threading import Lock, Timer
 
 from psycopg import Connection
 
-from sprout_ext.client import Task
+from sprout_ext.core.contracts import Task
+from sprout_ext.core.schema import ensure_leases
 from sprout_ext.service import Service, Session
 
 LEASE_SECONDS = 600
@@ -47,35 +48,7 @@ class Grant:
 
 def install(db: Connection) -> None:
     """Run at startup after initialize_submissions."""
-    db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS task_leases (
-            task_id TEXT NOT NULL REFERENCES submitted_tasks, experiment TEXT NOT NULL,
-            generation BIGINT NOT NULL, attempt TEXT UNIQUE NOT NULL,
-            subject TEXT NOT NULL, epoch BIGINT NOT NULL, request_id TEXT NOT NULL,
-            token_hash BYTEA NOT NULL, claimed_at DOUBLE PRECISION NOT NULL,
-            expires_at DOUBLE PRECISION NOT NULL, sequence BIGINT NOT NULL DEFAULT 0,
-            result_digest TEXT, UNIQUE (experiment, subject, epoch, request_id)
-        )
-    """)
-    # Existing attempts already have a unique key referenced by scripted_results.
-    db.execute("""
-        ALTER TABLE task_leases DROP CONSTRAINT IF EXISTS task_leases_pkey,
-            ADD COLUMN IF NOT EXISTS cause TEXT,
-            ADD COLUMN IF NOT EXISTS evidence JSONB,
-            ADD COLUMN IF NOT EXISTS stop JSONB,
-            ADD COLUMN IF NOT EXISTS parent TEXT,
-            ADD COLUMN IF NOT EXISTS frozen TEXT;
-        CREATE UNIQUE INDEX IF NOT EXISTS task_generation ON task_leases(task_id,generation);
-        CREATE UNIQUE INDEX IF NOT EXISTS task_writer ON task_leases(task_id)
-            WHERE cause IS NULL AND result_digest IS NULL;
-        CREATE UNIQUE INDEX IF NOT EXISTS task_winner ON task_leases(task_id)
-            WHERE result_digest IS NOT NULL;
-        CREATE TABLE IF NOT EXISTS late_outputs (
-            attempt TEXT REFERENCES task_leases(attempt), digest TEXT, payload JSONB NOT NULL,
-            PRIMARY KEY(attempt,digest)
-        )
-    """)
+    ensure_leases(db)
 
 
 def _now(db: Connection) -> float:

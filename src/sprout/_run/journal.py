@@ -11,6 +11,7 @@ never changes a record that it wrote. A correction is a new event.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import uuid
@@ -145,7 +146,7 @@ class JournalWriter:
                     try:
                         callback(current)
                     except Exception:  # noqa: BLE001 - observers cannot break the run
-                        pass
+                        logging.getLogger(__name__).debug("journal subscriber failed", exc_info=True)
         finally:
             self._notifying.active = False
             self._notifying.queue = []
