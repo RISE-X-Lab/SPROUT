@@ -7,8 +7,8 @@ import httpx
 import pytest
 from psycopg.pq import TransactionStatus
 
-from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
-from sprout_ext.store import Store
+from sprout_ext.coord.service import Forbidden, Principal, Service, Unauthorized
+from sprout_ext.coord.store import Store
 
 WORKER = Principal("worker-b", "worker", "study")
 READER = Principal("researcher", "reader", "study")

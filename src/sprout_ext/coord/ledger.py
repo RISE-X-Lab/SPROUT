@@ -10,10 +10,10 @@ from typing import Any
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from sprout_ext.coord.leases import Admission, Lease, Leases
+from sprout_ext.coord.service import Service
+from sprout_ext.coord.store import Store
 from sprout_ext.core.schema import ensure_ledger
-from sprout_ext.leases import Admission, Lease, Leases
-from sprout_ext.service import Service
-from sprout_ext.store import Store
 
 Units = dict[str, int]
 

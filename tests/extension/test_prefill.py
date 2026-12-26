@@ -7,12 +7,12 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from sprout_ext.client import RootOptions, submit
-from sprout_ext.ledger import Denied, FundedLeases
-from sprout_ext.meter import Meter
-from sprout_ext.policy import Insertion, register_load
-from sprout_ext.sampling import Sampling
-from sprout_ext.service import Principal
+from sprout_ext.coord.client import RootOptions, submit
+from sprout_ext.coord.ledger import Denied, FundedLeases
+from sprout_ext.coord.service import Principal
+from sprout_ext.rl.meter import Meter
+from sprout_ext.rl.policy import Insertion, register_load
+from sprout_ext.rl.sampling import Sampling
 from tests.extension.test_policy import another, rollout
 from tests.extension.test_submission import worker_host as worker_host
 from tests.extension.test_submission import worker_study as worker_study

@@ -27,8 +27,9 @@ Strict import boundaries (enforced by `gate/checks/arch_guards.py` and `tests/re
 - `src/sprout_sandbox/` imports no other SPROUT package.
 - `src/sprout/` layers only import layers below them (`_run`, `gateway`, `harbor`, `api`, `sprout`, `cli`) and never import `sprout_ext` or `psycopg`.
 - `src/sprout_ext/` never imports `sprout.cli`.
-- Within `src/sprout_ext/`, only `client.py` and `meter.py` may import HTTP client libraries (`httpx`, `urllib.request`, `requests`, `aiohttp`, `http.client`), preventing workers or schedulers from bypassing metered/authorized network paths.
-- Within `src/sprout_ext/`, host-local helpers (`cache.py`, `capacity.py`, `inputs.py`, `reclaim.py`, `__main__.py`) never execute SQL statements directly.
+- Within `src/sprout_ext/`, modules are grouped into four domain subpackages (`core/`, `coord/`, `host/`, `rl/`).
+- Within `src/sprout_ext/`, only `coord/client.py` and `rl/meter.py` may import HTTP client libraries (`httpx`, `urllib.request`, `requests`, `aiohttp`, `http.client`), preventing workers or schedulers from bypassing metered/authorized network paths.
+- Within `src/sprout_ext/`, host-local helpers (`host/cache.py`, `host/capacity.py`, `host/inputs.py`, `host/parent_inspect.py`, `host/reclaim.py`, `__main__.py`) never execute SQL statements directly.
 
 ## 3. Enforceable Invariants
 
@@ -39,7 +40,7 @@ Strict import boundaries (enforced by `gate/checks/arch_guards.py` and `tests/re
 | Extension never imports `sprout.cli` or private `_` Core symbols | `gate/checks/arch_guards.py` (`ext_no_cli_imports`, `ext_no_core_private_imports`) |
 | `src/sprout_ext/` internal imports form a strict DAG (zero cycles) | `gate/checks/arch_guards.py` (`no_ext_import_cycles`) |
 | All `src/sprout_ext/` PostgreSQL DDL lives only in `src/sprout_ext/core/schema.py` | `gate/checks/arch_guards.py` (`single_schema_owner`) |
-| Extension HTTP calls stay in `client.py` / `meter.py` | `gate/checks/arch_guards.py` (`ext_network_boundary`) |
+| Extension HTTP calls stay in `coord/client.py` / `rl/meter.py` | `gate/checks/arch_guards.py` (`ext_network_boundary`) |
 | Host-local helpers do not execute SQL | `gate/checks/arch_guards.py` (`ext_host_helpers_no_sql`) |
 | No bare `except:` or silent `except Exception: pass` | `gate/checks/arch_guards.py` (`no_bare_except`, `no_silent_broad_except`) |
 | No hardcoded provider keys, non-loopback prod URLs, or `/home/<user>` paths | `gate/checks/arch_guards.py`, `gate/checks/no_host_paths.py`, `tests/repo/test_hygiene.py` |

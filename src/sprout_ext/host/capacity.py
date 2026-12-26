@@ -18,11 +18,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from sprout_ext.cache import Cache, Image, Observation, _lock
+from sprout_ext.coord.leases import Admission
+from sprout_ext.coord.service import Session
 from sprout_ext.core.contracts import Task
-from sprout_ext.inputs import Bundle
-from sprout_ext.leases import Admission
-from sprout_ext.service import Session
+from sprout_ext.host.cache import Cache, Image, Observation, _lock
+from sprout_ext.host.inputs import Bundle
 from sprout_sandbox.btrfs_store import config_path
 
 

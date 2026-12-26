@@ -11,10 +11,10 @@ from typing import Any, Protocol
 from harbor.publisher.packager import Packager
 from psycopg import Connection
 
+from sprout_ext.coord.service import Service
+from sprout_ext.coord.store import Store
 from sprout_ext.core.schema import ensure_submissions
-from sprout_ext.inputs import Bundle
-from sprout_ext.service import Service
-from sprout_ext.store import Store
+from sprout_ext.host.inputs import Bundle
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ class Evidence:
 
 
 class LiveRunner(Protocol):
-    """Protocol implemented by sprout_ext.runtime.Live so worker.py avoids circular imports."""
+    """Protocol implemented by sprout_ext.host.runtime.Live so worker.py avoids circular imports."""
 
     def requested(self, db: Connection, task: Task) -> bool: ...
 

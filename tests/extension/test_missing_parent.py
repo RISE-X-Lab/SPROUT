@@ -15,11 +15,11 @@ from uuid import uuid4
 import pytest
 
 from sprout._run.journal import JournalWriter
-from sprout_ext.client import submit
-from sprout_ext.history import History, Stream, Uploader, initialize_history
-from sprout_ext.parents import Rejected, install
-from sprout_ext.service import Forbidden, Unauthorized
-from sprout_ext.worker import Result, _digest
+from sprout_ext.coord.client import submit
+from sprout_ext.coord.service import Forbidden, Unauthorized
+from sprout_ext.host.parents import Rejected, install
+from sprout_ext.host.worker import Result, _digest
+from sprout_ext.rl.history import History, Stream, Uploader, initialize_history
 from sprout_sandbox.btrfs_store import config_path
 from tests.extension.test_history import raw
 from tests.extension.test_recovery import WAIT
@@ -425,8 +425,8 @@ def test_cleanup_failure(lost, item, phase):
 def test_loss_restart(lost, cluster):
     from contextlib import closing
 
-    from sprout_ext.service import Service
-    from sprout_ext.store import Store
+    from sprout_ext.coord.service import Service
+    from sprout_ext.coord.store import Store
 
     c = lost
     confirm(c)

@@ -20,7 +20,7 @@ from wsgiref.types import StartResponse, WSGIEnvironment
 
 from psycopg import Connection, OperationalError
 
-from sprout_ext.store import Store
+from sprout_ext.coord.store import Store
 
 Role = Literal["reader", "submitter", "worker"]
 

@@ -21,14 +21,14 @@ from uuid import uuid4
 
 import pytest
 
-from sprout_ext.cache import Cache, CacheError, Image
-from sprout_ext.capacity import Capacity, Growth, Paused, Space, measure_linux
-from sprout_ext.client import reopen, submit
-from sprout_ext.inputs import pack_task
-from sprout_ext.reclaim import reclaim
-from sprout_ext.service import Principal, Service, Unauthorized
-from sprout_ext.store import Store
-from sprout_ext.worker import Worker, initialize_worker, read_results
+from sprout_ext.coord.client import reopen, submit
+from sprout_ext.coord.service import Principal, Service, Unauthorized
+from sprout_ext.coord.store import Store
+from sprout_ext.host.cache import Cache, CacheError, Image
+from sprout_ext.host.capacity import Capacity, Growth, Paused, Space, measure_linux
+from sprout_ext.host.inputs import pack_task
+from sprout_ext.host.reclaim import reclaim
+from sprout_ext.host.worker import Worker, initialize_worker, read_results
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_pool import PodmanPool
 from tests.harbor.model import last_reply, terminal_reply
@@ -517,10 +517,10 @@ class Gate:
     def __init__(self, host, case):
         from decimal import Decimal
 
-        from sprout_ext import parents
-        from sprout_ext.client import read_input
-        from sprout_ext.history import History, initialize_history
-        from sprout_ext.ledger import Ledger
+        from sprout_ext.coord.client import read_input
+        from sprout_ext.coord.ledger import Ledger
+        from sprout_ext.host import parents
+        from sprout_ext.rl.history import History, initialize_history
 
         self.case = case
         self.h = host
@@ -579,8 +579,8 @@ class Gate:
         return stamp - right, stamp - left
 
     def drop_acknowledgments(self):
-        from sprout_ext.leases import HEARTBEAT_SECONDS, ISOLATION_SECONDS, LEASE_SECONDS, LeaseLost
-        from sprout_ext.worker import Evidence, Isolation, stage
+        from sprout_ext.coord.leases import HEARTBEAT_SECONDS, ISOLATION_SECONDS, LEASE_SECONDS, LeaseLost
+        from sprout_ext.host.worker import Evidence, Isolation, stage
 
         self.input = stage(self.h.root / "inputs", self.bundle, self.bundle.digest)
         ready = self.h.warm()
@@ -699,7 +699,7 @@ sys.exit(int(state.strip()!="false"))
         """Use loopback for both the trial gateway and the scripted provider. No external fallback."""
         import httpx
 
-        from sprout_ext.meter import Meter
+        from sprout_ext.rl.meter import Meter
 
         with chat_server(replies) as upstream:
 
@@ -783,8 +783,8 @@ sys.exit(int(state.strip()!="false"))
 
         import httpx
 
-        from sprout_ext.ledger import Receipt
-        from sprout_ext.worker import Evidence
+        from sprout_ext.coord.ledger import Receipt
+        from sprout_ext.host.worker import Evidence
 
         def send(grant, *costs):
             replies = []
@@ -856,7 +856,7 @@ sys.exit(int(state.strip()!="false"))
         )
 
     def baseline(self):
-        from sprout_ext.worker import stage
+        from sprout_ext.host.worker import stage
 
         self.h.warm()
         self.input = stage(self.h.root / "inputs", self.bundle, self.bundle.digest)
@@ -868,8 +868,8 @@ sys.exit(int(state.strip()!="false"))
     async def trial(self, target=None, baseline=None, *, grant=None, handback=False):
         import sprout
         from sprout._run.export import export_records
-        from sprout_ext.history import Parent, Uploader
-        from sprout_ext.worker import Evidence
+        from sprout_ext.host.worker import Evidence
+        from sprout_ext.rl.history import Parent, Uploader
 
         task = self.task
         if target and not grant:
@@ -924,8 +924,8 @@ sys.exit(int(state.strip()!="false"))
             assert [(row["step"], row["http_status"]) for row in records[:2]] == [(1, 503), (1, 200)]
         if self.case == "external":
             from sprout._run.events import GATEWAY_RAW
-            from sprout_ext.history import RecordID
-            from sprout_ext.sampling import bind_call
+            from sprout_ext.rl.history import RecordID
+            from sprout_ext.rl.sampling import bind_call
 
             events = self.central.read(self.read, stream).events
             with self.db.transaction() as db:
@@ -1024,7 +1024,7 @@ sys.exit(int(state.strip()!="false"))
         )
 
     def replay(self, child):
-        from sprout_ext.history import Chunk
+        from sprout_ext.rl.history import Chunk
 
         s, path, _ = child
         data = (path / "agent" / "trajectory.jsonl").read_bytes().splitlines(keepends=True)[1]
@@ -1045,7 +1045,7 @@ sys.exit(int(state.strip()!="false"))
             hidden.rename(source)
 
     def withhold(self, child, part):
-        from sprout_ext.history import Withheld
+        from sprout_ext.rl.history import Withheld
 
         stream = child[0]
         view = self.central.read(self.read, stream)
@@ -1065,8 +1065,8 @@ sys.exit(int(state.strip()!="false"))
         assert view == self.central.read(self.read, stream)
 
     def remove_snapshot(self, branch):
-        from sprout_ext.parents import Rejected
-        from sprout_ext.service import Forbidden
+        from sprout_ext.coord.service import Forbidden
+        from sprout_ext.host.parents import Rejected
 
         self.alternate = asyncio.run(self.parents.record(self.token, self.task, 2, self.local))
 
@@ -1124,7 +1124,7 @@ sys.exit(int(state.strip()!="false"))
         assert self.book.balance().pending == 0
 
     def reject_mismatches(self, branch):
-        from sprout_ext.parents import Rejected
+        from sprout_ext.host.parents import Rejected
 
         p = self.parents.describe(self.read, branch).parent
         trial = self.local.root / p.trial
@@ -1169,9 +1169,9 @@ sys.exit(int(state.strip()!="false"))
 
     def connect(self):
         """The worker-facing service adapter has its own disposable PostgreSQL socket path and pool."""
-        from sprout_ext.history import History
-        from sprout_ext.ledger import Ledger
-        from sprout_ext.worker import Recovery
+        from sprout_ext.coord.ledger import Ledger
+        from sprout_ext.host.worker import Recovery
+        from sprout_ext.rl.history import History
 
         self.link.symlink_to(self.h.directory / self.link.name)
         self.worker_db = Store(self.link.parent)
@@ -1199,7 +1199,7 @@ sys.exit(int(state.strip()!="false"))
             psycopg.connect(host=str(self.link.parent), dbname="sprout", user="sprout", connect_timeout=2)
 
     def disconnect(self, branch, baseline):
-        from sprout_ext.leases import LEASE_SECONDS
+        from sprout_ext.coord.leases import LEASE_SECONDS
 
         before = self.balance()
         saved = self.token

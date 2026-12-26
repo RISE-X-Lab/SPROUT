@@ -26,8 +26,19 @@ from uuid import uuid4
 from psycopg import Connection, OperationalError
 
 import sprout
-from sprout_ext.cache import Cache, required_images
-from sprout_ext.capacity import Reservation
+from sprout_ext.coord.leases import (
+    HEARTBEAT_SECONDS,
+    Admission,
+    Grant,
+    Lease,
+    LeaseLost,
+    Leases,
+    Watchdog,
+    install,
+)
+from sprout_ext.coord.ledger import FundedLeases
+from sprout_ext.coord.service import Forbidden, Principal, Service, Session
+from sprout_ext.coord.store import Store
 from sprout_ext.core.contracts import Evidence as Evidence
 from sprout_ext.core.contracts import (
     LiveRunner,
@@ -41,15 +52,13 @@ from sprout_ext.core.contracts import sha256_digest as _digest
 from sprout_ext.core.contracts import verify_execution_tree as _verify
 from sprout_ext.core.recovery import Recovery as Recovery
 from sprout_ext.core.schema import ensure_results
-from sprout_ext.inputs import Bundle, stage_task
-from sprout_ext.leases import HEARTBEAT_SECONDS, Admission, Grant, Lease, LeaseLost, Leases, Watchdog, install
-from sprout_ext.ledger import FundedLeases
-from sprout_ext.service import Forbidden, Principal, Service, Session
-from sprout_ext.store import Store
+from sprout_ext.host.cache import Cache, required_images
+from sprout_ext.host.capacity import Reservation
+from sprout_ext.host.inputs import Bundle, stage_task
 
 if TYPE_CHECKING:
     from sprout.gateway.routing import ModelRoute
-    from sprout_ext.history import Parent
+    from sprout_ext.rl.history import Parent
 
 
 def stage(directory: Path, bundle: Bundle, digest: str) -> Path:
@@ -417,7 +426,7 @@ class Isolation:
         with remote:
             fd = remote.fileno()
             self._process = subprocess.Popen(
-                [sys.executable, "-c", f"from sprout_ext.worker import _supervise; _supervise({fd})"],
+                [sys.executable, "-c", f"from sprout_ext.host.worker import _supervise; _supervise({fd})"],
                 pass_fds=(fd,),
                 start_new_session=True,
                 stdin=subprocess.DEVNULL,

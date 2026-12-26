@@ -10,12 +10,12 @@ from hashlib import sha256
 
 import pytest
 
-from sprout_ext.history import Conflict, Parent, RecordID
-from sprout_ext.leases import hold_expired
-from sprout_ext.ledger import Receipt
-from sprout_ext.service import Forbidden, Principal, Service
-from sprout_ext.store import Store
-from sprout_ext.worker import Result, WorkerLeases
+from sprout_ext.coord.leases import hold_expired
+from sprout_ext.coord.ledger import Receipt
+from sprout_ext.coord.service import Forbidden, Principal, Service
+from sprout_ext.coord.store import Store
+from sprout_ext.host.worker import Result, WorkerLeases
+from sprout_ext.rl.history import Conflict, Parent, RecordID
 from tests.extension import test_d7_consumer as d7
 from tests.extension.test_accounting import units
 from tests.extension.test_d7_consumer import sink as sink
@@ -25,7 +25,7 @@ from tests.extension.test_history import VALUE
 
 @pytest.fixture
 def lab(store, tmp_path):
-    from sprout_ext import sampling
+    from sprout_ext.rl import sampling
 
     exp = Experiment(store, tmp_path)
     sampling.initialize_sampling(store)
@@ -37,14 +37,14 @@ def lab(store, tmp_path):
 
 
 def request(lab, task=None, scope=None):
-    from sprout_ext.sampling import request_result
+    from sprout_ext.rl.sampling import request_result
 
     with lab.store.transaction() as db:
         request_result(db, scope or lab.scope, task or lab.task)
 
 
 def bind(lab, stream, seq=1, call="a"):
-    from sprout_ext.sampling import bind_call
+    from sprout_ext.rl.sampling import bind_call
 
     with lab.store.transaction() as db:
         bind_call(db, RecordID(stream, seq), call)
@@ -89,7 +89,7 @@ def test_replay(lab, sink, cluster):
     cluster.stop()
     cluster.start()
     with closing(Store(sink)) as reopened:
-        from sprout_ext.sampling import Sampling
+        from sprout_ext.rl.sampling import Sampling
 
         lab.store = reopened
         lab.feed = Sampling(Service(reopened, lab.lab.study.keys), lab.scope)
@@ -229,7 +229,7 @@ def test_fenced(lab, monkeypatch):
     loser = lab.publish(lab.first)
     charge(lab, lab.first.lease)
     bind(lab, loser)
-    monkeypatch.setattr("sprout_ext.leases._now", lambda db: lab.first.expires_at)
+    monkeypatch.setattr("sprout_ext.coord.leases._now", lambda db: lab.first.expires_at)
     with lab.store.transaction() as db:
         assert hold_expired(db, "study", lab.task)
     new = lab.retry()
@@ -258,7 +258,7 @@ def test_concurrent(lab):
 
 
 def test_scope(lab):
-    from sprout_ext.sampling import Sampling
+    from sprout_ext.rl.sampling import Sampling
 
     finish(lab)
     request(lab)
@@ -319,7 +319,7 @@ def test_binding(lab):
 
 
 def test_pending_winner(lab, cluster):
-    from sprout_ext.sampling import Sampling
+    from sprout_ext.rl.sampling import Sampling
 
     request(lab)
     stream = lab.publish(lab.first)
@@ -352,8 +352,8 @@ def batch(owner, digest, parent=None):
 
 
 def boundary(service, exp, writer, reader, owners):
-    from sprout_ext.client import StrategyApp
-    from sprout_ext.service import Strategy
+    from sprout_ext.coord.client import StrategyApp
+    from sprout_ext.coord.service import Strategy
 
     secrets_by_search = {owner: secrets.token_urlsafe(32) for owner in owners}
     grants = {secret: Strategy(owner, reader) for owner, secret in secrets_by_search.items()}
@@ -364,8 +364,8 @@ def boundary(service, exp, writer, reader, owners):
 def outside(store, tmp_path):
     import httpx
 
-    from sprout_ext.client import Client
-    from sprout_ext.sampling import initialize_sampling
+    from sprout_ext.coord.client import Client
+    from sprout_ext.rl.sampling import initialize_sampling
     from tests.extension.test_search import Tree
 
     t = Tree(store, tmp_path)
@@ -390,7 +390,7 @@ def counts(db):
 def test_external_atomic(outside):
     import httpx
 
-    from sprout_ext.client import SubmissionConflict
+    from sprout_ext.coord.client import SubmissionConflict
 
     t = outside
     api = t.clients[t.a]
@@ -435,7 +435,7 @@ def test_external_scope(outside):
             ).status_code
             == 404
         )
-    from sprout_ext.service import Unauthorized
+    from sprout_ext.coord.service import Unauthorized
 
     with pytest.raises(Unauthorized):
         t.lab.api.export(t.keys[t.a], other)
@@ -454,7 +454,7 @@ def test_external_delivery(outside, sink):
 
     from sprout._run.events import RUN_FINISHED
     from sprout._run.journal import JournalWriter
-    from sprout_ext import worker
+    from sprout_ext.host import worker
     from tests.extension.test_history import raw
 
     t = outside
@@ -509,7 +509,7 @@ def consumer(pipe, endpoint, cert, secret, sink):
 
     import httpx
 
-    from sprout_ext.client import Client
+    from sprout_ext.coord.client import Client
     from tests.extension.d7_consumer import accept, operate
 
     with httpx.Client(
@@ -589,8 +589,9 @@ def external_run(g, sink, tmp):
     from contextlib import contextmanager
     from threading import Thread
 
-    from sprout_ext import sampling, worker
-    from sprout_ext.search import Searches, initialize_searches
+    from sprout_ext.host import worker
+    from sprout_ext.rl import sampling
+    from sprout_ext.rl.search import Searches, initialize_searches
 
     initialize_searches(g.db)
     sampling.initialize_sampling(g.db)

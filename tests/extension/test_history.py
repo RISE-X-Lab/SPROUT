@@ -12,7 +12,9 @@ import pytest
 from sprout._run.events import CHECKPOINT_CAPTURED, FORK_ORIGIN, GATEWAY_RAW, RUN_FINISHED
 from sprout._run.export import EXPORT_KEYS, export_records
 from sprout._run.journal import JournalWriter, encode_json
-from sprout_ext.history import (
+from sprout_ext.coord.service import Forbidden, Service
+from sprout_ext.coord.store import Store
+from sprout_ext.rl.history import (
     Chunk,
     Conflict,
     History,
@@ -22,8 +24,6 @@ from sprout_ext.history import (
     Withheld,
     initialize_history,
 )
-from sprout_ext.service import Forbidden, Service
-from sprout_ext.store import Store
 from tests.extension.test_claims import Study
 
 VALUE = Decimal("0.12345678901234567890123456789")
@@ -307,7 +307,7 @@ def test_changed_prefix(lab):
 
 
 def test_incremental_io(lab, monkeypatch):
-    from sprout_ext import history
+    from sprout_ext.rl import history
 
     stream = lab.start("follow")
     sender = lab.sender(stream)

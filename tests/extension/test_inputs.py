@@ -11,7 +11,7 @@ import pytest
 from harbor.publisher.packager import Packager
 
 from sprout.harbor.overlay import overlay_for
-from sprout_ext.inputs import Base, _pin_tree, pack_task, stage_task
+from sprout_ext.host.inputs import Base, _pin_tree, pack_task, stage_task
 
 IMAGE = "python:3.11-slim"
 PIN = "docker.io/library/python@sha256:" + "a" * 64

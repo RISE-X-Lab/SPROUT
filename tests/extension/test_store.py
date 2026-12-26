@@ -9,7 +9,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from sprout_ext.store import Store
+from sprout_ext.coord.store import Store
 
 
 def test_independent_connections_and_disconnect(store, socket_dir):
@@ -86,7 +86,7 @@ def test_process_exit_preserves_only_committed_data(socket_dir: Path):
     writer = """
 import os, sys
 from pathlib import Path
-from sprout_ext.store import Store
+from sprout_ext.coord.store import Store
 
 owner = Store(Path(sys.argv[1]))
 with owner.transaction() as db:

@@ -15,15 +15,15 @@ from wsgiref.types import StartResponse, WSGIEnvironment
 import httpx
 from psycopg import Connection, OperationalError
 
+from sprout_ext.coord.service import Forbidden, Service, Strategy, StrategyAccess, Unauthorized
 from sprout_ext.core.contracts import Task as Task
 from sprout_ext.core.contracts import initialize_submissions as initialize_submissions
 from sprout_ext.core.contracts import read_input as read_input
 from sprout_ext.core.schema import ensure_strategy_requests
-from sprout_ext.inputs import Bundle, stage_task
-from sprout_ext.service import Forbidden, Service, Strategy, StrategyAccess, Unauthorized
+from sprout_ext.host.inputs import Bundle, stage_task
 
 if TYPE_CHECKING:
-    from sprout_ext.sampling import Request
+    from sprout_ext.rl.sampling import Request
 
 
 @dataclass(frozen=True)
@@ -260,7 +260,7 @@ class StrategyApp(SubmissionApp):
     """Mount separately. Never delegate unknown routes to the coordinator."""
 
     def __init__(self, service: Service, experiment: str, writer: str, grants: dict[str, Strategy]):
-        from sprout_ext.search import Searches
+        from sprout_ext.rl.search import Searches
 
         super().__init__(service)
         self.searches = Searches(service, experiment)
@@ -282,7 +282,7 @@ class StrategyApp(SubmissionApp):
         return self._respond(environ, start_response)
 
     def _action(self, path: str, token: str, body: dict[str, Any]) -> tuple[HTTPStatus, object]:
-        from sprout_ext.sampling import Request, Sampling
+        from sprout_ext.rl.sampling import Request, Sampling
 
         search = _field(body, "search")
         grant = self.access.resolve(token, search)
@@ -309,7 +309,7 @@ class StrategyApp(SubmissionApp):
             return HTTPStatus.OK, inbox.issues(reader)
         if action == "ack":
             if set(body) == {"key", "search", "delivery", "decision"}:
-                from sprout_ext.history import Conflict
+                from sprout_ext.rl.history import Conflict
 
                 try:
                     return HTTPStatus.OK, inbox.receipt(reader, _field(body, "delivery"), body["decision"])
@@ -333,8 +333,8 @@ class StrategyApp(SubmissionApp):
         return HTTPStatus.OK, inbox.poll(reader, cursor=cursor, result_id=body.get("result"))
 
     def _batch(self, scope: Request, body: dict[str, Any], reader: str) -> list[str]:
-        from sprout_ext.sampling import request_result
-        from sprout_ext.search import Fork
+        from sprout_ext.rl.sampling import request_result
+        from sprout_ext.rl.search import Fork
 
         spec = json.dumps(body, sort_keys=True, allow_nan=False)
         with self.service.authorized(self.writer, role="submitter", experiment=scope.experiment) as (
@@ -359,7 +359,7 @@ class StrategyApp(SubmissionApp):
             if row[1]:
                 return list(row[1])
             tasks = body.get("tasks")
-            from sprout_ext.policy import Policy
+            from sprout_ext.rl.policy import Policy
 
             policy = None
             if body.get("outputs") == ["trajectory", "policy"]:

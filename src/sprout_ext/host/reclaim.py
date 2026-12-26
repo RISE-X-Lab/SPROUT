@@ -8,8 +8,16 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from sprout_ext.cache import Cache, CacheError, Image, Observation, _finish, _lock, _verify_image
-from sprout_ext.capacity import Capacity, Growth, _file_identity, _identity, _inventory, _Shortage, _try_lock
+from sprout_ext.host.cache import Cache, CacheError, Image, Observation, _finish, _lock, _verify_image
+from sprout_ext.host.capacity import (
+    Capacity,
+    Growth,
+    _file_identity,
+    _identity,
+    _inventory,
+    _Shortage,
+    _try_lock,
+)
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_cli import PodmanError
 from sprout_sandbox.podman_images import read_config

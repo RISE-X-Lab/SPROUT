@@ -11,11 +11,11 @@ from threading import Barrier, Event
 import psycopg
 import pytest
 
-from sprout_ext.client import initialize_submissions, read_input, reopen, submit
-from sprout_ext.inputs import pack_task
-from sprout_ext.leases import LeaseLost, Leases, Watchdog, hold_expired, install
-from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
-from sprout_ext.store import Store
+from sprout_ext.coord.client import initialize_submissions, read_input, reopen, submit
+from sprout_ext.coord.leases import LeaseLost, Leases, Watchdog, hold_expired, install
+from sprout_ext.coord.service import Forbidden, Principal, Service, Unauthorized
+from sprout_ext.coord.store import Store
+from sprout_ext.host.inputs import pack_task
 
 SOURCE = Path(__file__).parents[1] / "fixtures/harbor/shell-task"
 
@@ -322,7 +322,7 @@ def test_watchdog_failure(study, monkeypatch):
     def fail(timer):
         raise RuntimeError("no timer")
 
-    monkeypatch.setattr("sprout_ext.leases.Timer.start", fail)
+    monkeypatch.setattr("sprout_ext.coord.leases.Timer.start", fail)
     sent = time.monotonic()
     renewed = study.leases.renew(study.tokens["A"], grant.lease, 1)
     assert not watch.acknowledge(renewed, sent)

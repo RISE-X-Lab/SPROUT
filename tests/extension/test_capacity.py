@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from sprout_ext.cache import CacheError, Image
-from sprout_ext.capacity import Capacity, Growth, Paused, Space, Volume
+from sprout_ext.host.cache import CacheError, Image
+from sprout_ext.host.capacity import Capacity, Growth, Paused, Space, Volume
 from tests.extension import test_cache as fixtures
 
 cache = fixtures.cache
@@ -167,7 +167,7 @@ def test_m1h_unallocated(cache, tmp_path):
 
 
 def test_linux_probe(tmp_path):
-    from sprout_ext.capacity import measure_linux
+    from sprout_ext.host.capacity import measure_linux
 
     def sample(rows, spare=0, missing=0, multiple="no"):
         output = (
@@ -422,7 +422,7 @@ def test_postgres_capacity(store, cache, tmp_path, root_task, fault):
 
 
 def test_lru(graph, tmp_path):
-    from sprout_ext.reclaim import reclaim
+    from sprout_ext.host.reclaim import reclaim
 
     store = graph.pool.store
     protected = [
@@ -485,7 +485,7 @@ def test_lru(graph, tmp_path):
 
 @pytest.mark.parametrize("fault", ["identity", "alias", "unverified", "unknown", "pinned"])
 def test_no_reclaim(graph, tmp_path, fault):
-    from sprout_ext.reclaim import reclaim
+    from sprout_ext.host.reclaim import reclaim
 
     async def scenario():
         warm = capacity(graph, roomy)
@@ -535,7 +535,7 @@ def _pin_process(root, ready, stop):
 
 
 def test_cross_process_pin(graph, tmp_path):
-    from sprout_ext.reclaim import reclaim
+    from sprout_ext.host.reclaim import reclaim
 
     ctx = multiprocessing.get_context("spawn")
     ready, stop = ctx.Event(), ctx.Event()
@@ -604,8 +604,8 @@ def test_extract_cancellation(graph, tmp_path):
     "mode", ["both", "store", "graph", "failure", "partial", "identity", "owner", "reference", "pin"]
 )
 def test_two_volumes(graph, tmp_path, mode):
-    from sprout_ext.capacity import _inventory
-    from sprout_ext.reclaim import reclaim
+    from sprout_ext.host.capacity import _inventory
+    from sprout_ext.host.reclaim import reclaim
 
     store = graph.pool.store
     base = store.bases / ("a" * 64)
@@ -710,8 +710,8 @@ def test_two_volumes(graph, tmp_path, mode):
 def test_writable_failure(graph, tmp_path, fault):
     import fcntl
 
-    from sprout_ext.capacity import _inventory
-    from sprout_ext.reclaim import reclaim
+    from sprout_ext.host.capacity import _inventory
+    from sprout_ext.host.reclaim import reclaim
     from sprout_sandbox.podman_cli import PodmanError
 
     store = graph.pool.store

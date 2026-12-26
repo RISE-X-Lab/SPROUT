@@ -4,7 +4,7 @@ Status: Accepted · Date: 2026-12-26
 
 ## Decision
 
-`src/sprout_ext` supports asynchronous RL trajectory collection (`policy.py`, `sampling.py`, `search.py`, `trainer.py`) with strict data-contract guarantees:
+`src/sprout_ext` supports asynchronous RL trajectory collection (`rl/policy.py`, `rl/sampling.py`, `rl/search.py`, `rl/trainer.py`) with strict data-contract guarantees:
 
 1. **Token-level provenance**: forwarding injects `logprobs` and `return_token_ids` when enabled and binds every generated token to the serving engine's verified policy version and training step.
 2. **Immutable deliveries & insertions**: inserted assistant/user messages retain `inserted` status; prefill rescoring is metered, frozen per call, and never mutates previously delivered training records.

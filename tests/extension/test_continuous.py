@@ -7,8 +7,8 @@ from threading import Barrier
 import psycopg
 import pytest
 
-from sprout_ext.service import Principal, Service
-from sprout_ext.store import Store
+from sprout_ext.coord.service import Principal, Service
+from sprout_ext.coord.store import Store
 
 EXPERIMENT = "pg1"
 SUBMITTER = Principal("sampler", "submitter", EXPERIMENT)
