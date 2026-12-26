@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <b>Snapshot and resume for Harbor coding-agent trials.</b><br>
-  Save progress at every step on Podman and btrfs. Resume or branch from any step instead of starting over.
+  <b>Snapshot, resume, and scale Harbor coding-agent rollouts.</b><br>
+  Save progress at every step on Podman and btrfs. Resume or branch from any step, or scale across hosts with PostgreSQL-backed coordination and async RL sampling.
 </p>
 
 <p align="center">
@@ -23,40 +23,36 @@
   <a href="https://github.com/harbor-framework/harbor"><img src="https://img.shields.io/badge/runner-Harbor-4BB85E.svg?style=flat-square&amp;labelColor=1F4A33" alt="Runner: Harbor"></a>
 </p>
 
-Sprout lets a Harbor coding agent return to any step of a trial and continue from there, instead of
-starting over. At each model reply, Sprout captures a read-only btrfs snapshot of the sandbox disk
-together with the agent's saved conversation, and records each step in `agent/trajectory.jsonl`.
-The `refactor` branch holds this minimal Harbor core; the legacy worker, Run Store, evaluation,
-search, review, and RL driver packages remain on `main`.
+SPROUT is structured in two clean layers under `src/`:
+
+- **Core (`src/sprout` + `src/sprout_sandbox`)**: Pure-Python Harbor plugin and CLI that captures a read-only btrfs snapshot and agent conversation at every model reply, letting you resume, branch, inject messages, and export raw trajectories on a single host with zero extra database dependencies.
+- **Optional Extension (`src/sprout_ext`)**: PostgreSQL-backed multi-host experiment coordination, fenced leases, budget metering, disk capacity management, and async RL trajectory sampling (`pip install -e '.[ext]'`).
 
 ## Quick start
 
-You need a Linux host with Python 3.12+, rootless Podman, and a btrfs store mounted with
-`user_subvol_rm_allowed`. No Go toolchain or source checkout is needed to install or run Sprout.
+You need a Linux host with Python 3.12+, rootless Podman, and a btrfs store mounted with `user_subvol_rm_allowed`. No Go toolchain is needed.
 
-### 1. Install Sprout and set up the host
+### 1. Install SPROUT and set up the host
 
-Install the pure-Python wheel (includes `harbor==0.22.0` and the `sprout` command) into a virtual
-environment:
+Install from a built wheel (Core only):
 
 ```bash
 pip install /path/to/sprout-0.2.0-py3-none-any.whl
 sprout doctor
 ```
 
-From a source checkout, `ops/setup_podman.sh` installs rootless Podman 6 under
-`~/.local/opt/podman`, creates a btrfs store at `~/sprout-btrfs`, and builds `.venv` (skipping any
-step that is already done; `sudo` is used only for host packages, the btrfs store, and cgroup/user
-id settings):
+Or from a source checkout (`ops/setup_podman.sh` installs rootless Podman, creates a btrfs store at `~/sprout-btrfs`, and sets up `.venv`):
 
 ```bash
 git clone https://github.com/RISE-X-Lab/SPROUT.git sprout && cd sprout
 ops/setup_podman.sh
 source .venv/bin/activate
+# Add the optional multi-host extension dependencies when using sprout_ext:
+pip install -e '.[ext]'
 sprout doctor
 ```
 
-### 2. Run, inspect, resume, and clean up trials
+### 2. Run, inspect, resume, and clean up trials (Core)
 
 ```bash
 export LLM_BASE_URL=https://provider.example/v1 LLM_API_KEY=<key>
@@ -74,7 +70,7 @@ sprout snapshots <trial directory>
 sprout resume <trial directory> --step 2
 sprout resume <trial directory> --step 2 --message-file <message.json> --no-snapshots
 
-# Export raw model requests and responses (always joining the parent chain) as JSONL
+# Export raw model requests and responses (joining the parent chain) as JSONL
 sprout export <trial directory> -o out.jsonl
 
 # Clean up snapshots (dry run by default; --yes deletes) and dead-process sandboxes
@@ -82,27 +78,26 @@ sprout sweep <trial directory> --yes
 sprout reap --dry-run
 ```
 
-`--message-file` takes one UTF-8 JSON Chat Completions message object: `"role": "user"` delivers
-`"content"` verbatim after step `k` (or wakes an ended final step), and `"role": "assistant"`
-inserts one reply locally through the gateway with zero upstream calls.
+`--message-file` takes one UTF-8 JSON Chat Completions message object: `"role": "user"` delivers `"content"` verbatim after step `k` (or wakes an ended final step), and `"role": "assistant"` inserts one reply locally through the gateway with zero upstream calls.
 
-External Python packages can also call the top-level `async` API directly (`import sprout`: `run`,
-`list_snapshots`, `resume`, `export`, `sweep`). See [Harbor plugin](docs/HARBOR_PLUGIN.md) for full CLI
-options, snapshot switch details, `--message-file` examples, raw trajectory export, the Python API,
-admission limits, and validation tests.
+External Python packages can also call the top-level `async` API directly (`import sprout`: `run`, `list_snapshots`, `resume`, `export`, `sweep`).
 
-## Learn more
+## Documentation & Governance
 
 | Guide | What it covers |
 | --- | --- |
-| [Harbor plugin](docs/HARBOR_PLUGIN.md) | Harbor trials on a Sprout Podman + btrfs sandbox: per-step snapshots, resuming from any step, and validation |
-| [Gate](gate/README.md) | The checks that every commit must pass |
-| [Decisions](docs/decisions/README.md) | The architecture decisions that one revert cannot undo |
+| [Harbor plugin](docs/HARBOR_PLUGIN.md) | Core CLI, per-step snapshots, `--message-file`, raw export, Python async API, and live validation |
+| [Multi-host extension](docs/EXTENSION.md) | `src/sprout_ext` multi-host coordination, PostgreSQL leases/metering, and async RL sampling |
+| [Architecture](docs/ARCHITECTURE.md) | Product boundaries, enforceable invariants, package layering, and PR risk tiers |
+| [Rule index](docs/RULE_INDEX.md) | Path-to-rule lookup (`python3 gate/rules.py for <paths>`) used by contributors and agents |
+| [Decisions](docs/decisions/README.md) | Active architecture decisions (ADRs) |
+| [Gate](gate/README.md) | Static architecture, test hygiene, layout, lint, and type gates run by `./gate/run.sh` |
+| [Agent guide](AGENTS.md) | Contributor & coding-agent workflow, commands, and non-negotiable redlines |
+| [Review guide](REVIEW.md) | Code & repro review rubric: what to focus on and what CI already enforces |
 
-## Acknowledgments
+## Acknowledgements
 
-Sprout integrates with [Harbor](https://github.com/harbor-framework/harbor) 0.22 and runs sandboxes
-on stock rootless [podman](https://podman.io) over [btrfs](https://btrfs.readthedocs.io) snapshots.
+SPROUT integrates with [Harbor](https://github.com/harbor-framework/harbor) 0.22 and runs sandboxes on stock rootless [Podman](https://podman.io) over [btrfs](https://btrfs.readthedocs.io) snapshots.
 
 ## Citation
 
@@ -120,5 +115,4 @@ on stock rootless [podman](https://podman.io) over [btrfs](https://btrfs.readthe
 
 ## License
 
-[Apache License 2.0](LICENSE), for everything in this repository. [NOTICE](NOTICE) holds the
-copyright notice.
+[Apache License 2.0](LICENSE), for everything in this repository. [NOTICE](NOTICE) holds the copyright notice.

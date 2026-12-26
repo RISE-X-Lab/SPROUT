@@ -19,8 +19,13 @@ from tests.support.paths import REPO
 
 DOCUMENTS = [
     "README.md",
+    "AGENTS.md",
+    "REVIEW.md",
     "gate/README.md",
     "docs/HARBOR_PLUGIN.md",
+    "docs/EXTENSION.md",
+    "docs/ARCHITECTURE.md",
+    "docs/RULE_INDEX.md",
 ]
 #: The target of a Markdown link or image, or of an HTML src, srcset or href.
 LINK = re.compile(r"\]\(([^)\s]+)\)|(?:src|srcset|href)=\"([^\"]+)\"")

@@ -4,7 +4,6 @@
 - An image outside docs/figures/ fails, and docs/figures/ holds only images.
 - Each other file under docs/ is markdown that README.md links to. An ADR in docs/decisions/
   is the exception: the index docs/decisions/README.md links to it instead.
-- Evidence captures under docs/evidence/ are exempt from layout and README-link checks.
 - README.md or a markdown file under docs/ names each image in docs/figures/.
 
 Exit codes: 0 ok, 1 a rule broken.
@@ -20,12 +19,11 @@ from pathlib import Path, PurePosixPath
 REPO = Path(__file__).resolve().parents[2]
 FIGURES = PurePosixPath("docs/figures")
 DECISIONS = PurePosixPath("docs/decisions")
-EVIDENCE = PurePosixPath("docs/evidence")
 IMAGES = {".png", ".svg", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff"}
 
 
 def referenced(target: PurePosixPath, documents: list[PurePosixPath]) -> bool:
-    """Whether a document in ``documents`` names ``target``, by its repository path or its relative path."""
+    """Whether a document in ``documents`` names ``target``, by repo path or relative path."""
     for doc in documents:
         text = (REPO / doc).read_text(encoding="utf-8")
         if str(target) in text or os.path.relpath(target, doc.parent) in text:
@@ -47,8 +45,6 @@ def main() -> int:
     readme = [PurePosixPath("README.md")]
     problems = []
     for path in tracked:
-        if path.is_relative_to(EVIDENCE):
-            continue
         image = path.suffix.lower() in IMAGES
         in_figures = path.parent == FIGURES
         if image and not in_figures:

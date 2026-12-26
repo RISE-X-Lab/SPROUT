@@ -8,7 +8,7 @@ from tests.extension.engine_probe import compare
 
 @pytest.fixture
 def capture():
-    path = Path(__file__).parents[2] / "docs/evidence/0021-async-rl-sampling/P4/synthetic.json"
+    path = Path(__file__).parents[1] / "fixtures/engine_probe_synthetic.json"
     return json.loads(path.read_text())
 
 

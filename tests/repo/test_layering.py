@@ -20,7 +20,7 @@ from tests.support.paths import REPO
 
 SRC = REPO / "src"
 #: The top-level packages of this repository other than ``sprout``.
-OTHER_PACKAGES = ("sprout_sandbox", "ops", "tests")
+OTHER_PACKAGES = ("sprout_sandbox", "sprout_ext", "ops", "tests")
 #: Packages moved out of ``refactor`` (ADR-0012 C2): preserved on ``main``, absent and unimported here.
 REMOVED_PACKAGES = ("worker", "runstore", "services", "search", "eval", "rl_driver")
 #: Each package, and the packages of this repository that it may import besides itself.
@@ -32,6 +32,7 @@ LAYERS = {
     "api": {"sprout_sandbox", "_run", "gateway", "harbor"},
     "sprout": {"api"},
     "cli": {"sprout", "_run"},
+    "sprout_ext": {"sprout_sandbox", "_run", "gateway", "harbor", "api", "sprout"},
 }
 
 

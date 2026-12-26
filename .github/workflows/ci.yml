@@ -4,7 +4,15 @@ on:
   push:
     branches: [main, dev, refactor, "feat/**"]
   pull_request:
-    branches: [main, dev, refactor]
+    branches: [main, dev, refactor, "feat/**"]
+  merge_group:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions:
+  contents: read
 
 jobs:
   python:
@@ -16,13 +24,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The package with Harbor and development tools. No model or dataset client is needed to test.
-      - run: pip install -e ".[harbor,dev]"
+      - name: Install Core, Extension, and Dev tools
+        run: pip install -e ".[harbor,ext,dev]"
 
       - name: Set up Extension PostgreSQL tests
-        if: hashFiles('sprout_ext/store.py') != ''
+        if: hashFiles('src/sprout_ext/store.py') != ''
         run: |
-          python3 -m pip install -r sprout_ext/requirements.txt
           for pg_bin in /usr/lib/postgresql/*/bin; do
             if [[ -x "$pg_bin/initdb" && -x "$pg_bin/pg_ctl" ]]; then
               "$pg_bin/initdb" --version
@@ -35,7 +42,6 @@ jobs:
           echo "::error::PostgreSQL server tools not found"
           exit 1
 
-      # The pre-commit gates (gate/README.md), here too because a hook can be skipped.
       - name: Gates
         run: ./gate/run.sh
 

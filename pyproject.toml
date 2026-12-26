@@ -20,17 +20,16 @@ sprout = "sprout.cli:main"
 [project.optional-dependencies]
 # Kept for compatibility with `pip install -e '.[harbor]'`; harbor==0.22.0 is a base dependency.
 harbor = []
+ext = ["psycopg[binary]>=3.2,<4", "psycopg-pool>=3.2,<4"]
 dev = ["pytest>=8", "ruff", "mypy", "pyyaml>=6", "types-PyYAML", "hatchling"]
 # Regenerating the logo (ops/figures/gen_logo.py).
 docs = ["fonttools>=4", "uharfbuzz>=0.39"]
 
 [project.urls]
-Homepage = "https://github.com/dreamyang-liu/sprout"
+Homepage = "https://github.com/RISE-X-Lab/SPROUT"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sprout", "src/sprout_sandbox"]
-# Make python -m sprout_ext available in an editable installation without changing the core wheel.
-dev-mode-dirs = ["src", "."]
+packages = ["src/sprout", "src/sprout_sandbox", "src/sprout_ext"]
 
 # Lint and format for every Python file (gate/checks/lint.py runs both).
 [tool.ruff]
@@ -47,7 +46,7 @@ ignore = ["UP031"]
 [tool.mypy]
 explicit_package_bases = true
 mypy_path = "src"
-files = ["src/sprout", "src/sprout_sandbox", "sprout_ext"]
+files = ["src/sprout", "src/sprout_sandbox", "src/sprout_ext"]
 strict = true
 warn_unreachable = true
 
@@ -57,7 +56,7 @@ module = ["harbor.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "."]
+pythonpath = ["src"]
 testpaths = ["tests"]
 markers = [
     "slow: needs live infrastructure (podman with a btrfs store at SPROUT_PODMAN_STORE, or PyPI for live Harbor/wheel tests). Such tests skip themselves when it is absent; `-m \"not slow\"` excludes them outright.",
