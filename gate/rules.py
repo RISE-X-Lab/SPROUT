@@ -76,6 +76,8 @@ def match_paths(paths: list[str], entries: list[RuleEntry]) -> dict[str, object]
         if entry.checks not in checks:
             checks.append(entry.checks)
         matched_rules.append({**asdict(entry), "matched_paths": hits})
+    if "touches:docs-only" in risk_tiers and len(risk_tiers) > 1:
+        risk_tiers = [t for t in risk_tiers if t != "touches:docs-only"]
     return {
         "paths": paths,
         "risk_tiers": risk_tiers,

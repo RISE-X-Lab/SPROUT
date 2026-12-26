@@ -363,19 +363,25 @@ def test_dev_docs_contract_and_rules_lookup(tmp_path):
     assert "broken link target GONE.md" in err
     assert "missing heading '## Risk'" in err
 
-    out = subprocess.run(
-        [
-            sys.executable,
-            str(REPO / "gate/rules.py"),
-            "for",
-            "src/sprout/gateway/server.py",
-            ".github/workflows/ci.yml",
-            "--json",
-        ],
-        cwd=REPO,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    assert '"touches:security-billing"' in out
-    assert '"touches:gate"' in out
+    import json
+
+    parsed = json.loads(
+        subprocess.run(
+            [
+                sys.executable,
+                str(REPO / "gate/rules.py"),
+                "for",
+                "src/sprout/gateway/server.py",
+                ".github/workflows/ci.yml",
+                "docs/ARCHITECTURE.md",
+                "--json",
+            ],
+            cwd=REPO,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    assert "touches:security-billing" in parsed["risk_tiers"]
+    assert "touches:gate" in parsed["risk_tiers"]
+    assert "touches:docs-only" not in parsed["risk_tiers"]
