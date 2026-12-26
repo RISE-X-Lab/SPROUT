@@ -27,17 +27,17 @@ import pytest
 from sprout._run.events import CHECKPOINT_CAPTURED, FORK_ORIGIN, GATEWAY_RAW, RUN_FINISHED
 from sprout._run.export import export_records, parse_json_number
 from sprout._run.journal import JournalWriter, encode_json
-from sprout_ext.client import RootOptions, StrategyApp, submit
-from sprout_ext.history import History, Parent, RecordID, Uploader, initialize_history
-from sprout_ext.inputs import pack_task
-from sprout_ext.ledger import Ledger, Receipt
-from sprout_ext.meter import Meter, UpstreamError
-from sprout_ext.policy import Insertion, Policy, register_load, summary
-from sprout_ext.sampling import Request, bind_call, initialize_sampling, request_result
-from sprout_ext.search import Searches, initialize_searches
-from sprout_ext.service import Principal, Service, Strategy
-from sprout_ext.trainer import decide
-from sprout_ext.worker import Evidence, initialize_worker
+from sprout_ext.coord.client import RootOptions, StrategyApp, submit
+from sprout_ext.coord.ledger import Ledger, Receipt
+from sprout_ext.coord.service import Principal, Service, Strategy
+from sprout_ext.host.inputs import pack_task
+from sprout_ext.host.worker import Evidence, initialize_worker
+from sprout_ext.rl.history import History, Parent, RecordID, Uploader, initialize_history
+from sprout_ext.rl.meter import Meter, UpstreamError
+from sprout_ext.rl.policy import Insertion, Policy, register_load, summary
+from sprout_ext.rl.sampling import Request, bind_call, initialize_sampling, request_result
+from sprout_ext.rl.search import Searches, initialize_searches
+from sprout_ext.rl.trainer import decide
 from tests.extension.test_sampling import strategy_server
 
 MODEL = "Qwen/Qwen3.5-9B"

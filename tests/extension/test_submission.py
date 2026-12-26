@@ -15,7 +15,7 @@ from threading import Barrier
 import httpx
 import pytest
 
-from sprout_ext.client import (
+from sprout_ext.coord.client import (
     Client,
     RootOptions,
     SubmissionApp,
@@ -25,9 +25,9 @@ from sprout_ext.client import (
     reopen,
     submit,
 )
-from sprout_ext.inputs import Bundle, pack_task, stage_task
-from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
-from sprout_ext.store import Store
+from sprout_ext.coord.service import Forbidden, Principal, Service, Unauthorized
+from sprout_ext.coord.store import Store
+from sprout_ext.host.inputs import Bundle, pack_task, stage_task
 
 SOURCE = Path(__file__).parents[1] / "fixtures/harbor/shell-task"
 WRITER = Principal("author", "submitter", "study")
@@ -207,7 +207,7 @@ def test_http_permissions_integrity_and_conflict(accounts):
 def test_size_limits_before_publication(accounts, monkeypatch):
     service, tokens = accounts
     bundle = pack()
-    monkeypatch.setattr("sprout_ext.client._MAX_BODY", 128)
+    monkeypatch.setattr("sprout_ext.coord.client._MAX_BODY", 128)
     with pytest.raises(ValueError, match="expanded input"):
         submit(service, tokens[WRITER], "study", "k", bundle)
     transport = httpx.WSGITransport(app=SubmissionApp(service))
@@ -375,7 +375,7 @@ if __name__ == "__main__":
 
 # M1g uses the same committed requests as M1c. Each case has a fresh private store.
 def test_m1g_stage_and_recheck(tmp_path):
-    from sprout_ext.worker import NotReady, stage
+    from sprout_ext.host.worker import NotReady, stage
 
     bundle = pack()
     target = stage(tmp_path, bundle, bundle.digest)
@@ -392,7 +392,7 @@ def test_m1g_stage_and_recheck(tmp_path):
 
 def test_m1g_harbor_hash_before_publish(tmp_path, monkeypatch):
     from sprout_ext.core import contracts
-    from sprout_ext.worker import NotReady, stage
+    from sprout_ext.host.worker import NotReady, stage
 
     bundle = pack()
     monkeypatch.setattr(
@@ -409,7 +409,7 @@ def worker_host(tmp_path, fake_podman, fake_btrfs_store, monkeypatch):
     """Supply the account, pinned inspect record and read-only flag absent from the core fakes."""
     import os
 
-    from sprout_ext.cache import Cache
+    from sprout_ext.host.cache import Cache
     from sprout_sandbox.podman_pool import PodmanPool
     from tests.extension.test_cache import ID, PIN
 
@@ -447,7 +447,7 @@ exec "{shutil.which("btrfs")}" "$@"
 
 class WorkerStudy:
     def __init__(self, store, host, root, keys=None):
-        from sprout_ext.worker import initialize_worker
+        from sprout_ext.host.worker import initialize_worker
 
         initialize_worker(store)
         self.keys = keys or {
@@ -468,7 +468,7 @@ class WorkerStudy:
         import asyncio
         from contextlib import asynccontextmanager
 
-        from sprout_ext.worker import Worker
+        from sprout_ext.host.worker import Worker
         from tests.extension.test_capacity import PLAN, Meter, Volume, capacity
 
         identity = Principal(name, "worker", "study")
@@ -506,7 +506,7 @@ class WorkerStudy:
         return [t.state for t in reopen(self.service, self.reader, "study")]
 
     def results(self):
-        from sprout_ext.worker import read_results
+        from sprout_ext.host.worker import read_results
 
         return read_results(self.service, self.reader, "study")
 
@@ -519,7 +519,7 @@ def worker_study(store, worker_host, tmp_path):
 def test_m1g_preparation_denied(worker_study):
     import asyncio
 
-    from sprout_ext.cache import CacheError
+    from sprout_ext.host.cache import CacheError
 
     s = worker_study
     s.submit()
@@ -582,7 +582,7 @@ def _run_child(socket_dir, root, keys):
     import asyncio
     import os
 
-    from sprout_ext.cache import Cache
+    from sprout_ext.host.cache import Cache
     from sprout_sandbox.podman_pool import PodmanPool
     from tests.harbor.model import last_reply
     from tests.support.http import chat_server
@@ -631,7 +631,7 @@ def test_m1g_scripted_root(worker_study, store, cluster):
     try:
         service = Service(fresh, {READER: s.keys[READER]})
         reader = service.login(s.keys[READER])[1]
-        from sprout_ext.worker import read_results
+        from sprout_ext.host.worker import read_results
 
         [state] = reopen(service, reader, "study")
         [result] = read_results(service, reader, "study")
@@ -648,7 +648,7 @@ def test_m1g_scripted_root(worker_study, store, cluster):
 def test_m1g_corrupt_transport(worker_study, store):
     import asyncio
 
-    from sprout_ext.worker import NotReady
+    from sprout_ext.host.worker import NotReady
 
     s = worker_study
     task = s.submit()
@@ -676,7 +676,7 @@ def test_m1g_no_grant(worker_study):
 def test_m1g_revoked_before_start(worker_study, monkeypatch):
     import asyncio
 
-    from sprout_ext.leases import Leases
+    from sprout_ext.coord.leases import Leases
 
     s = worker_study
     s.submit()
@@ -704,7 +704,7 @@ def test_m1g_revoked_before_start(worker_study, monkeypatch):
 def test_m1g_disabled_dispatch(worker_study):
     import asyncio
 
-    from sprout_ext.worker import NotReady
+    from sprout_ext.host.worker import NotReady
 
     s = worker_study
     for key, fields in (
@@ -773,7 +773,7 @@ def test_m1g_execution_failure(worker_study, monkeypatch):
     assert s.results() == [failed] and s.states() == ["finished"]
     assert asyncio.run(worker.run_once()) is None
     with pytest.raises(Forbidden):
-        from sprout_ext.worker import read_results
+        from sprout_ext.host.worker import read_results
 
         read_results(s.service, worker._token, "study")
     print("sealed=finished outcome=RuntimeError rewards=absent retries=0 worker_read=denied")
@@ -783,7 +783,7 @@ def test_m1g_unsealed_result(worker_study, monkeypatch):
     import asyncio
 
     import sprout
-    from sprout_ext.leases import LeaseLost, Leases
+    from sprout_ext.coord.leases import LeaseLost, Leases
 
     s = worker_study
     s.submit()
@@ -817,7 +817,7 @@ def test_m1g_lost_heartbeat(worker_study, store, monkeypatch):
             s.events.append("stopped")
 
     monkeypatch.setattr("sprout.run", run)
-    monkeypatch.setattr("sprout_ext.worker.HEARTBEAT_SECONDS", 0.5)
+    monkeypatch.setattr("sprout_ext.host.worker.HEARTBEAT_SECONDS", 0.5)
 
     async def drive():
         with pytest.raises(Unauthorized):
@@ -857,8 +857,8 @@ def test_m1h_reservation(worker_study, monkeypatch, fault):
     import asyncio
     from types import SimpleNamespace
 
-    from sprout_ext.cache import Cache
-    from sprout_ext.capacity import Paused, Volume
+    from sprout_ext.host.cache import Cache
+    from sprout_ext.host.capacity import Paused, Volume
     from tests.extension.test_capacity import Meter
 
     s = worker_study

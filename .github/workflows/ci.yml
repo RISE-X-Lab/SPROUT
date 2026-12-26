@@ -28,7 +28,7 @@ jobs:
         run: pip install -e ".[harbor,ext,dev]"
 
       - name: Set up Extension PostgreSQL tests
-        if: hashFiles('src/sprout_ext/store.py') != ''
+        if: hashFiles('src/sprout_ext/coord/store.py') != ''
         run: |
           for pg_bin in /usr/lib/postgresql/*/bin; do
             if [[ -x "$pg_bin/initdb" && -x "$pg_bin/pg_ctl" ]]; then

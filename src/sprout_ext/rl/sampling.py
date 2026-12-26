@@ -17,13 +17,13 @@ from psycopg.types.json import Jsonb
 from sprout._run.events import GATEWAY_RAW
 from sprout._run.journal import encode_json
 from sprout.api.types import TrialRun
+from sprout_ext.coord.service import Forbidden, Service
+from sprout_ext.coord.store import Store
 from sprout_ext.core.contracts import Result
 from sprout_ext.core.schema import ensure_sampling
-from sprout_ext.history import Conflict, History, RecordID, Sample, Stream, Withheld, _view
-from sprout_ext.policy import Policy, Row, evidence
-from sprout_ext.service import Forbidden, Service
-from sprout_ext.store import Store
-from sprout_ext.trainer import validate
+from sprout_ext.rl.history import Conflict, History, RecordID, Sample, Stream, Withheld, _view
+from sprout_ext.rl.policy import Policy, Row, evidence
+from sprout_ext.rl.trainer import validate
 
 
 @dataclass(frozen=True)
@@ -184,7 +184,7 @@ class Sampling:
             try:
                 outcome = _outcome(task, attempt, digest, data)
                 if self.scoped:
-                    from sprout_ext.search import Searches
+                    from sprout_ext.rl.search import Searches
 
                     sample = Searches(self.service, self.scope.experiment).sample(
                         token, self.scope.search, attempt

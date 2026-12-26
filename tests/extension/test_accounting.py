@@ -8,11 +8,11 @@ from threading import Barrier
 
 import pytest
 
-from sprout_ext.client import initialize_submissions, submit
-from sprout_ext.inputs import pack_task
-from sprout_ext.leases import LeaseLost, hold_expired, install
-from sprout_ext.ledger import Denied, FundedLeases, Ledger, Receipt
-from sprout_ext.service import Principal, Service
+from sprout_ext.coord.client import initialize_submissions, submit
+from sprout_ext.coord.leases import LeaseLost, hold_expired, install
+from sprout_ext.coord.ledger import Denied, FundedLeases, Ledger, Receipt
+from sprout_ext.coord.service import Principal, Service
+from sprout_ext.host.inputs import pack_task
 
 RATES = {"input": D("0.01"), "output": D("0.02"), "cache": D("0.005"), "reasoning": D("0.03")}
 
@@ -434,7 +434,7 @@ def test_interleaved_dispute(s, kind, versioned):
 def test_restart_dispute(s, socket_dir, cluster):
     from contextlib import closing
 
-    from sprout_ext.store import Store
+    from sprout_ext.coord.store import Store
 
     lease, key, chosen, late = _dispute(s)
     assert s.book.reconcile(*key, chosen)
@@ -469,7 +469,7 @@ def test_hold_guard(s):
 def test_versioned_acknowledgement(s, socket_dir, cluster):
     from contextlib import closing
 
-    from sprout_ext.store import Store
+    from sprout_ext.coord.store import Store
 
     lease, key, chosen, late = _dispute(s)
     revision = s.book.entries(lease.attempt)[0].revision
@@ -534,7 +534,7 @@ class Script:
     def __init__(self, study):
         import httpx
 
-        from sprout_ext.meter import Meter
+        from sprout_ext.rl.meter import Meter
 
         self.s = study
         self.lease = study.claim()
@@ -1034,7 +1034,7 @@ def test_meter_handoff_lock(meter, monkeypatch, event):
 
     import httpx
 
-    from sprout_ext.meter import _Handoff
+    from sprout_ext.rl.meter import _Handoff
 
     boundary, accept, provider, reply = (Event() for _ in range(4))
     original = _Handoff.handle_request

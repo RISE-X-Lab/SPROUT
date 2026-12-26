@@ -7,10 +7,10 @@ from hashlib import sha256
 
 from psycopg.types.json import Jsonb
 
+from sprout_ext.coord.store import Store
 from sprout_ext.core.schema import ensure_trainer
-from sprout_ext.history import Conflict
-from sprout_ext.policy import Row
-from sprout_ext.store import Store
+from sprout_ext.rl.history import Conflict
+from sprout_ext.rl.policy import Row
 
 
 def decide(

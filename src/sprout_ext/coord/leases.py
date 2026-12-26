@@ -14,9 +14,9 @@ from threading import Lock, Timer
 
 from psycopg import Connection
 
+from sprout_ext.coord.service import Service, Session
 from sprout_ext.core.contracts import Task
 from sprout_ext.core.schema import ensure_leases
-from sprout_ext.service import Service, Session
 
 LEASE_SECONDS = 600
 HEARTBEAT_SECONDS = 30

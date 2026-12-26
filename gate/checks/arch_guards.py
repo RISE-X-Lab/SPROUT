@@ -4,7 +4,7 @@
 Strict rules fail on any violation:
 - core_no_ext_imports, core_no_psycopg, sandbox_no_sprout_imports, ext_no_cli_imports
 - ext_no_core_private_imports: src/sprout_ext never imports _private symbols from Core.
-- ext_network_boundary: HTTP clients in src/sprout_ext stay in client.py / meter.py.
+- ext_network_boundary: HTTP clients in src/sprout_ext stay in coord/client.py or rl/meter.py.
 - ext_host_helpers_no_sql: host helpers in src/sprout_ext never execute SQL.
 - single_schema_owner: SQL DDL in src/sprout_ext lives only in src/sprout_ext/core/schema.py.
 - no_ext_import_cycles: src/sprout_ext internal import graph must be a DAG.
@@ -28,14 +28,15 @@ from pathlib import Path, PurePosixPath
 REPO = Path(__file__).resolve().parents[2]
 BASELINE_PATH = REPO / "gate" / "baselines" / "arch_guards.json"
 HTTP_CLIENT_MODULES = {"httpx", "requests", "aiohttp", "http.client", "urllib.request"}
-EXT_HTTP_ALLOWLIST = {"src/sprout_ext/client.py", "src/sprout_ext/meter.py"}
+EXT_HTTP_ALLOWLIST = {"src/sprout_ext/coord/client.py", "src/sprout_ext/rl/meter.py"}
 EXT_SCHEMA_OWNER = "src/sprout_ext/core/schema.py"
 EXT_HOST_HELPERS = {
     "src/sprout_ext/__main__.py",
-    "src/sprout_ext/cache.py",
-    "src/sprout_ext/capacity.py",
-    "src/sprout_ext/inputs.py",
-    "src/sprout_ext/reclaim.py",
+    "src/sprout_ext/host/cache.py",
+    "src/sprout_ext/host/capacity.py",
+    "src/sprout_ext/host/inputs.py",
+    "src/sprout_ext/host/parent_inspect.py",
+    "src/sprout_ext/host/reclaim.py",
 }
 DDL_RE = re.compile(
     r"\b(?:CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX"
@@ -139,7 +140,7 @@ def check_python_file(
             if top in HTTP_CLIENT_MODULES or mod in HTTP_CLIENT_MODULES:
                 findings.append(
                     f"{rel}:{lineno}: [ext_network_boundary] "
-                    f"HTTP client {mod} allowed only in client.py/meter.py"
+                    f"HTTP client {mod} allowed only in coord/client.py or rl/meter.py"
                 )
 
     for node in ast.walk(tree):

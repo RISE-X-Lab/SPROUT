@@ -13,9 +13,7 @@ import pytest
 
 from sprout._run.events import RUN_FINISHED
 from sprout._run.journal import JournalWriter
-from sprout_ext import worker
-from sprout_ext.history import Withheld
-from sprout_ext.leases import (
+from sprout_ext.coord.leases import (
     HEARTBEAT_SECONDS,
     ISOLATION_SECONDS,
     LEASE_SECONDS,
@@ -24,7 +22,9 @@ from sprout_ext.leases import (
     LeaseLost,
     hold_expired,
 )
-from sprout_ext.ledger import Ledger, Receipt
+from sprout_ext.coord.ledger import Ledger, Receipt
+from sprout_ext.host import worker
+from sprout_ext.rl.history import Withheld
 from tests.extension.test_accounting import RATES, Script, Study, units
 from tests.extension.test_history import Lab, raw
 
@@ -77,7 +77,7 @@ def exp(store, tmp_path):
 
 
 def test_lost_reply(exp, monkeypatch):
-    import sprout_ext.leases as authority
+    import sprout_ext.coord.leases as authority
 
     first = exp.first
     old = first.lease
@@ -302,7 +302,7 @@ def test_timeout(tmp_path):
 
 
 def test_worker_exit(tmp_path):
-    code = """from sprout_ext.worker import Isolation, Grant, Lease, Path, time
+    code = """from sprout_ext.host.worker import Isolation, Grant, Lease, Path, time
 import os,sys,json
 run=Isolation(Grant(Lease('study','task',1,'attempt','token'),0,600),time.monotonic(),
               Path(sys.argv[1]),json.loads(sys.argv[2]),json.loads(sys.argv[3]))

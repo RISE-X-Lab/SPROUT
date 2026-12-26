@@ -58,11 +58,11 @@ The CI workflow `.github/workflows/ci.yml` runs `./gate/run.sh` on:
 
 Legacy counts that should only decrease over time are recorded in JSON baselines:
 
-- `gate/baselines/src_layout.json` — per-directory file-count ceiling (e.g., `src/sprout_ext`).
 - `gate/baselines/test_hygiene.json` — per-file `real_waits` and `source_reads` ceilings.
 
-A PR that increases any ratcheted count fails CI. When you fix an existing site, lower its baseline
-entry in the same PR.
+Architecture guards (`arch_guards.py`) and source layout (`src_layout.py`) currently carry zero
+ratchet debt. A PR that increases any ratcheted count fails CI; when you fix an existing site,
+lower its baseline entry in the same PR.
 
 ## Add a gate
 

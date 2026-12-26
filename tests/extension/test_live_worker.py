@@ -14,12 +14,12 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from sprout_ext.client import RootOptions, submit
-from sprout_ext.history import initialize_history
-from sprout_ext.inputs import pack_task
-from sprout_ext.ledger import Ledger
-from sprout_ext.sampling import Request, Sampling, initialize_sampling, request_result
-from sprout_ext.search import Searches, initialize_searches
+from sprout_ext.coord.client import RootOptions, submit
+from sprout_ext.coord.ledger import Ledger
+from sprout_ext.host.inputs import pack_task
+from sprout_ext.rl.history import initialize_history
+from sprout_ext.rl.sampling import Request, Sampling, initialize_sampling, request_result
+from sprout_ext.rl.search import Searches, initialize_searches
 from tests.extension.test_submission import SOURCE, WRITER
 from tests.extension.test_submission import worker_host as worker_host
 from tests.extension.test_submission import worker_study as worker_study
@@ -66,7 +66,7 @@ def provider():
 
 @pytest.mark.parametrize("url", ["http://localhost:8000", "http://[::1]/v1", "http://127.0.0.1"])
 def test_loopback(url):
-    from sprout_ext.meter import upstream_url
+    from sprout_ext.rl.meter import upstream_url
 
     assert upstream_url(url, None).endswith("/v1/chat/completions")
 
@@ -83,7 +83,7 @@ def test_loopback(url):
     ],
 )
 def test_reject_upstream(url):
-    from sprout_ext.meter import upstream_url
+    from sprout_ext.rl.meter import upstream_url
 
     with pytest.raises(ValueError):
         upstream_url(url, None)
@@ -93,7 +93,7 @@ def test_reject_upstream(url):
 
 
 def setup_run(s, store, url, agent, flags, *, rate=Decimal(0), **options):
-    from sprout_ext.runtime import Live
+    from sprout_ext.host.runtime import Live
 
     bundle = pack_task(
         SOURCE,
@@ -217,7 +217,7 @@ def test_delivery(worker_study, store, monkeypatch, agent, flags, fields):
         assert choice["prompt_token_ids"] == [10] and choice["response_token_ids"] == [42]
         assert choice["logprobs"]["content"][0]["logprob"] == -0.125
         print(f"agent={agent} forwards=1 samples=1 token=42 logprob=-0.125")
-    from sprout_ext.runtime import cancel
+    from sprout_ext.host.runtime import cancel
 
     assert not cancel(r.s.service, r.write, "study", r.task.task_id)
     assert not list((r.worker._root / "pins").iterdir())
@@ -226,7 +226,7 @@ def test_delivery(worker_study, store, monkeypatch, agent, flags, fields):
 
 
 def test_cancel(worker_study, store, monkeypatch):
-    from sprout_ext.runtime import cancel
+    from sprout_ext.host.runtime import cancel
 
     async def exercise():
         started = asyncio.Event()
@@ -254,10 +254,10 @@ def test_cli():
 def test_fork(worker_study, store, monkeypatch):
     from dataclasses import replace
 
-    from sprout_ext.parents import Local, Parents, install
-    from sprout_ext.policy import Policy, register_load
-    from sprout_ext.search import Fork
-    from sprout_ext.worker import NotReady
+    from sprout_ext.host.parents import Local, Parents, install
+    from sprout_ext.host.worker import NotReady
+    from sprout_ext.rl.policy import Policy, register_load
+    from sprout_ext.rl.search import Fork
 
     s = worker_study
     events = []
@@ -301,7 +301,7 @@ def test_fork(worker_study, store, monkeypatch):
 
 
 def test_queued_cancel(worker_study, store):
-    from sprout_ext.runtime import cancel
+    from sprout_ext.host.runtime import cancel
 
     with provider() as (url, seen):
         r = setup_run(worker_study, store, url, "openhands", False)
@@ -360,9 +360,9 @@ def test_parallel_slots_share_session(worker_study, monkeypatch):
 
 @pytest.mark.parametrize("path", ["sweep", "reclaim", "settled", "late", "held"])
 def test_cancel_disconnected(worker_study, store, path):
-    from sprout_ext.leases import hold_expired
-    from sprout_ext.ledger import Receipt
-    from sprout_ext.runtime import cancel
+    from sprout_ext.coord.leases import hold_expired
+    from sprout_ext.coord.ledger import Receipt
+    from sprout_ext.host.runtime import cancel
 
     s = worker_study
     with provider() as (url, seen):
@@ -418,8 +418,8 @@ def test_cancel_disconnected(worker_study, store, path):
 def test_stop_token_round_trip(worker_study, store, monkeypatch, agent, explicit):
     from functools import partial
 
-    from sprout_ext import runtime
-    from sprout_ext.policy import Policy
+    from sprout_ext.host import runtime
+    from sprout_ext.rl.policy import Policy
     from tests.support.http import chat_completion
 
     seen = []

@@ -18,20 +18,18 @@ python3 -m sprout_ext --help
 
 ## Module Map
 
-| Area | Modules in `src/sprout_ext/` | Responsibility |
+| Subpackage | Modules in `src/sprout_ext/` | Responsibility |
 | --- | --- | --- |
-| **Core Schema & Contracts** | `core/schema.py`, `core/contracts.py`, `core/recovery.py` | Single PostgreSQL DDL owner, shared zero-cycle data models (`Task`, `Evidence`, `Result`), and funded lease recovery. |
-| **Store & Service** | `store.py`, `service.py`, `client.py` | PostgreSQL connection pool, coordinator auth service, submissions, and isolated strategy endpoint. |
-| **Worker & Leases** | `__main__.py`, `worker.py`, `runtime.py`, `leases.py`, `inputs.py` | Worker loop, attempt leasing, heartbeat/fencing, cancellation, and Harbor task input staging. |
-| **Host Storage & Cache** | `cache.py`, `capacity.py`, `reclaim.py` | Local image pull deduplication, btrfs space admission/pinning, and bounded cache reclamation. |
-| **History & Parents** | `history.py`, `parents.py` | Incremental trajectory upload, offline export, and parent-result proof for cross-host waiting/resume. |
-| **Metering & Policy** | `ledger.py`, `meter.py`, `policy.py` | Budget reservation, late-receipt reconciliation, loopback/upstream forwarding, token-ID/logprob capture, and rescoring. |
-| **Search & RL Sampling** | `search.py`, `sampling.py`, `trainer.py` | Per-search read isolation, frozen-baseline continuation, bounded-staleness filtering, and idempotent trainer delivery. |
+| **CLI Entrypoint** | `__main__.py` | `python3 -m sprout_ext` worker CLI entrypoint. |
+| **Core (`core/`)** | `core/schema.py`, `core/contracts.py`, `core/recovery.py` | Single PostgreSQL DDL owner, shared zero-cycle data models (`Task`, `Evidence`, `Result`), and funded lease recovery. |
+| **Coordination (`coord/`)** | `coord/store.py`, `coord/service.py`, `coord/leases.py`, `coord/ledger.py`, `coord/client.py` | PostgreSQL pool, coordinator auth service, fenced leases, budget ledger, and isolated strategy HTTP client. |
+| **Host Runtime (`host/`)** | `host/worker.py`, `host/runtime.py`, `host/inputs.py`, `host/cache.py`, `host/capacity.py`, `host/reclaim.py`, `host/parent_inspect.py`, `host/parents.py` | Worker loop, Harbor task input staging, image pull deduplication, btrfs space admission/reclamation, and parent snapshot proofs. |
+| **Async RL (`rl/`)** | `rl/history.py`, `rl/meter.py`, `rl/policy.py`, `rl/search.py`, `rl/sampling.py`, `rl/trainer.py` | Trajectory upload/export, metered forwarding with token IDs/logprobs, policy rescoring, per-search isolation, and idempotent trainer delivery. |
 
 ## Key Operational Guarantees
 
 - **Fenced execution**: every attempt is protected by a monotonic lease token; stale workers cannot overwrite newer state after timeout or cancellation.
-- **Budget safety**: upstream model calls and prefill rescoring flow through `meter.py` and `ledger.py`; cancelled runs stop forwarding and leave zero unsettled reservations.
+- **Budget safety**: upstream model calls and prefill rescoring flow through `rl/meter.py` and `coord/ledger.py`; cancelled runs stop forwarding and leave zero unsettled reservations.
 - **Immutable deliveries**: once a trajectory sample is delivered to a trainer consumer, rescoring or replay never mutates historical deliveries, and inserted messages remain marked `inserted`.
 - **Single-machine & multi-host parity**: all PostgreSQL tests run locally against a real temporary PostgreSQL cluster (`initdb` / `pg_ctl`), and live worker verification uses rootless Podman + btrfs.
 

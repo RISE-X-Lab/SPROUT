@@ -6,10 +6,10 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from sprout_ext.leases import LeaseLost
-from sprout_ext.ledger import Denied, FundedLeases, Ledger, Receipt
-from sprout_ext.meter import Meter, UpstreamError
-from sprout_ext.service import _digest
+from sprout_ext.coord.leases import LeaseLost
+from sprout_ext.coord.ledger import Denied, FundedLeases, Ledger, Receipt
+from sprout_ext.coord.service import _digest
+from sprout_ext.rl.meter import Meter, UpstreamError
 from tests.extension.test_accounting import Study
 
 

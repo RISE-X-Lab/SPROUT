@@ -15,11 +15,11 @@ from unittest.mock import patch
 import pytest
 
 from sprout.harbor.overlay import overlay_for
-from sprout_ext.cache import Cache, CacheError, Image, Observation, Poll, choose_worker, required_images
-from sprout_ext.client import initialize_submissions, reopen, submit
-from sprout_ext.inputs import pack_task, stage_task
-from sprout_ext.leases import LeaseLost, Leases, install
-from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
+from sprout_ext.coord.client import initialize_submissions, reopen, submit
+from sprout_ext.coord.leases import LeaseLost, Leases, install
+from sprout_ext.coord.service import Forbidden, Principal, Service, Unauthorized
+from sprout_ext.host.cache import Cache, CacheError, Image, Observation, Poll, choose_worker, required_images
+from sprout_ext.host.inputs import pack_task, stage_task
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_pool import PodmanPool
 

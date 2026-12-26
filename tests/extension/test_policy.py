@@ -11,8 +11,8 @@ from threading import Thread
 import httpx
 import pytest
 
-from sprout_ext.history import Conflict
-from sprout_ext.sampling import Request, Sampling, request_result
+from sprout_ext.rl.history import Conflict
+from sprout_ext.rl.sampling import Request, Sampling, request_result
 from tests.extension.test_live_worker import agent_fixture, setup_run
 from tests.extension.test_submission import worker_host as worker_host
 from tests.extension.test_submission import worker_study as worker_study
@@ -107,7 +107,7 @@ def engine(fault):
 
 
 def rollout(s, store, monkeypatch, fault=None):
-    from sprout_ext.policy import Insertion, Policy, register_load
+    from sprout_ext.rl.policy import Insertion, Policy, register_load
 
     agent_fixture(monkeypatch, "openhands", {"messages": [dict(role="user", content="A 字!")]}, [])
     with engine(fault) as (url, sent):
@@ -136,7 +136,7 @@ def rollout(s, store, monkeypatch, fault=None):
 
 
 def another(r, key, **kwargs):
-    from sprout_ext.policy import Policy
+    from sprout_ext.rl.policy import Policy
 
     scope = Request("study", "tree", "observer", key)
     with r.store.transaction() as db:
@@ -167,7 +167,7 @@ def test_stop_token_with_prefill(worker_study, store, monkeypatch):
 
 
 def test_loop(worker_study, store, monkeypatch):
-    from sprout_ext.trainer import Trainer
+    from sprout_ext.rl.trainer import Trainer
 
     r = rollout(worker_study, store, monkeypatch)
     token = r.s.reader
@@ -216,7 +216,7 @@ def test_loop(worker_study, store, monkeypatch):
 
 @pytest.mark.parametrize("fault", ["missing", "conflicting", "unregistered"])
 def test_unknown(worker_study, store, monkeypatch, fault):
-    from sprout_ext.trainer import Trainer
+    from sprout_ext.rl.trainer import Trainer
 
     r = rollout(worker_study, store, monkeypatch, fault)
     (item,) = r.feed.poll(r.s.reader)
@@ -262,8 +262,8 @@ def test_short(worker_study, store, monkeypatch):
 def test_external_receipt(worker_study, store, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
-    from sprout_ext.client import Client, SubmissionConflict
-    from sprout_ext.trainer import Trainer
+    from sprout_ext.coord.client import Client, SubmissionConflict
+    from sprout_ext.rl.trainer import Trainer
     from tests.extension.test_sampling import boundary
 
     r = rollout(worker_study, store, monkeypatch)
@@ -303,7 +303,7 @@ def test_external_receipt(worker_study, store, monkeypatch):
 
 
 def test_binding_conflict(worker_study, store, monkeypatch):
-    from sprout_ext.policy import register_load
+    from sprout_ext.rl.policy import register_load
 
     r = rollout(worker_study, store, monkeypatch)
     frozen = r.feed.poll(r.s.reader)
@@ -321,8 +321,8 @@ def test_binding_conflict(worker_study, store, monkeypatch):
 
 
 def test_selection():
-    from sprout_ext.policy import summary
-    from sprout_ext.trainer import decide
+    from sprout_ext.rl.policy import summary
+    from sprout_ext.rl.trainer import decide
 
     token = dict(model="m", sequence="seq", origin="generated", policy_step=100, reason=None, loss_mask=1)
     ignored = [dict(token, origin="inserted", policy_step=140), dict(token, loss_mask=0, policy_step=None)]
@@ -339,7 +339,7 @@ def test_selection():
 
 
 def test_evidence_faults():
-    from sprout_ext.policy import _probabilities, _versions
+    from sprout_ext.rl.policy import _probabilities, _versions
 
     assert _versions({}, 1) == [(None, "missing")]
     assert _versions({"weight_version": "x", "weight_versions": [dict(version="y", start=0, end=1)]}, 1) == [
@@ -359,9 +359,9 @@ def test_evidence_faults():
 def test_restart(worker_study, store, monkeypatch, cluster):
     from contextlib import closing
 
-    from sprout_ext.service import Service
-    from sprout_ext.store import Store
-    from sprout_ext.trainer import Trainer
+    from sprout_ext.coord.service import Service
+    from sprout_ext.coord.store import Store
+    from sprout_ext.rl.trainer import Trainer
 
     r = rollout(worker_study, store, monkeypatch)
     token = worker_study.reader
@@ -395,7 +395,7 @@ def test_restart(worker_study, store, monkeypatch, cluster):
 
 @pytest.mark.parametrize("fault", ["bad_plain", "reasoning", "bad_reasoning", "bad_answer"])
 def test_reasoning_bytes(worker_study, store, monkeypatch, fault):
-    from sprout_ext.trainer import Trainer
+    from sprout_ext.rl.trainer import Trainer
 
     r = rollout(worker_study, store, monkeypatch, fault)
     items = r.feed.poll(r.s.reader)
@@ -412,9 +412,9 @@ def test_reasoning_bytes(worker_study, store, monkeypatch, fault):
 def test_independent_consumers(worker_study, store, monkeypatch):
     import secrets
 
-    from sprout_ext.policy import Policy
-    from sprout_ext.service import Forbidden, Principal, Service
-    from sprout_ext.trainer import Trainer
+    from sprout_ext.coord.service import Forbidden, Principal, Service
+    from sprout_ext.rl.policy import Policy
+    from sprout_ext.rl.trainer import Trainer
 
     r = rollout(worker_study, store, monkeypatch)
     token = r.s.reader
@@ -449,7 +449,7 @@ def test_independent_consumers(worker_study, store, monkeypatch):
 
 
 def test_initial_revision_survives_late_registration(worker_study, store, monkeypatch):
-    from sprout_ext.policy import register_load
+    from sprout_ext.rl.policy import register_load
 
     r = rollout(worker_study, store, monkeypatch, "late_score")
     reader = r.s.reader
@@ -485,7 +485,7 @@ def test_masked_generation_preserves_positions(worker_study, store, monkeypatch)
 
 @pytest.mark.parametrize("fault", ["missing", "other_id", "length", "text", "stop_bytes", "prefix_bytes"])
 def test_trimmed_stop_requires_exact_evidence(fault):
-    from sprout_ext.policy import _probabilities
+    from sprout_ext.rl.policy import _probabilities
 
     stop = "<|im_end|>"
     rows = [dict(token=t, bytes=list(t.encode()), logprob=-0.25) for t in ["a", stop]]

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
-from sprout_ext.store import Store
+from sprout_ext.coord.store import Store
 
 
 class Cluster:

@@ -11,11 +11,11 @@ from typing import Any
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-import sprout_ext.leases as authority
+import sprout_ext.coord.leases as authority
+from sprout_ext.coord.leases import Admission, Grant, Lease, LeaseLost
+from sprout_ext.coord.ledger import Denied, FundedLeases, Ledger, Units
+from sprout_ext.coord.service import Service, Session
 from sprout_ext.core.contracts import Evidence, Result, Task, read_input, sha256_digest
-from sprout_ext.leases import Admission, Grant, Lease, LeaseLost
-from sprout_ext.ledger import Denied, FundedLeases, Ledger, Units
-from sprout_ext.service import Service, Session
 
 
 def _state(db: Connection, task: str, state: str) -> None:

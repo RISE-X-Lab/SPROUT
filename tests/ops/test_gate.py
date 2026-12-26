@@ -278,12 +278,12 @@ def test_arch_guards_blocks_layering_network_sql_except_and_ip_violations(tmp_pa
     bad_files = {
         "src/sprout/bad.py": "import sprout_ext\nimport psycopg\ntry:\n    x = 1\nexcept:\n    pass\n",
         "src/sprout_sandbox/bad.py": "import sprout\n",
-        "src/sprout_ext/worker.py": (
+        "src/sprout_ext/host/worker.py": (
             "import httpx\nimport sprout.cli\nfrom sprout._run.export import _parse_json_number\n"
-            "import sprout_ext.runtime\nSQL = 'CREATE TABLE bad (id INT)'\n"
+            "import sprout_ext.host.runtime\nSQL = 'CREATE TABLE bad (id INT)'\n"
         ),
-        "src/sprout_ext/runtime.py": "import sprout_ext.worker\n",
-        "src/sprout_ext/cache.py": "def f(cur):\n    cur.execute('SELECT 1')\n",
+        "src/sprout_ext/host/runtime.py": "import sprout_ext.host.worker\n",
+        "src/sprout_ext/host/cache.py": "def f(cur):\n    cur.execute('SELECT 1')\n",
         "src/sprout/silent.py": "try:\n    x = 1\nexcept Exception:\n    pass\n",
         "docs/leak.md": "host is 8.8.8.8\n",
     }
@@ -310,8 +310,8 @@ def test_arch_guards_blocks_layering_network_sql_except_and_ip_violations(tmp_pa
 def test_arch_guards_passes_clean_code_and_ratchet_baseline(tmp_path):
     clean = {
         "src/sprout/ok.py": "try:\n    x = 1\nexcept Exception:\n    pass\n",
-        "src/sprout_ext/client.py": "import httpx\n",
-        "src/sprout_ext/store.py": "def f(cur):\n    cur.execute('SELECT 1')\n",
+        "src/sprout_ext/coord/client.py": "import httpx\n",
+        "src/sprout_ext/coord/store.py": "def f(cur):\n    cur.execute('SELECT 1')\n",
         "docs/net.md": "loopback 127.0.0.1 and RFC5737 192.0.2.10\n",
         "gate/baselines/arch_guards.json": '{"no_silent_broad_except": {"src/sprout/ok.py": 1}}\n',
     }

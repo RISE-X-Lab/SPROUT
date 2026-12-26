@@ -4,7 +4,7 @@ import argparse
 import asyncio
 from importlib import import_module
 
-from sprout_ext.worker import Worker
+from sprout_ext.host.worker import Worker
 
 
 async def serve(worker: Worker, once: bool) -> None:

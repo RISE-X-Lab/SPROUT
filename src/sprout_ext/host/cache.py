@@ -17,10 +17,10 @@ from typing import Any, Literal, Protocol
 
 from psycopg import Connection
 
+from sprout_ext.coord.leases import Admission
+from sprout_ext.coord.service import Session
 from sprout_ext.core.contracts import Task
-from sprout_ext.inputs import Bundle
-from sprout_ext.leases import Admission
-from sprout_ext.service import Session
+from sprout_ext.host.inputs import Bundle
 from sprout_sandbox.btrfs_store import config_path
 from sprout_sandbox.podman_cli import PodmanError, run_command
 from sprout_sandbox.podman_images import CONFIG_KEYS, EXTRACTION_FORMAT, docker_reference

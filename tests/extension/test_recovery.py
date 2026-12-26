@@ -13,12 +13,12 @@ from uuid import uuid4
 import pytest
 
 from sprout._run.journal import JournalWriter
-from sprout_ext.client import submit
-from sprout_ext.inputs import pack_task
-from sprout_ext.leases import LEASE_SECONDS
-from sprout_ext.parents import Local, Parents, Rejected, install
-from sprout_ext.service import Forbidden, Principal, Service, Unauthorized
-from sprout_ext.worker import Result, WorkerLeases, _digest, initialize_worker, stage
+from sprout_ext.coord.client import submit
+from sprout_ext.coord.leases import LEASE_SECONDS
+from sprout_ext.coord.service import Forbidden, Principal, Service, Unauthorized
+from sprout_ext.host.inputs import pack_task
+from sprout_ext.host.parents import Local, Parents, Rejected, install
+from sprout_ext.host.worker import Result, WorkerLeases, _digest, initialize_worker, stage
 from sprout_sandbox.btrfs_store import config_path
 
 WAIT = "waiting_for_parent"
@@ -242,7 +242,7 @@ def test_race(case):
 
 
 def test_waiting_poll(case):
-    from sprout_ext.worker import Worker
+    from sprout_ext.host.worker import Worker
 
     c = case
     assert c.proof(c.token)
@@ -320,7 +320,7 @@ async def _use(parents, token, branch, version, local):
 def test_restart(case, socket_dir, mode):
     from contextlib import closing
 
-    from sprout_ext.store import Store
+    from sprout_ext.coord.store import Store
 
     c = case
     assert c.proof(c.token)

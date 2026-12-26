@@ -8,7 +8,7 @@ from contextlib import closing
 
 import pytest
 
-from sprout_ext.service import Principal, Service, Unauthorized
+from sprout_ext.coord.service import Principal, Service, Unauthorized
 
 
 def test_frozen_session_copy_and_prewrite_rollback(store, tmp_path):

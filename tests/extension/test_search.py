@@ -7,11 +7,12 @@ import pytest
 
 from sprout._run.events import CHECKPOINT_CAPTURED, FORK_ORIGIN, RUN_FINISHED
 from sprout._run.journal import JournalWriter
-from sprout_ext import search, worker
-from sprout_ext.client import RootOptions, submit
-from sprout_ext.history import Parent, Withheld
-from sprout_ext.ledger import Ledger, Receipt
-from sprout_ext.service import Forbidden
+from sprout_ext.coord.client import RootOptions, submit
+from sprout_ext.coord.ledger import Ledger, Receipt
+from sprout_ext.coord.service import Forbidden
+from sprout_ext.host import worker
+from sprout_ext.rl import search
+from sprout_ext.rl.history import Parent, Withheld
 from tests.extension.test_accounting import RATES, Script, units
 from tests.extension.test_history import Lab, raw
 
@@ -237,7 +238,7 @@ def test_costs(tree):
 
 def changed_bundle():
     # Same task and model, different message bytes.
-    from sprout_ext.inputs import pack_task
+    from sprout_ext.host.inputs import pack_task
     from tests.extension.test_claims import SOURCE
 
     return pack_task(
