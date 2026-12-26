@@ -31,13 +31,16 @@ EXPORT_KEYS: tuple[str, ...] = (
 )
 
 
-def _parse_json_number(token: str) -> float | Decimal:
+def parse_json_number(token: str) -> float | Decimal:
     """Keep ordinary JSON floats as ``float``, and high-precision/out-of-range ones as ``Decimal``."""
     value = float(token)
     exact = Decimal(token)
     if math.isfinite(value) and Decimal(repr(value)) == exact:
         return value
     return exact
+
+
+_parse_json_number = parse_json_number
 
 
 def _resolve_journal(target: Path) -> Path:

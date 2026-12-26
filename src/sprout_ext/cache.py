@@ -17,7 +17,7 @@ from typing import Any, Literal, Protocol
 
 from psycopg import Connection
 
-from sprout_ext.client import Task
+from sprout_ext.core.contracts import Task
 from sprout_ext.inputs import Bundle
 from sprout_ext.leases import Admission
 from sprout_ext.service import Session

@@ -11,6 +11,8 @@ from threading import Condition, local
 from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
+from sprout_ext.core.schema import ensure_store_base
+
 
 class Store:
     """Use a dedicated sprout database owned by the sprout role on a private Unix socket."""
@@ -50,22 +52,7 @@ class Store:
         )
         try:
             with self.transaction() as db:
-                db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-                if db.execute("SELECT to_regclass('sprout_store')").fetchone() == (None,):
-                    if db.execute("SELECT 1 FROM pg_tables WHERE schemaname='public' LIMIT 1").fetchone():
-                        raise ValueError("unrecognized database")
-                    db.execute("CREATE TABLE sprout_store (version INTEGER PRIMARY KEY)")
-                    db.execute("INSERT INTO sprout_store VALUES (1)")
-                    db.execute("""
-                        CREATE TABLE sessions (
-                            subject TEXT NOT NULL, role TEXT NOT NULL, experiment TEXT NOT NULL,
-                            epoch BIGINT NOT NULL, expires_at BIGINT NOT NULL,
-                            token_hash BYTEA UNIQUE, verifier BYTEA,
-                            PRIMARY KEY (subject, role, experiment)
-                        )
-                    """)
-                elif db.execute("SELECT version FROM sprout_store").fetchall() != [(1,)]:
-                    raise ValueError("unrecognized store version")
+                ensure_store_base(db)
         except BaseException:
             self.close()
             raise

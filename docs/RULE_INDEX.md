@@ -26,6 +26,7 @@ CI checks that every path pattern and linked document in this table stays valid 
 | `src/sprout/api/**` | `touches:core` | [ARCHITECTURE.md](ARCHITECTURE.md), [ADR-0001](decisions/0001-minimal-core-and-layering.md) | `./gate/run.sh`, `python3 -m pytest -q tests/api tests/repo` |
 | `src/sprout/cli/**` | `touches:core` | [ARCHITECTURE.md](ARCHITECTURE.md), [HARBOR_PLUGIN.md](HARBOR_PLUGIN.md) | `./gate/run.sh`, `python3 -m pytest -q tests/cli tests/repo` |
 | `src/sprout/_run/**` | `touches:core` | [ARCHITECTURE.md](ARCHITECTURE.md), [ADR-0002](decisions/0002-harbor-per-step-snapshot-and-resume.md) | `./gate/run.sh`, `python3 -m pytest -q tests/run tests/repo` |
+| `src/sprout_ext/core/schema.py` | `touches:schema` | [ARCHITECTURE.md](ARCHITECTURE.md), [ADR-0003](decisions/0003-multi-host-extension-and-postgresql-store.md) | `./gate/run.sh`, `python3 -m pytest -q tests/extension` |
 | `src/sprout_ext/store.py` | `touches:schema` | [ARCHITECTURE.md](ARCHITECTURE.md), [ADR-0003](decisions/0003-multi-host-extension-and-postgresql-store.md) | `./gate/run.sh`, `python3 -m pytest -q tests/extension` |
 | `src/sprout_ext/leases.py` | `touches:schema` | [ARCHITECTURE.md](ARCHITECTURE.md), [ADR-0003](decisions/0003-multi-host-extension-and-postgresql-store.md) | `./gate/run.sh`, `python3 -m pytest -q tests/extension` |
 | `src/sprout_ext/ledger.py` | `touches:security-billing` | [ARCHITECTURE.md](ARCHITECTURE.md), [ADR-0003](decisions/0003-multi-host-extension-and-postgresql-store.md) | `./gate/run.sh`, `python3 -m pytest -q tests/extension/test_accounting.py` |

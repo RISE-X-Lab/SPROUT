@@ -36,10 +36,12 @@ Strict import boundaries (enforced by `gate/checks/arch_guards.py` and `tests/re
 | --- | --- |
 | Core stays free of `sprout_ext` and `psycopg` | `gate/checks/arch_guards.py` (`core_no_ext_imports`, `core_no_psycopg`), `tests/repo/test_layering.py` |
 | `sprout_sandbox` stays independent of `sprout` | `gate/checks/arch_guards.py` (`sandbox_no_sprout_imports`), `tests/repo/test_layering.py` |
-| Extension never imports `sprout.cli` | `gate/checks/arch_guards.py` (`ext_no_cli_imports`), `tests/repo/test_layering.py` |
+| Extension never imports `sprout.cli` or private `_` Core symbols | `gate/checks/arch_guards.py` (`ext_no_cli_imports`, `ext_no_core_private_imports`) |
+| `src/sprout_ext/` internal imports form a strict DAG (zero cycles) | `gate/checks/arch_guards.py` (`no_ext_import_cycles`) |
+| All `src/sprout_ext/` PostgreSQL DDL lives only in `src/sprout_ext/core/schema.py` | `gate/checks/arch_guards.py` (`single_schema_owner`) |
 | Extension HTTP calls stay in `client.py` / `meter.py` | `gate/checks/arch_guards.py` (`ext_network_boundary`) |
 | Host-local helpers do not execute SQL | `gate/checks/arch_guards.py` (`ext_host_helpers_no_sql`) |
-| No bare `except:` or new silent `except Exception: pass` | `gate/checks/arch_guards.py` (`no_bare_except`, ratchet `no_silent_broad_except`) |
+| No bare `except:` or silent `except Exception: pass` | `gate/checks/arch_guards.py` (`no_bare_except`, `no_silent_broad_except`) |
 | No hardcoded provider keys, non-loopback prod URLs, or `/home/<user>` paths | `gate/checks/arch_guards.py`, `gate/checks/no_host_paths.py`, `tests/repo/test_hygiene.py` |
 | No undocumented `sleep()` or brittle source-text assertions in new tests | `gate/checks/test_hygiene.py` (ratchet baseline) |
 | Pure-Python Core wheel installs without Go or `psycopg` | `tests/packaging/test_wheel.py`, `tests/repo/test_packaging.py` |

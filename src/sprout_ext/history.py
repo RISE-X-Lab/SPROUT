@@ -19,8 +19,9 @@ from sprout._run.events import (
     JOURNAL_SCHEMA_VERSION,
     RUN_FINISHED,
 )
-from sprout._run.export import _parse_json_number
+from sprout._run.export import parse_json_number
 from sprout._run.journal import encode_json
+from sprout_ext.core.schema import ensure_history
 from sprout_ext.leases import Lease, Leases
 from sprout_ext.service import Forbidden, Service
 from sprout_ext.store import Store
@@ -89,24 +90,7 @@ class Sample:
 def initialize_history(store: Store) -> None:
     """Install after the submission and lease tables. Keep audit rows across lease replacement."""
     with store.transaction() as db:
-        db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS history_streams (
-                attempt TEXT PRIMARY KEY, run TEXT NOT NULL, experiment TEXT NOT NULL,
-                task TEXT NOT NULL REFERENCES submitted_tasks, generation BIGINT NOT NULL,
-                subject TEXT NOT NULL, conflict BOOLEAN NOT NULL DEFAULT false,
-                final BIGINT, raw_count BIGINT, stream_hash TEXT,
-                UNIQUE (experiment,run), UNIQUE (attempt,run)
-            )
-        """)
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS history_chunks (
-                attempt TEXT NOT NULL, run TEXT NOT NULL, seq BIGINT NOT NULL CHECK (seq>0),
-                body BYTEA NOT NULL, digest TEXT NOT NULL,
-                PRIMARY KEY (attempt,run,seq),
-                FOREIGN KEY (attempt,run) REFERENCES history_streams(attempt,run)
-            )
-        """)
+        ensure_history(db)
 
 
 def _hash(body: bytes) -> str:
@@ -128,7 +112,7 @@ def _invalid(token: str) -> None:
 def _decode(body: bytes, run: str, seq: int) -> dict[str, Any]:
     if not body.endswith(b"\n") or body.count(b"\n") != 1:
         raise ValueError("expected one complete line")
-    event = json.loads(body.decode(), parse_float=_parse_json_number, parse_constant=_invalid)
+    event = json.loads(body.decode(), parse_float=parse_json_number, parse_constant=_invalid)
     if (
         not isinstance(event, dict)
         or event.get("v") != JOURNAL_SCHEMA_VERSION

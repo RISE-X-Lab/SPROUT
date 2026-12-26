@@ -43,7 +43,7 @@ The CI workflow `.github/workflows/ci.yml` runs `./gate/run.sh` on:
 
 | Gate | Rejects | Exit codes |
 | --- | --- | --- |
-| `arch_guards.py` | Package layering inversions, bypassed extension HTTP/SQL boundaries, bare `except:`, new silent broad `except`, literal credentials, or public IPv4 literals. | 0 pass, 1 finding |
+| `arch_guards.py` | Package layering inversions, circular imports in `src/sprout_ext/`, scattered SQL DDL outside `core/schema.py`, private Core symbol imports, bypassed HTTP/SQL boundaries, bare/silent broad `except`, literal credentials, or public IPv4 literals. | 0 pass, 1 finding |
 | `comment_length.py` | A docstring or comment run over its line limit. | 0 pass, 1 finding |
 | `dev_docs_contract.py` | Missing `AGENTS.md`/`REVIEW.md`/`docs/RULE_INDEX.md`, stale rule globs, broken governance links, or missing PR template sections. | 0 pass, 1 finding |
 | `doc_length.py` | A tracked markdown document of more than 800 lines. | 0 pass, 1 finding |
@@ -59,7 +59,6 @@ The CI workflow `.github/workflows/ci.yml` runs `./gate/run.sh` on:
 Legacy counts that should only decrease over time are recorded in JSON baselines:
 
 - `gate/baselines/src_layout.json` — per-directory file-count ceiling (e.g., `src/sprout_ext`).
-- `gate/baselines/arch_guards.json` — per-file `no_silent_broad_except` ceiling.
 - `gate/baselines/test_hygiene.json` — per-file `real_waits` and `source_reads` ceilings.
 
 A PR that increases any ratcheted count fails CI. When you fix an existing site, lower its baseline

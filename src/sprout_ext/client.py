@@ -15,21 +15,15 @@ from wsgiref.types import StartResponse, WSGIEnvironment
 import httpx
 from psycopg import Connection, OperationalError
 
+from sprout_ext.core.contracts import Task as Task
+from sprout_ext.core.contracts import initialize_submissions as initialize_submissions
+from sprout_ext.core.contracts import read_input as read_input
+from sprout_ext.core.schema import ensure_strategy_requests
 from sprout_ext.inputs import Bundle, stage_task
 from sprout_ext.service import Forbidden, Service, Strategy, StrategyAccess, Unauthorized
-from sprout_ext.store import Store
 
 if TYPE_CHECKING:
     from sprout_ext.sampling import Request
-
-
-@dataclass(frozen=True)
-class Task:
-    experiment: str
-    task_id: str
-    digest: str
-    state: str
-    request_digest: str
 
 
 @dataclass(frozen=True)
@@ -49,27 +43,6 @@ class RootOptions:
 
 class SubmissionConflict(Exception):
     """The same caller already used this key for another input in this experiment."""
-
-
-def initialize_submissions(store: Store) -> None:
-    """Install once at Run Store startup, alongside Service."""
-    with store.transaction() as db:
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS input_bundles (
-                digest TEXT PRIMARY KEY NOT NULL, payload BYTEA NOT NULL
-            )
-        """)
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS submitted_tasks (
-                submission_order BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-                request_body BYTEA NOT NULL, request_digest TEXT NOT NULL,
-                task_id TEXT PRIMARY KEY NOT NULL, experiment TEXT NOT NULL,
-                subject TEXT NOT NULL, submission_key TEXT NOT NULL,
-                digest TEXT NOT NULL REFERENCES input_bundles(digest),
-                state TEXT NOT NULL DEFAULT 'queued',
-                UNIQUE (experiment, subject, submission_key)
-            )
-        """)
 
 
 _MAX_BODY = 32 * 1024 * 1024
@@ -154,21 +127,6 @@ def reopen(service: Service, token: str, experiment: str) -> list[Task]:
             (experiment,),
         )
         return [Task(experiment, *row) for row in rows]
-
-
-def read_input(db: Connection, experiment: str, task_id: str) -> Bundle:
-    """Server only. Call inside an authorized transaction after checking the caller's task access."""
-    row = db.execute(
-        """SELECT digest, payload FROM submitted_tasks JOIN input_bundles USING (digest)
-           WHERE experiment=%s AND task_id=%s""",
-        (experiment, task_id),
-    ).fetchone()
-    if row is None:
-        raise KeyError("unknown task")
-    bundle = Bundle(row[1])
-    if bundle.digest != row[0]:
-        raise ValueError("stored bundle digest mismatch")
-    return bundle
 
 
 def _field(body: dict[str, object], name: str) -> str:
@@ -309,11 +267,7 @@ class StrategyApp(SubmissionApp):
         self.access = StrategyAccess(grants, writer)
         self.writer = writer
         with service._store.transaction() as db:
-            db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategy_requests(
-                experiment TEXT,search TEXT REFERENCES searches,consumer TEXT,request TEXT,
-                specification TEXT NOT NULL,handles TEXT[] NOT NULL,
-                PRIMARY KEY(experiment,search,consumer,request))""")
+            ensure_strategy_requests(db)
 
     def __call__(self, environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
         if environ.get("PATH_INFO") not in {

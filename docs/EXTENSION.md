@@ -20,7 +20,8 @@ python3 -m sprout_ext --help
 
 | Area | Modules in `src/sprout_ext/` | Responsibility |
 | --- | --- | --- |
-| **Store & Service** | `store.py`, `service.py`, `client.py` | PostgreSQL connection pool, schema initialization, coordinator RPC service, and typed client. |
+| **Core Schema & Contracts** | `core/schema.py`, `core/contracts.py`, `core/recovery.py` | Single PostgreSQL DDL owner, shared zero-cycle data models (`Task`, `Evidence`, `Result`), and funded lease recovery. |
+| **Store & Service** | `store.py`, `service.py`, `client.py` | PostgreSQL connection pool, coordinator auth service, submissions, and isolated strategy endpoint. |
 | **Worker & Leases** | `__main__.py`, `worker.py`, `runtime.py`, `leases.py`, `inputs.py` | Worker loop, attempt leasing, heartbeat/fencing, cancellation, and Harbor task input staging. |
 | **Host Storage & Cache** | `cache.py`, `capacity.py`, `reclaim.py` | Local image pull deduplication, btrfs space admission/pinning, and bounded cache reclamation. |
 | **History & Parents** | `history.py`, `parents.py` | Incremental trajectory upload, offline export, and parent-result proof for cross-host waiting/resume. |

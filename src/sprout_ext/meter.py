@@ -25,10 +25,11 @@ import httpx
 from psycopg import Connection, Error
 from psycopg.types.json import Jsonb
 
-from sprout._run.export import _parse_json_number
+from sprout._run.export import parse_json_number
 from sprout._run.journal import encode_json
 from sprout.gateway.routing import ModelRoute, endpoint
-from sprout_ext.client import Task
+from sprout_ext.core.contracts import Task
+from sprout_ext.core.schema import ensure_meter
 from sprout_ext.leases import Lease, LeaseLost
 from sprout_ext.ledger import Denied, FundedLeases, Receipt, Units
 from sprout_ext.policy import Insertion, Locate, Row, bindings, body_hash, scored
@@ -139,13 +140,7 @@ class Meter:
         self._lock = Lock()
         self._active: dict[bytes, tuple[str, Lease]] = {}
         with leases.book.store.transaction() as db:
-            db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS meter_routes (
-                    attempt TEXT PRIMARY KEY REFERENCES ledger_attempts,
-                    verifier BYTEA NOT NULL
-                )
-            """)
+            ensure_meter(db)
         if mount:
             leases._service.chat = self
 
@@ -214,7 +209,7 @@ class Meter:
         if self._on_completion is not None:
             # Hash the same lossless numeric representation as the exported journal.
             # Decimal and float can spell the same small logprob differently.
-            data = json.loads(raw, parse_float=_parse_json_number)
+            data = json.loads(raw, parse_float=parse_json_number)
             identifier = data.get("id")
             if not isinstance(identifier, str) or not identifier:
                 raise UpstreamError

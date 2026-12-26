@@ -7,6 +7,7 @@ from hashlib import sha256
 
 from psycopg.types.json import Jsonb
 
+from sprout_ext.core.schema import ensure_trainer
 from sprout_ext.history import Conflict
 from sprout_ext.policy import Row
 from sprout_ext.store import Store
@@ -63,12 +64,7 @@ class Trainer:
     def __init__(self, store: Store):
         self.store = store
         with store.transaction() as db:
-            db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-            db.execute("""CREATE TABLE IF NOT EXISTS trainer_decisions(
-                delivery TEXT PRIMARY KEY, identity JSONB UNIQUE NOT NULL, envelope JSONB NOT NULL,
-                reference JSONB NOT NULL, decision JSONB NOT NULL, pending BOOLEAN NOT NULL DEFAULT TRUE);
-                CREATE TABLE IF NOT EXISTS trainer_queue(
-                    delivery TEXT PRIMARY KEY REFERENCES trainer_decisions)""")
+            ensure_trainer(db)
 
     def commit(
         self, item: Row, sequence: str, current: int, limit: int, *, reject_unknown: bool = False

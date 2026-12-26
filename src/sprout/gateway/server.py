@@ -416,7 +416,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             )
             try:
                 self._json(502, error_body)
-            except Exception:  # pragma: no cover - client already gone
+            except OSError:  # pragma: no cover - client already gone
                 pass
             return
         self._relay_and_record(upstream, route, request_payload, token, requested_model, key, step)

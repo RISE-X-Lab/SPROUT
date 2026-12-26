@@ -11,14 +11,15 @@ from uuid import uuid4
 from psycopg import Connection
 
 from sprout._run.events import FORK_ORIGIN
-from sprout_ext.client import Task, read_input
+from sprout_ext.core.contracts import Task, read_input
+from sprout_ext.core.recovery import Recovery
+from sprout_ext.core.schema import ensure_search
 from sprout_ext.history import History, Sample, Stream, Withheld, _records, _view
 from sprout_ext.history import _parent as history_parent
 from sprout_ext.leases import Admission, Lease
 from sprout_ext.ledger import Ledger, Units
 from sprout_ext.service import Forbidden, Service, Session
 from sprout_ext.store import Store
-from sprout_ext.worker import Recovery
 
 
 @dataclass(frozen=True)
@@ -61,30 +62,7 @@ class Report:
 def initialize_searches(store: Store) -> None:
     """Install after submissions, leases, history and the first ledger."""
     with store.transaction() as db:
-        db.execute("SELECT pg_advisory_xact_lock(1397772884)")
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS searches (
-                id TEXT PRIMARY KEY REFERENCES ledger_accounts,
-                inputs TEXT[] NOT NULL, model TEXT NOT NULL,
-                revision TEXT, fork TEXT REFERENCES task_leases(attempt), step BIGINT
-            );
-            CREATE TABLE IF NOT EXISTS search_tasks (
-                task_id TEXT PRIMARY KEY REFERENCES submitted_tasks,
-                owner TEXT NOT NULL REFERENCES searches,
-                parent TEXT REFERENCES task_leases(attempt), step BIGINT
-            );
-            CREATE TABLE IF NOT EXISTS search_prefix (
-                revision TEXT, attempt TEXT REFERENCES task_leases(attempt),
-                PRIMARY KEY (revision,attempt)
-            );
-            CREATE OR REPLACE VIEW search_visible AS
-                SELECT t.owner AS search,l.attempt
-                FROM search_tasks t JOIN task_leases l USING(task_id)
-                JOIN submitted_tasks q USING(task_id) JOIN ledger_attempts a USING(attempt)
-                WHERE a.account=t.owner AND q.state='finished' AND l.result_digest IS NOT NULL
-                UNION ALL
-                SELECT s.id,p.attempt FROM searches s JOIN search_prefix p USING(revision)
-        """)
+        ensure_search(db)
 
 
 @dataclass(frozen=True)
