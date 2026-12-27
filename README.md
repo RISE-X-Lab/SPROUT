@@ -159,7 +159,7 @@ See [docs/EXTENSION.md](docs/EXTENSION.md) for the full setup walkthrough (store
 | Guide | What it covers |
 | --- | --- |
 | [Rule index](docs/RULE_INDEX.md) | Path-to-rule lookup (`python3 gate/rules.py for <paths>`) used by contributors and agents |
-| [Decisions](docs/decisions/README.md) | Active architecture decisions (ADRs `0001`–`0004`) |
+| [Decisions](docs/decisions/README.md) | Active architecture decisions (ADRs `0001`–`0005`) |
 | [Gate](gate/README.md) | Static architecture, layout, test hygiene, lint, and `mypy --strict` gates (`./gate/run.sh`) |
 | [Agent guide](AGENTS.md) | Contributor & coding-agent workflow, commands, and non-negotiable redlines |
 | [Review guide](REVIEW.md) | Code & repro review rubric: what to verify and what CI already enforces |
