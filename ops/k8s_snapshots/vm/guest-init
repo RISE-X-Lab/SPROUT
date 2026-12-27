@@ -1,0 +1,23 @@
+#!/bin/sh
+# Second program in a virtual machine: bring up devices and the network, run the suite, power off.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root PYTHONDONTWRITEBYTECODE=1
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mkdir -p /dev/shm /dev/pts
+mount -t tmpfs shm /dev/shm
+mount -t devpts pts /dev/pts
+mount -t tmpfs tmp /tmp
+for module in virtio_net xfs btrfs loop fuse overlay; do modprobe "$module"; done
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+mount -t ext4 -o ro,noatime /dev/vdd /net
+cd /code || exit 1
+# shellcheck disable=SC2046
+set -- $(tr ' ' '\n' </proc/cmdline | sed -n 's/^sprout\.//p')
+python3 -m ops.k8s_snapshots.vm.guest "$@" 2>&1
+echo "SUITE-EXIT $?"
+dmesg | grep -Ei 'error|corrupt|warn|bug' | tail -20
+sync
+poweroff -f

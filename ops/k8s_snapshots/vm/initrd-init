@@ -1,0 +1,13 @@
+#!/bin/busybox sh
+# First program in a virtual machine: put a RAM overlay on the read-only base, then enter it.
+b=/bin/busybox
+$b mount -t devtmpfs dev /dev
+while read -r module; do $b insmod "/modules/$module"; done </modules/order
+$b sleep 0.3
+$b mount -t ext4 -o ro,noatime /dev/vdb /ro
+$b mount -t tmpfs -o size=2G tmpfs /rw
+$b mkdir /rw/up /rw/work
+$b mount -t overlay -o lowerdir=/ro,upperdir=/rw/up,workdir=/rw/work overlay /new
+$b tar -xf /dev/vdc -C /new/code
+$b mount --move /dev /new/dev
+exec $b switch_root /new /bin/sh /code/ops/k8s_snapshots/vm/guest-init
