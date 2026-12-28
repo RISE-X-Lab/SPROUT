@@ -18,15 +18,16 @@ async def inspect_snapshots(
     target: str | Path, *, store: str | Path | None = None
 ) -> tuple[SnapshotList, dict[int, str]]:
     """Read checkpoint records for ``target`` and return ``(SnapshotList, step -> run_id)``."""
-    from sprout._run.events import CHECKPOINT_CAPTURED, SANDBOX_CREATED
+    from sprout._run.events import CHECKPOINT_CAPTURED
     from sprout._run.journal import journal_events
     from sprout._run.snapshot_store import (
         VALID_PRESENCE,
+        PodmanSnapshotStore,
         SnapshotPresence,
         SnapshotStoreError,
         open_snapshot_store,
     )
-    from sprout._run.sweep import journal_path
+    from sprout._run.sweep import journal_path, sandbox_origin_from_records
     from sprout_sandbox.btrfs_store import default_podman_store
 
     target_path = Path(target).expanduser().resolve()
@@ -39,19 +40,12 @@ async def inspect_snapshots(
     except (OSError, ValueError) as error:
         raise TrialNotFoundError(f"cannot read trial journal {resolved_journal}: {error}") from error
 
-    journal_backend = "podman"
-    journal_store: str | None = None
+    journal_backend, journal_store = sandbox_origin_from_records(records)
     swept = False
     checkpoints: list[dict[str, object]] = []
     for record in records:
         event_type = record.get("type")
-        if event_type == SANDBOX_CREATED:
-            if record.get("backend"):
-                journal_backend = str(record["backend"])
-                journal_store = str(record["store"]) if record.get("store") else None
-            elif record.get("store"):
-                journal_store = str(record["store"])
-        elif event_type == CHECKPOINT_CAPTURED:
+        if event_type == CHECKPOINT_CAPTURED:
             checkpoints.append(record)
         elif event_type == "snapshots.swept":
             swept = True
@@ -59,27 +53,39 @@ async def inspect_snapshots(
     raw_store: str | Path | None = store if store is not None else journal_store
     if journal_backend == "podman" and raw_store is None:
         raw_store = default_podman_store()
-    try:
-        snapshot_store = open_snapshot_store(journal_backend, raw_store)
-    except SnapshotStoreError as error:
-        raise SproutError(str(error)) from error
 
-    captured_ids = list(
-        dict.fromkeys(
-            str(record.get("snapshot_id") or "")
-            for record in checkpoints
-            if isinstance(record.get("step"), int)
-            and not isinstance(record.get("step"), bool)
-            and bool(record.get("captured", bool(record.get("snapshot_id"))))
-            and bool(record.get("snapshot_id"))
-        )
-    )
+    store_location: Path | str
     statuses: Mapping[str, SnapshotPresence] = {}
-    if not swept and captured_ids:
+    if swept:
+        if journal_backend == "podman":
+            assert raw_store is not None
+            try:
+                store_location = PodmanSnapshotStore(raw_store).location
+            except SnapshotStoreError as error:
+                raise SproutError(str(error)) from error
+        else:
+            store_location = str(raw_store) if raw_store is not None else ""
+    else:
         try:
-            statuses = await snapshot_store.status(captured_ids)
+            snapshot_store = open_snapshot_store(journal_backend, raw_store)
         except SnapshotStoreError as error:
             raise SproutError(str(error)) from error
+        store_location = snapshot_store.location
+        captured_ids = list(
+            dict.fromkeys(
+                str(record.get("snapshot_id") or "")
+                for record in checkpoints
+                if isinstance(record.get("step"), int)
+                and not isinstance(record.get("step"), bool)
+                and bool(record.get("captured", bool(record.get("snapshot_id"))))
+                and bool(record.get("snapshot_id"))
+            )
+        )
+        if captured_ids:
+            try:
+                statuses = await snapshot_store.status(captured_ids)
+            except SnapshotStoreError as error:
+                raise SproutError(str(error)) from error
 
     items: list[SnapshotInfo] = []
     run_ids: dict[int, str] = {}
@@ -121,7 +127,7 @@ async def inspect_snapshots(
         SnapshotList(
             trial_dir=trial_dir,
             journal_path=resolved_journal,
-            store=snapshot_store.location,
+            store=store_location,
             swept=swept,
             snapshots=tuple(items),
             step_numbering_note=STEP_NUMBERING_NOTE,

@@ -9,6 +9,7 @@ interpreted as module import paths.
 from __future__ import annotations
 
 import importlib.metadata
+import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -21,6 +22,7 @@ from sprout_sandbox.podman_images import read_config
 SnapshotPresence = Literal["present", "missing", "uploading"]
 SNAPSHOT_STORE_ENTRY_POINT_GROUP = "sprout.snapshot_stores"
 VALID_PRESENCE: frozenset[str] = frozenset({"present", "missing", "uploading"})
+_BACKEND_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 
 class SnapshotStoreError(RuntimeError):
@@ -39,7 +41,9 @@ class SnapshotStore(Protocol):
     def backend(self) -> str: ...
 
     @property
-    def location(self) -> Path | str: ...
+    def location(self) -> Path | str:
+        """Canonical store location (resolved ``Path`` for podman; normalized URI without trailing slash)."""
+        ...
 
     async def status(self, snapshot_ids: Sequence[str]) -> Mapping[str, SnapshotPresence]: ...
 
@@ -53,6 +57,8 @@ class PodmanSnapshotStore:
     """Built-in offline snapshot store backed by a local Podman btrfs store directory."""
 
     def __init__(self, location: str | Path) -> None:
+        if isinstance(location, str) and not location.strip():
+            raise SnapshotStoreError("podman store path must not be empty")
         self._location = Path(location).expanduser().resolve()
         self._btrfs: BtrfsStore | None = None
 
@@ -82,6 +88,18 @@ class PodmanSnapshotStore:
             result[snapshot_id] = state
         return result
 
+    def existing_artifacts(self, snapshot_ids: Sequence[str]) -> list[str]:
+        """Return snapshot IDs that still have a subvolume directory or config sidecar on disk."""
+        snapshots_dir = self._location / "snapshots"
+        remaining: list[str] = []
+        for snapshot_id in snapshot_ids:
+            if not snapshot_id or "/" in snapshot_id or snapshot_id in (".", ".."):
+                continue
+            snapshot_path = snapshots_dir / snapshot_id
+            if snapshot_path.is_dir() or config_path(snapshot_path).exists():
+                remaining.append(snapshot_id)
+        return remaining
+
     def require_btrfs(self) -> BtrfsStore:
         """Validate the btrfs mount and return the underlying :class:`BtrfsStore`."""
         if self._btrfs is None:
@@ -102,7 +120,7 @@ class PodmanSnapshotStore:
 
 
 def _open_podman_store(location: str | Path | None) -> SnapshotStore:
-    if location is None:
+    if location is None or (isinstance(location, str) and not location.strip()):
         raise SnapshotStoreError(
             "a podman run whose journal does not name its store; pass --store <dir> "
             "(the store its subvolumes live in)"
@@ -117,8 +135,10 @@ _REGISTRY: dict[str, SnapshotStoreOpener] = {}
 
 def register_snapshot_store(backend: str, opener: SnapshotStoreOpener) -> None:
     """Register an in-process snapshot store ``opener`` for ``backend``."""
-    if not isinstance(backend, str) or not backend.strip():
-        raise ValueError(f"backend must be a non-empty string, got {backend!r}")
+    if not isinstance(backend, str) or not _BACKEND_NAME_RE.fullmatch(backend):
+        raise ValueError(f"invalid snapshot store backend name {backend!r}; expected ^[a-z0-9][a-z0-9._-]*$")
+    if backend in _BUILTIN_OPENERS:
+        raise ValueError(f"cannot override built-in snapshot store backend {backend!r}")
     if not callable(opener):
         raise TypeError("opener must be callable")
     with _REGISTRY_LOCK:
@@ -133,13 +153,13 @@ def unregister_snapshot_store(backend: str) -> None:
 
 def _resolve_opener(backend: str) -> SnapshotStoreOpener:
     """Look up an opener by exact backend name; never dynamically import journal strings."""
+    builtin = _BUILTIN_OPENERS.get(backend)
+    if builtin is not None:
+        return builtin
     with _REGISTRY_LOCK:
         registered = _REGISTRY.get(backend)
     if registered is not None:
         return registered
-    builtin = _BUILTIN_OPENERS.get(backend)
-    if builtin is not None:
-        return builtin
     matches = [
         ep
         for ep in importlib.metadata.entry_points(group=SNAPSHOT_STORE_ENTRY_POINT_GROUP)
@@ -161,7 +181,12 @@ def _resolve_opener(backend: str) -> SnapshotStoreOpener:
 def open_snapshot_store(backend: str, location: str | Path | None) -> SnapshotStore:
     """Resolve ``backend`` and open a :class:`SnapshotStore` at ``location``."""
     opener = _resolve_opener(backend)
-    store = opener(location)
+    try:
+        store = opener(location)
+    except SnapshotStoreError:
+        raise
+    except Exception as error:  # noqa: BLE001 - wrap driver configuration/open errors consistently
+        raise SnapshotStoreError(f"failed to open snapshot store {backend!r}: {error}") from error
     if not isinstance(store, SnapshotStore):
         raise SnapshotStoreError(
             f"snapshot store driver for {backend!r} returned {type(store).__name__}, expected a SnapshotStore"

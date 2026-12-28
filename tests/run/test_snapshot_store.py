@@ -16,6 +16,7 @@ import sprout
 from sprout._run.journal import JournalWriter
 from sprout._run.snapshot_store import (
     SNAPSHOT_STORE_ENTRY_POINT_GROUP,
+    PodmanSnapshotStore,
     SnapshotPresence,
     SnapshotStore,
     SnapshotStoreError,
@@ -25,6 +26,7 @@ from sprout._run.snapshot_store import (
 )
 from sprout._run.sweep import journal_snapshots, snapshot_deleter
 from tests.support.paths import HARBOR_SHELL_TASK
+from tests.support.tools import FakeFindmnt
 
 pytestmark = pytest.mark.anyio
 
@@ -399,3 +401,177 @@ async def test_security_journal_backend_string_is_never_dynamically_imported(
 
     assert "canary_evil_mod" not in sys.modules
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    "artifact_kind",
+    ["subvol-without-json", "subvol-with-corrupt-json", "sidecar-without-subvol"],
+)
+async def test_podman_cross_store_sweep_blocks_orphaned_artifacts_while_list_marks_missing(
+    tmp_path, fake_btrfs_store, artifact_kind
+):
+    """B2 regression: orphaned subvol/sidecar in recorded store blocks wrong-store sweep."""
+    store_a = fake_btrfs_store
+    store_b = tmp_path / "store-b"
+    store_b.mkdir()
+    snap_id = "sprout-000000000009-0001"
+    trial_dir = tmp_path / "podman-orphan"
+    with JournalWriter(trial_dir / "agent" / "trajectory.jsonl", run_id="run-orphan") as journal:
+        journal.emit(
+            "sandbox.created",
+            sandbox_id="sprout-000000000009",
+            backend="podman",
+            image="python:3.11-slim",
+            store=str(store_a),
+        )
+        journal.emit("checkpoint.captured", step=1, snapshot_id=snap_id, captured=True, reason="captured")
+
+    subvol = store_a / "snapshots" / snap_id
+    sidecar = store_a / "snapshots" / f"{snap_id}.json"
+    if artifact_kind == "subvol-without-json":
+        subvol.mkdir(parents=True)
+    elif artifact_kind == "subvol-with-corrupt-json":
+        subvol.mkdir(parents=True)
+        sidecar.write_text("{", encoding="utf-8")
+    else:
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        sidecar.write_text("{}", encoding="utf-8")
+
+    # list_snapshots still requires a valid image config for present/resumable.
+    listed = await sprout.list_snapshots(trial_dir)
+    assert [(s.store_status, s.resumable) for s in listed.snapshots] == [("missing", False)]
+
+    # Cross-store sweep must refuse while any subvolume or sidecar artifact remains in store_a.
+    with pytest.raises(sprout.SproutError, match="still holds 1 snapshot"):
+        await sprout.sweep(trial_dir, store=store_b)
+    assert journal_snapshots(trial_dir).swept is False
+    assert subvol.exists() or sidecar.exists()
+
+
+async def test_empty_snapshot_podman_trial_refuses_invalid_or_non_btrfs_store(
+    tmp_path, fake_findmnt: FakeFindmnt, fake_btrfs_store
+):
+    """B3 regression: 0-snapshot podman trial rejects non-btrfs/missing store without marking swept."""
+    trial_dir = tmp_path / "empty-podman"
+    with JournalWriter(trial_dir / "agent" / "trajectory.jsonl", run_id="run-empty") as journal:
+        journal.emit(
+            "sandbox.created",
+            sandbox_id="sprout-000000000009",
+            backend="podman",
+            image="python:3.11-slim",
+            store=str(fake_btrfs_store),
+        )
+        journal.emit("run.finished", status="completed")
+
+    fake_findmnt.report(fstype="ext4", options="rw,relatime")
+    with pytest.raises(sprout.SproutError, match="ext4"):
+        await sprout.sweep(trial_dir)
+    assert journal_snapshots(trial_dir).swept is False
+
+    missing_store = tmp_path / "does-not-exist"
+    with pytest.raises(sprout.SproutError):
+        await sprout.sweep(trial_dir, store=missing_store)
+    assert journal_snapshots(trial_dir).swept is False
+
+
+async def test_legacy_journal_with_store_and_no_backend_preserves_store_and_cross_store_guard(
+    tmp_path, fake_btrfs_store
+):
+    """B4 regression: legacy ``sandbox.created`` with ``store`` but no ``backend`` keeps store in sweep."""
+    store_a = fake_btrfs_store
+    store_b = tmp_path / "store-b"
+    store_b.mkdir()
+    snap_id = "sprout-000000000009-0001"
+    (store_a / "snapshots" / snap_id).mkdir(parents=True)
+    (store_a / "snapshots" / f"{snap_id}.json").write_text("{}", encoding="utf-8")
+
+    trial_dir = tmp_path / "legacy-trial"
+    with JournalWriter(trial_dir / "agent" / "trajectory.jsonl", run_id="run-legacy") as journal:
+        journal.emit("sandbox.created", sandbox_id="sprout-000000000009", store=str(store_a))
+        journal.emit("checkpoint.captured", step=1, snapshot_id=snap_id, captured=True, reason="captured")
+
+    found = journal_snapshots(trial_dir)
+    assert (found.backend, found.store) == ("podman", str(store_a))
+
+    listed = await sprout.list_snapshots(trial_dir)
+    assert listed.store == store_a.resolve()
+    assert listed.snapshots[0].resumable is True
+
+    with pytest.raises(sprout.SproutError, match="still holds 1 snapshot"):
+        await sprout.sweep(trial_dir, store=store_b)
+    assert journal_snapshots(trial_dir).swept is False
+
+
+def test_register_snapshot_store_protects_podman_validates_names_and_podman_rejects_blank_store():
+    """B5 regression: built-in ``podman`` cannot be overridden; blank podman store never resolves to CWD."""
+    dummy = lambda loc: FakeRemoteSnapshotStore("x", "s3://b/p", states={})  # noqa: E731
+
+    with pytest.raises(ValueError, match="cannot override built-in"):
+        register_snapshot_store("podman", dummy)
+
+    for bad_name in ("", "   ", "Upper", "has space", "mod:attr", "dir/sub", "-leading"):
+        with pytest.raises(ValueError, match="invalid snapshot store backend name"):
+            register_snapshot_store(bad_name, dummy)
+
+    for blank in ("", "   "):
+        with pytest.raises(SnapshotStoreError, match="does not name its store"):
+            open_snapshot_store("podman", blank)
+        with pytest.raises(SnapshotStoreError, match="must not be empty"):
+            PodmanSnapshotStore(blank)
+
+
+async def test_third_party_opener_error_is_wrapped_as_snapshot_store_error_and_sprout_error(tmp_path):
+    """Driver config/open ValueError is wrapped in ``SnapshotStoreError`` and surfaced as ``SproutError``."""
+    backend = "fake-bad-config"
+
+    def bad_opener(location: str | Path | None) -> SnapshotStore:
+        raise ValueError(f"bad remote store URI: {location!r}")
+
+    register_snapshot_store(backend, bad_opener)
+    try:
+        with pytest.raises(SnapshotStoreError, match="bad remote store URI") as raw_exc:
+            open_snapshot_store(backend, "bad://uri")
+        assert isinstance(raw_exc.value.__cause__, ValueError)
+
+        trial_dir = _seed_remote_trial(
+            tmp_path, backend=backend, store_uri="bad://uri", snapshot_ids=["snap-1"]
+        )
+        with pytest.raises(sprout.SproutError, match="bad remote store URI"):
+            await sprout.list_snapshots(trial_dir)
+        with pytest.raises(sprout.SproutError, match="bad remote store URI"):
+            await sprout.resume(trial_dir, step=1, trials_dir=tmp_path / "out")
+        with pytest.raises(sprout.SproutError, match="bad remote store URI"):
+            await sprout.sweep(trial_dir)
+    finally:
+        unregister_snapshot_store(backend)
+
+
+async def test_swept_trial_with_uninstalled_backend_succeeds_in_list_and_sweep(tmp_path):
+    """Already-swept trial with uninstalled backend reports ``swept`` consistently in list and sweep."""
+    uri = "s3://bucket/archived"
+    trial_dir = _seed_remote_trial(
+        tmp_path, backend="uninstalled-archived", store_uri=uri, snapshot_ids=["snap-1"]
+    )
+    with (trial_dir / "agent" / "trajectory.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write(
+            json.dumps(
+                {
+                    "v": 2,
+                    "type": "snapshots.swept",
+                    "seq": 99,
+                    "run_id": "sweep",
+                    "agent_id": "sweep",
+                    "backend": "uninstalled-archived",
+                    "deleted": 1,
+                    "failed": 0,
+                }
+            )
+            + "\n"
+        )
+
+    listed = await sprout.list_snapshots(trial_dir)
+    assert (listed.swept, listed.store) == (True, uri)
+    assert [(s.store_status, s.resumable) for s in listed.snapshots] == [("swept", False)]
+
+    swept = await sprout.sweep(trial_dir)
+    assert (swept.already_swept, swept.store, swept.deleted, swept.failed) == (True, uri, 0, 0)

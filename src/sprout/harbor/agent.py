@@ -185,6 +185,9 @@ async def run_with_gateway(
         gateway_port = urlsplit(gateway.base_url).port
         assert gateway_port is not None
         status = "failed"
+        flushed = False
+        had_exception = False
+        cancelled = False
         try:
             async with ckpt.expose_gateway(gateway_port) as gateway_url:
                 variables.update(gateway_env(token.token, gateway_url))
@@ -211,27 +214,60 @@ async def run_with_gateway(
                 await asyncio.to_thread(policy.capture_final)
                 await asyncio.to_thread(policy.close)
             if options.snapshots:
-                failed_flush = await ckpt.flush_snapshots()
-                if failed_flush:
-                    failed_ids = sorted(failed_flush)
-                    _logger.warning(
-                        "sandbox %s failed to flush %d snapshot(s): %s",
-                        descriptor.sandbox_id,
-                        len(failed_ids),
-                        ", ".join(failed_ids),
-                    )
-                    journal.emit(CHECKPOINT_FLUSH_FAILED, snapshot_ids=failed_ids)
+                flushed = True
+                await _flush_and_record(ckpt, descriptor.sandbox_id, journal)
             if require_user_request and isinstance(message, bytes) and requests == 0:
                 raise ValueError(
                     "the user message was not delivered: the agent sent no model request "
                     "(cost_limit already reached)"
                 )
             status = "completed"
+        except asyncio.CancelledError:
+            had_exception = True
+            cancelled = True
+            raise
+        except BaseException:
+            had_exception = True
+            raise
         finally:
             # In threads: a capture in progress needs this event loop to finish.
             await asyncio.to_thread(policy.close)
             await asyncio.to_thread(gateway.stop)
+            if (
+                had_exception
+                and not cancelled
+                and options.snapshots
+                and not flushed
+                and policy.fatal_error is None
+            ):
+                try:
+                    await _flush_and_record(ckpt, descriptor.sandbox_id, journal)
+                except Exception as flush_error:  # noqa: BLE001 - preserve original rollout exception
+                    _logger.warning(
+                        "sandbox %s failed to flush snapshots after rollout error: %s",
+                        descriptor.sandbox_id,
+                        flush_error,
+                    )
+                    journal.emit(
+                        CHECKPOINT_FLUSH_FAILED,
+                        snapshot_ids=[],
+                        error=f"{type(flush_error).__name__}: {flush_error}",
+                    )
             journal.emit(RUN_FINISHED, status=status)
+
+
+async def _flush_and_record(ckpt: CheckpointableEnvironment, sandbox_id: str, journal: JournalWriter) -> None:
+    """Flush pending snapshots and emit ``checkpoint.flush_failed`` if any failed to persist."""
+    failed_flush = await ckpt.flush_snapshots()
+    if failed_flush:
+        failed_ids = sorted(failed_flush)
+        _logger.warning(
+            "sandbox %s failed to flush %d snapshot(s): %s",
+            sandbox_id,
+            len(failed_ids),
+            ", ".join(failed_ids),
+        )
+        journal.emit(CHECKPOINT_FLUSH_FAILED, snapshot_ids=failed_ids)
 
 
 def _reject_json_constant(token: str) -> NoReturn:

@@ -545,3 +545,137 @@ async def test_sandbox_lost_error_during_capture_final_raises_and_marks_run_fail
     assert "flush_snapshots" not in env.events
     records = read_journal(logs_dir / "trajectory.jsonl")
     assert records[-1]["type"] == RUN_FINISHED and records[-1]["status"] == "failed"
+
+
+async def test_non_fatal_agent_error_still_flushes_captured_snapshots_before_run_finished(tmp_path):
+    """B1 regression: non-fatal rollout failure still flushes earlier steps before ``run.finished``."""
+    env = FakeRemoteEnvironment(
+        environment_dir=HARBOR_SHELL_TASK / "environment",
+        trial_dir=tmp_path / "trial",
+        flush_result=frozenset({"k8s-step-1"}),
+    )
+    logs_dir = tmp_path / "logs"
+
+    with chat_server([terminal_reply("a"), last_reply()]) as upstream:
+
+        async def invoke(token: str, gateway_url: str) -> None:
+            messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+            async with httpx.AsyncClient(trust_env=False) as client:
+                first = await _send_chat(client, gateway_url, token, messages)
+                assert first.status_code == 200
+                msg = first.json()["choices"][0]["message"]
+                messages = [*messages, msg, {"role": "tool", "tool_call_id": "call_0", "content": "ok"}]
+                second = await _send_chat(client, gateway_url, token, messages)
+                assert second.status_code == 200
+            raise TimeoutError("agent timed out after step 1")
+
+        with pytest.raises(TimeoutError, match="agent timed out after step 1"):
+            await run_with_gateway(
+                sandbox=env,
+                logs_dir=logs_dir,
+                slot="openhands-sdk",
+                slot_version="1.0",
+                model_name="openai/m",
+                instruction="solve",
+                persistence_dir="/var/lib/sprout-openhands",
+                base_url=upstream.url,
+                api_key="provider-secret",
+                options=SproutOptions(),
+                gateway_env=lambda token, url: {"LLM_API_KEY": token, "LLM_BASE_URL": url},
+                invoke=invoke,
+            )
+
+    assert env.events.count("flush_snapshots") == 1
+    records = read_journal(logs_dir / "trajectory.jsonl")
+    types = [r["type"] for r in records]
+    ckpt_idx = types.index(CHECKPOINT_CAPTURED)
+    flush_idx = types.index(CHECKPOINT_FLUSH_FAILED)
+    finish_idx = types.index(RUN_FINISHED)
+    assert ckpt_idx < flush_idx < finish_idx
+    assert records[flush_idx]["snapshot_ids"] == ["k8s-step-1"]
+    assert records[finish_idx]["status"] == "failed"
+
+
+async def test_secondary_flush_error_preserves_original_rollout_error_and_normal_flush_error_propagates(
+    tmp_path, caplog
+):
+    """B1 regression: flush failure after rollout error does not mask primary error; normal flush raises."""
+
+    class FailingFlushEnv(FakeRemoteEnvironment):
+        async def flush_snapshots(self) -> frozenset[str]:
+            self.events.append("flush_snapshots")
+            raise RuntimeError("daemon unreachable during flush")
+
+    env_err = FailingFlushEnv(
+        environment_dir=HARBOR_SHELL_TASK / "environment",
+        trial_dir=tmp_path / "trial-err",
+    )
+    logs_err = tmp_path / "logs-err"
+    with (
+        chat_server([last_reply()]) as upstream,
+        caplog.at_level(logging.WARNING, logger="sprout.harbor.agent"),
+    ):
+
+        async def failing_invoke(token: str, gateway_url: str) -> None:
+            async with httpx.AsyncClient(trust_env=False) as client:
+                assert (
+                    await _send_chat(client, gateway_url, token, [{"role": "user", "content": "hi"}])
+                ).status_code == 200
+            raise TimeoutError("primary rollout timeout")
+
+        with pytest.raises(TimeoutError, match="primary rollout timeout"):
+            await run_with_gateway(
+                sandbox=env_err,
+                logs_dir=logs_err,
+                slot="openhands-sdk",
+                slot_version="1.0",
+                model_name="openai/m",
+                instruction="solve",
+                persistence_dir="/var/lib/sprout-openhands",
+                base_url=upstream.url,
+                api_key="provider-secret",
+                options=SproutOptions(),
+                gateway_env=lambda token, url: {"LLM_API_KEY": token, "LLM_BASE_URL": url},
+                invoke=failing_invoke,
+            )
+
+    assert env_err.events.count("flush_snapshots") == 1
+    assert "daemon unreachable during flush" in caplog.text
+    err_records = read_journal(logs_err / "trajectory.jsonl")
+    flush_rec = next(r for r in err_records if r["type"] == CHECKPOINT_FLUSH_FAILED)
+    assert "RuntimeError: daemon unreachable during flush" in flush_rec["error"]
+    assert err_records[-1]["type"] == RUN_FINISHED and err_records[-1]["status"] == "failed"
+
+    # On the normal path (no rollout exception), flush_snapshots() error propagates once and marks failed.
+    env_ok = FailingFlushEnv(
+        environment_dir=HARBOR_SHELL_TASK / "environment",
+        trial_dir=tmp_path / "trial-ok",
+    )
+    logs_ok = tmp_path / "logs-ok"
+    with chat_server([last_reply()]) as upstream:
+
+        async def ok_invoke(token: str, gateway_url: str) -> None:
+            async with httpx.AsyncClient(trust_env=False) as client:
+                assert (
+                    await _send_chat(client, gateway_url, token, [{"role": "user", "content": "hi"}])
+                ).status_code == 200
+
+        with pytest.raises(RuntimeError, match="daemon unreachable during flush"):
+            await run_with_gateway(
+                sandbox=env_ok,
+                logs_dir=logs_ok,
+                slot="openhands-sdk",
+                slot_version="1.0",
+                model_name="openai/m",
+                instruction="solve",
+                persistence_dir="/var/lib/sprout-openhands",
+                base_url=upstream.url,
+                api_key="provider-secret",
+                options=SproutOptions(),
+                gateway_env=lambda token, url: {"LLM_API_KEY": token, "LLM_BASE_URL": url},
+                invoke=ok_invoke,
+            )
+
+    assert env_ok.events.count("flush_snapshots") == 1
+    ok_records = read_journal(logs_ok / "trajectory.jsonl")
+    assert ok_records[-1]["type"] == RUN_FINISHED and ok_records[-1]["status"] == "failed"

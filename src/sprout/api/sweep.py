@@ -17,6 +17,7 @@ async def sweep(
     """Delete a trial's recorded snapshots from its store (or report them when ``dry_run=True``)."""
     from sprout._run.snapshot_store import (
         VALID_PRESENCE,
+        PodmanSnapshotStore,
         SnapshotStore,
         SnapshotStoreError,
         open_snapshot_store,
@@ -42,9 +43,12 @@ async def sweep(
     if found.swept:
         swept_location: Path | str | None = None
         if raw_store is not None:
-            try:
-                swept_location = open_snapshot_store(found.backend, raw_store).location
-            except SnapshotStoreError:
+            if found.backend == "podman":
+                try:
+                    swept_location = PodmanSnapshotStore(raw_store).location
+                except SnapshotStoreError:
+                    swept_location = str(raw_store)
+            else:
                 swept_location = str(raw_store)
         return SweepResult(
             journal_path=found.path,
@@ -63,20 +67,23 @@ async def sweep(
     if found.store is not None and target_store is not None:
         recorded_store = open_backend_store(found.store)
         if target_store.location != recorded_store.location and found.ids:
-            try:
-                statuses = await recorded_store.status(found.ids)
-            except SnapshotStoreError as error:
-                raise SproutError(str(error)) from error
-            remaining: list[str] = []
-            for snapshot_id in found.ids:
-                presence = statuses.get(snapshot_id)
-                if presence not in VALID_PRESENCE:
-                    raise SproutError(
-                        f"snapshot store {found.backend!r} returned invalid status "
-                        f"{presence!r} for {snapshot_id!r}"
-                    )
-                if presence != "missing":
-                    remaining.append(snapshot_id)
+            if isinstance(recorded_store, PodmanSnapshotStore):
+                remaining = recorded_store.existing_artifacts(found.ids)
+            else:
+                try:
+                    statuses = await recorded_store.status(found.ids)
+                except SnapshotStoreError as error:
+                    raise SproutError(str(error)) from error
+                remaining = []
+                for snapshot_id in found.ids:
+                    presence = statuses.get(snapshot_id)
+                    if presence not in VALID_PRESENCE:
+                        raise SproutError(
+                            f"snapshot store {found.backend!r} returned invalid status "
+                            f"{presence!r} for {snapshot_id!r}"
+                        )
+                    if presence != "missing":
+                        remaining.append(snapshot_id)
             if remaining:
                 raise SproutError(
                     f"trial journal records store {recorded_store.location} which still holds "

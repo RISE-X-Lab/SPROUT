@@ -10,9 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from sprout._run.events import CHECKPOINT_CAPTURED, SANDBOX_CREATED
 from sprout._run.journal import journal_events
@@ -46,16 +47,30 @@ def journal_path(target: Path) -> Path:
     return target / "agent" / "trajectory.jsonl" if target.is_dir() else target
 
 
+def sandbox_origin_from_records(records: Sequence[Mapping[str, Any]]) -> tuple[str, str | None]:
+    """Extract ``(backend, store)`` from ``sandbox.created`` records (defaulting to ``podman``)."""
+    backend = "podman"
+    store: str | None = None
+    for record in records:
+        if record.get("type") != SANDBOX_CREATED:
+            continue
+        if record.get("backend"):
+            backend = str(record["backend"])
+            store = str(record["store"]) if record.get("store") else None
+        elif record.get("store"):
+            store = str(record["store"])
+    return backend, store
+
+
 def journal_snapshots(path: Path) -> JournalSnapshots:
     """What the journal of ``path`` (a trial directory or ``.jsonl`` file) says about its snapshots."""
     resolved = journal_path(path)
+    records = journal_events(resolved)
+    backend, store = sandbox_origin_from_records(records)
     ids: list[str] = []
-    last_seq, swept, backend, store = 0, False, "podman", None
-    for record in journal_events(resolved):
+    last_seq, swept = 0, False
+    for record in records:
         last_seq = max(last_seq, record.get("seq") or 0)
-        if record.get("type") == SANDBOX_CREATED and record.get("backend"):
-            backend = str(record["backend"])
-            store = str(record["store"]) if record.get("store") else None
         if record.get("type") == CHECKPOINT_CAPTURED and record.get("snapshot_id"):
             if record["snapshot_id"] not in ids:
                 ids.append(record["snapshot_id"])
@@ -135,6 +150,8 @@ async def sweep_async(snapshots: JournalSnapshots, store: SnapshotStore | Path |
     snapshot_store = (
         store if isinstance(store, SnapshotStore) else open_snapshot_store(snapshots.backend, store)
     )
+    if isinstance(snapshot_store, PodmanSnapshotStore):
+        snapshot_store.require_btrfs()
     deleted = failed = 0
     for snapshot_id in snapshots.ids:
         try:
