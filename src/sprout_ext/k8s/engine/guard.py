@@ -12,21 +12,18 @@ import sys
 import time
 from pathlib import Path
 
-from .freezer import Freezer
+from .freezer import Freezer, write_note
 
 INTERVAL = 0.25
+#: Seconds past deadline before an already-thawed note is discarded as abandoned.
+STALE_GRACE = 60.0
 log = logging.getLogger("sprout_ext.k8s.guard")
 
-
-def write_note(note: Path, mount_point: str, deadline: float) -> None:
-    """Atomically record that a freeze of ``mount_point`` is starting."""
-    temporary = note.with_suffix(".new")
-    temporary.write_text(json.dumps({"mount": mount_point, "until": time.monotonic() + deadline}))
-    temporary.rename(note)
+__all__ = ["INTERVAL", "STALE_GRACE", "main", "sweep", "write_note"]
 
 
-def sweep(notes: Path) -> list[str]:
-    """Thaw every disk whose note passed its deadline and return thawed mount points."""
+def sweep(notes: Path, *, stale_grace: float = STALE_GRACE) -> list[str]:
+    """Thaw every disk whose note passed its deadline and discard abandoned notes."""
     thawed: list[str] = []
     for note in notes.glob("*.json"):
         try:
@@ -37,11 +34,16 @@ def sweep(notes: Path) -> list[str]:
             log.warning("guard: discarding corrupt note %s: %s", note, error)
             note.unlink(missing_ok=True)
             continue
-        if time.monotonic() < content["until"]:
+        now = time.monotonic()
+        until = float(content["until"])
+        if now < until:
             continue
         try:
             if Freezer.recover(Path(content["mount"])):
                 thawed.append(content["mount"])
+                note.unlink(missing_ok=True)
+            elif now >= until + stale_grace:
+                log.info("guard: removing stale already-thawed note for %s", content["mount"])
                 note.unlink(missing_ok=True)
         except FileNotFoundError:
             log.info("guard: %s is gone", content["mount"])

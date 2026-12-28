@@ -93,17 +93,64 @@ def module_name_of(rel: str) -> str:
     return ".".join(parts)
 
 
-def imported_targets(tree: ast.AST) -> list[tuple[int, str]]:
-    """Extract (lineno, module_name) pairs from all import statements."""
+def package_parts_of(rel: str) -> list[str]:
+    """Return the package path parts for resolving relative imports in ``rel``."""
+    parts = list(PurePosixPath(rel).relative_to("src").with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        return parts[:-1]
+    return parts[:-1]
+
+
+def _is_type_checking_guard(test: ast.expr) -> bool:
+    """Return True for ``if TYPE_CHECKING:`` or ``if typing.TYPE_CHECKING:`` guards."""
+    if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+        return True
+    return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+
+
+def _resolve_import_from(node: ast.ImportFrom, pkg_parts: list[str]) -> tuple[str, list[str]]:
+    """Resolve an absolute or relative ``ImportFrom`` into ``(base_module, full_targets)``."""
+    if node.level > 0:
+        keep = len(pkg_parts) - node.level + 1
+        prefix = pkg_parts[:keep] if keep > 0 else []
+        base = ".".join([*prefix, *([node.module] if node.module else [])])
+    else:
+        base = node.module or ""
+    targets: list[str] = []
+    if base:
+        targets.append(base)
+    for alias in node.names:
+        if alias.name == "*":
+            continue
+        targets.append(f"{base}.{alias.name}" if base else alias.name)
+    return base, targets
+
+
+def imported_targets(
+    tree: ast.AST, *, rel: str = "", include_type_checking: bool = True
+) -> list[tuple[int, str]]:
+    """Extract ``(lineno, resolved_module)`` pairs from all absolute and relative imports."""
+    pkg_parts = package_parts_of(rel) if rel.startswith("src/") else []
     found: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
+
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, ast.If) and not include_type_checking and _is_type_checking_guard(node.test):
+            for child in node.orelse:
+                visit(child)
+            return
         if isinstance(node, ast.Import):
             for alias in node.names:
                 found.append((node.lineno, alias.name))
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            found.append((node.lineno, node.module))
-            for alias in node.names:
-                found.append((node.lineno, f"{node.module}.{alias.name}"))
+            return
+        if isinstance(node, ast.ImportFrom):
+            _, targets = _resolve_import_from(node, pkg_parts)
+            for target in targets:
+                found.append((node.lineno, target))
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
     return found
 
 
@@ -133,7 +180,7 @@ def check_python_file(
     is_k8s = rel.startswith("src/sprout_ext/k8s/")
     mod_name = module_name_of(rel) if is_ext else ""
 
-    for lineno, mod in imported_targets(tree):
+    for lineno, mod in imported_targets(tree, rel=rel, include_type_checking=True):
         top = mod.partition(".")[0]
         if is_core and top == "sprout_ext":
             findings.append(f"{rel}:{lineno}: [core_no_ext_imports] Core must not import {mod}")
@@ -159,9 +206,16 @@ def check_python_file(
                     f"HTTP client {mod} allowed only in coord/client.py, rl/meter.py, or k8s/transport.py"
                 )
 
+    if is_ext:
+        for _, mod in imported_targets(tree, rel=rel, include_type_checking=False):
+            if mod == "sprout_ext" or mod.startswith("sprout_ext."):
+                ext_imports[mod_name].add(mod)
+
+    pkg_parts = package_parts_of(rel) if rel.startswith("src/") else []
     for node in ast.walk(tree):
-        if is_ext and isinstance(node, ast.ImportFrom) and node.module:
-            if node.module.startswith(("sprout.", "sprout_sandbox.")) or node.module in {
+        if is_ext and isinstance(node, ast.ImportFrom):
+            base, _ = _resolve_import_from(node, pkg_parts)
+            if base.startswith(("sprout.", "sprout_sandbox.")) or base in {
                 "sprout",
                 "sprout_sandbox",
             }:
@@ -169,16 +223,8 @@ def check_python_file(
                     if alias.name.startswith("_"):
                         findings.append(
                             f"{rel}:{node.lineno}: [ext_no_core_private_imports] "
-                            f"Extension must not import private Core symbol {node.module}.{alias.name}"
+                            f"Extension must not import private Core symbol {base}.{alias.name}"
                         )
-            if node.module.startswith("sprout_ext."):
-                ext_imports[mod_name].add(node.module)
-                for alias in node.names:
-                    ext_imports[mod_name].add(f"{node.module}.{alias.name}")
-        elif is_ext and isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.startswith("sprout_ext."):
-                    ext_imports[mod_name].add(alias.name)
         if (
             is_ext
             and rel != EXT_SCHEMA_OWNER
@@ -208,12 +254,20 @@ def check_python_file(
 
 
 def find_import_cycles(ext_modules: set[str], raw_imports: dict[str, set[str]]) -> list[str]:
-    """Detect circular internal dependencies across src/sprout_ext modules."""
+    """Detect circular runtime dependencies across src/sprout_ext (including parent __init__ edges)."""
     graph: dict[str, set[str]] = defaultdict(set)
     for src_mod in sorted(ext_modules):
         for target in raw_imports.get(src_mod, set()):
             if target in ext_modules and target != src_mod:
                 graph[src_mod].add(target)
+            # Importing ``a.b.c`` also executes ancestor package ``__init__.py`` modules.
+            parts = target.split(".")
+            for i in range(1, len(parts)):
+                ancestor = ".".join(parts[:i])
+                if ancestor in ext_modules and ancestor != src_mod:
+                    # Importing a sibling does not re-enter an already-initializing ancestor package.
+                    if not src_mod.startswith(ancestor + "."):
+                        graph[src_mod].add(ancestor)
     state: dict[str, int] = {}
     stack: list[str] = []
     cycles: list[str] = []

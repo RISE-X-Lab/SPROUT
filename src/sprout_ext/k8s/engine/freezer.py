@@ -90,10 +90,15 @@ def write_out(call: Callable[[int], None], mount_fd: int) -> None:
         raise WriteLost(f"write-back failed: {error}") from error
 
 
+def write_note(note: Path, mount_point: str, deadline: float) -> None:
+    """Atomically record that a freeze of ``mount_point`` is starting."""
+    temporary = note.with_suffix(".new")
+    temporary.write_text(json.dumps({"mount": mount_point, "until": time.monotonic() + deadline}))
+    temporary.rename(note)
+
+
 def serve(copy: Callable[[int, int], None] = clone) -> None:
     """Run the helper process: read one JSON target path per line and reply with JSON lines."""
-    from .guard import write_note
-
     mount_point, disk, note, deadline = sys.argv[1], sys.argv[2], Path(sys.argv[3]), float(sys.argv[4])
     mount_fd = int(sys.argv[5])
     disk_fd = os.open(disk, os.O_RDONLY)
@@ -269,12 +274,24 @@ class Freezer:
             try:
                 helper.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                log.warning("freezer %s: helper pid=%s hung on close; killing", self._mount_point, helper.pid)
+                log.warning(
+                    "freezer %s: helper pid=%s hung on close; thawing and killing",
+                    self._mount_point,
+                    helper.pid,
+                )
+                try:
+                    thaw(self._mount_fd)
+                except OSError as error:
+                    log.warning("freezer %s: thaw before kill failed: %s", self._mount_point, error)
                 helper.kill()
                 try:
                     helper.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
                     log.error("freezer %s: killed helper pid=%s did not exit", self._mount_point, helper.pid)
+                try:
+                    thaw(self._mount_fd)
+                except OSError as error:
+                    log.warning("freezer %s: thaw after kill failed: %s", self._mount_point, error)
         os.close(self._mount_fd)
 
 

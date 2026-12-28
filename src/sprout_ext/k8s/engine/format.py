@@ -60,6 +60,11 @@ def is_valid_snapshot_id(snapshot_id: object) -> bool:
     )
 
 
+def is_valid_root_digest(value: object) -> bool:
+    """Return True when ``value`` is a lowercase 64-character hex root digest."""
+    return isinstance(value, str) and bool(_ROOT_HEX_RE.fullmatch(value))
+
+
 def digest(data: bytes | memoryview) -> bytes:
     """Return the 32-byte BLAKE2b digest of ``data``."""
     return hashlib.blake2b(data, digest_size=32).digest()
@@ -158,18 +163,39 @@ class Root:
             body = json.loads(zlib.decompress(data))
         except (zlib.error, ValueError) as error:
             raise CorruptObject(f"root {name}: invalid payload: {error}") from error
-        if body["version"] != FORMAT_VERSION:
-            raise SnapshotError(f"root {name}: unknown format version {body['version']}")
-        packs = [bytes.fromhex(pack) for pack in body["packs"]]
-        return Root(
-            disk_size=body["disk_size"],
-            chunk_size=body["chunk_size"],
-            layers=tuple(body["layers"]),
-            labels=body["labels"],
-            segments={
+        if body.get("version") != FORMAT_VERSION:
+            raise SnapshotError(f"root {name}: unknown format version {body.get('version')}")
+        raw_layers = body.get("layers")
+        if not isinstance(raw_layers, list) or not all(is_valid_root_digest(layer) for layer in raw_layers):
+            raise CorruptObject(f"root {name}: invalid layers list")
+        disk_size = body.get("disk_size")
+        chunk_size = body.get("chunk_size")
+        if (
+            not isinstance(disk_size, int)
+            or isinstance(disk_size, bool)
+            or disk_size < 0
+            or not isinstance(chunk_size, int)
+            or isinstance(chunk_size, bool)
+            or chunk_size <= 0
+        ):
+            raise CorruptObject(f"root {name}: invalid disk_size/chunk_size")
+        raw_labels = body.get("labels", {})
+        if not isinstance(raw_labels, dict):
+            raise CorruptObject(f"root {name}: invalid labels")
+        try:
+            packs = [bytes.fromhex(pack) for pack in body["packs"]]
+            segments = {
                 i: SegmentRef(bytes.fromhex(name_), packs[p], offset, length, raw)
                 for i, p, offset, length, raw, name_ in body["segments"]
-            },
+            }
+        except (KeyError, TypeError, ValueError, IndexError) as error:
+            raise CorruptObject(f"root {name}: malformed packs/segments: {error}") from error
+        return Root(
+            disk_size=disk_size,
+            chunk_size=chunk_size,
+            layers=tuple(raw_layers),
+            labels={str(k): str(v) for k, v in raw_labels.items()},
+            segments=segments,
         )
 
 

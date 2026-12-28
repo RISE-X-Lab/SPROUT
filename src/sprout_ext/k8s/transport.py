@@ -15,6 +15,7 @@ import http.client
 import logging
 import os
 import random
+import re
 import ssl
 import tempfile
 import threading
@@ -36,6 +37,25 @@ S3_ENDPOINT_ENV_VARS = ("SPROUT_K8S_S3_ENDPOINT", "AWS_ENDPOINT_URL")
 _IN_CLUSTER_TOKEN = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
 _IN_CLUSTER_CA = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
 _IN_CLUSTER_NS = Path("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+_BAD_PATH_CHARS = frozenset("/\\?#%")
+
+
+def _validate_path_segment(value: object, label: str) -> str:
+    """Validate one URL path segment, rejecting traversal, separators, whitespace, and control chars."""
+    if not isinstance(value, str) or not value or value in (".", ".."):
+        raise ValueError(f"invalid {label}: {value!r}")
+    if any(ch in _BAD_PATH_CHARS or ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError(f"invalid {label}: {value!r}")
+    return value
+
+
+def _cleanup_paths(paths: list[Path] | tuple[Path, ...]) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            log.debug("failed to unlink temp kubeconfig PEM %s", path)
 
 
 class StoreConfigError(SnapshotError):
@@ -74,27 +94,52 @@ class K8sApiError(RuntimeError):
         self.status_code = status_code
 
 
+def _validate_uri_parts(raw: str, *, allow_s3: bool) -> tuple[str, str, int | None, str]:
+    """Parse and strictly validate URI scheme, host/bucket, optional port, and normalized path."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise StoreConfigError("snapshot store location must be a non-empty URI")
+    stripped = raw.strip()
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
+        raise StoreConfigError(f"store URI must not contain whitespace or control chars: {raw!r}")
+    parts = urlsplit(stripped)
+    allowed = ("s3", "http", "https") if allow_s3 else ("http", "https")
+    if parts.scheme not in allowed:
+        raise StoreConfigError(f"unsupported store URI scheme {parts.scheme!r} in {raw!r}")
+    if parts.username is not None or parts.password is not None:
+        raise StoreConfigError(f"store URI must not contain userinfo credentials: {raw!r}")
+    if parts.query or parts.fragment:
+        raise StoreConfigError(f"store URI must not contain query or fragment: {raw!r}")
+    try:
+        port = parts.port
+    except ValueError as error:
+        raise StoreConfigError(f"invalid port in store URI {raw!r}: {error}") from error
+    host = parts.hostname or ""
+    if not host:
+        raise StoreConfigError(f"store URI missing host/bucket: {raw!r}")
+    if parts.scheme == "s3":
+        if port is not None or ":" in parts.netloc:
+            raise StoreConfigError(f"s3:// URI bucket must not include a port: {raw!r}")
+        if not _BUCKET_RE.fullmatch(host) or ".." in host:
+            raise StoreConfigError(f"invalid s3:// bucket name {host!r} in {raw!r}")
+    path = parts.path.rstrip("/")
+    for segment in path.split("/"):
+        if segment in (".", ".."):
+            raise StoreConfigError(f"store URI path must not contain traversal segment {segment!r}: {raw!r}")
+    return parts.scheme, host, port, path
+
+
 def normalize_store_location(location: str) -> str:
     """Validate and canonicalize an object store location URI (removing trailing slashes)."""
-    if not isinstance(location, str) or not location.strip():
-        raise StoreConfigError("snapshot store location must be a non-empty URI")
-    stripped = location.strip()
-    parts = urlsplit(stripped)
-    if parts.scheme not in ("s3", "http", "https"):
-        raise StoreConfigError(f"unsupported store URI scheme {parts.scheme!r} in {location!r}")
-    if not parts.netloc:
-        raise StoreConfigError(f"store URI missing host/bucket: {location!r}")
-    if parts.query or parts.fragment:
-        raise StoreConfigError(f"store URI must not contain query or fragment: {location!r}")
-    path = parts.path.rstrip("/")
-    return f"{parts.scheme}://{parts.netloc}{path}"
+    scheme, host, port, path = _validate_uri_parts(location, allow_s3=True)
+    netloc = f"{host}:{port}" if port is not None else host
+    return f"{scheme}://{netloc}{path}"
 
 
 def resolve_http_endpoint(location: str, *, endpoint_url: str | None = None) -> tuple[str, str]:
     """Return ``(canonical_location, http_base_url)`` for ``s3://`` or ``http(s)://`` URIs."""
     canonical = normalize_store_location(location)
-    parts = urlsplit(canonical)
-    if parts.scheme in ("http", "https"):
+    scheme, host, _, path = _validate_uri_parts(canonical, allow_s3=True)
+    if scheme in ("http", "https"):
         return canonical, canonical
     endpoint = endpoint_url
     if not endpoint:
@@ -108,13 +153,11 @@ def resolve_http_endpoint(location: str, *, endpoint_url: str | None = None) -> 
             f"cannot resolve {canonical!r} without an HTTP endpoint; set SPROUT_K8S_S3_ENDPOINT "
             f"or AWS_ENDPOINT_URL"
         )
-    ep = urlsplit(endpoint.strip())
-    if ep.scheme not in ("http", "https") or not ep.hostname:
-        raise StoreConfigError(f"invalid S3 endpoint URL: {endpoint!r}")
-    bucket = parts.netloc
-    prefix = parts.path.strip("/")
-    base = endpoint.strip().rstrip("/")
-    http_url = f"{base}/{bucket}/{prefix}" if prefix else f"{base}/{bucket}"
+    ep_scheme, ep_host, ep_port, ep_path = _validate_uri_parts(endpoint, allow_s3=False)
+    ep_netloc = f"{ep_host}:{ep_port}" if ep_port is not None else ep_host
+    base = f"{ep_scheme}://{ep_netloc}{ep_path}"
+    prefix = path.strip("/")
+    http_url = f"{base}/{host}/{prefix}" if prefix else f"{base}/{host}"
     return canonical, http_url
 
 
@@ -145,7 +188,7 @@ class Store:
             else None
         )
         self._local = threading.local()
-        self._connections: list[http.client.HTTPConnection] = []
+        self._connections: set[http.client.HTTPConnection] = set()
         self._conn_lock = threading.Lock()
 
     def _new_connection(self) -> http.client.HTTPConnection:
@@ -156,8 +199,13 @@ class Store:
         else:
             conn = http.client.HTTPConnection(self._host, self._port, timeout=self._timeout)
         with self._conn_lock:
-            self._connections.append(conn)
+            self._connections.add(conn)
         return conn
+
+    def _discard_connection(self, connection: http.client.HTTPConnection) -> None:
+        connection.close()
+        with self._conn_lock:
+            self._connections.discard(connection)
 
     def _once(self, method: str, key: str, body: bytes | None, headers: dict[str, str]) -> tuple[int, bytes]:
         connection: http.client.HTTPConnection | None = getattr(self._local, "connection", None)
@@ -171,7 +219,7 @@ class Store:
             response = connection.getresponse()
             data = response.read()
         except (OSError, http.client.HTTPException):
-            connection.close()
+            self._discard_connection(connection)
             self._local.connection = None
             raise
         if method == "HEAD":
@@ -248,7 +296,8 @@ class Store:
     def close(self) -> None:
         """Close tracked HTTP connections."""
         with self._conn_lock:
-            conns, self._connections = self._connections, []
+            conns = list(self._connections)
+            self._connections.clear()
         for conn in conns:
             conn.close()
 
@@ -307,32 +356,36 @@ class NodeAgentClient:
         timeout: float = 180.0,
     ) -> dict[str, Any]:
         """Prepare a writable overlay rootfs for ``sandbox_id`` (fresh or restored)."""
-        payload: dict[str, Any] = {"sandbox_id": sandbox_id, "image": image, "store": store}
+        safe_id = _validate_path_segment(sandbox_id, "sandbox_id")
+        payload: dict[str, Any] = {"sandbox_id": safe_id, "image": image, "store": store}
         if snapshot_id is not None:
-            payload["snapshot_id"] = snapshot_id
+            payload["snapshot_id"] = _validate_path_segment(snapshot_id, "snapshot_id")
         return self._call("POST", "/v1/sandboxes/prepare", payload=payload, timeout=timeout)
 
     def snapshot(self, sandbox_id: str, *, name: str, timeout: float = 90.0) -> dict[str, Any]:
         """Clone the sandbox writable disk and return its stable ``snapshot_id``."""
+        safe_id = _validate_path_segment(sandbox_id, "sandbox_id")
         return self._call(
             "POST",
-            f"/v1/sandboxes/{quote(sandbox_id, safe='')}/snapshot",
+            f"/v1/sandboxes/{quote(safe_id, safe='')}/snapshot",
             payload={"name": name},
             timeout=timeout,
         )
 
     def flush(self, sandbox_id: str, *, timeout: float = 300.0) -> dict[str, Any]:
         """Wait for all background uploads of ``sandbox_id`` to become durable."""
+        safe_id = _validate_path_segment(sandbox_id, "sandbox_id")
         return self._call(
             "POST",
-            f"/v1/sandboxes/{quote(sandbox_id, safe='')}/flush",
+            f"/v1/sandboxes/{quote(safe_id, safe='')}/flush",
             payload={"timeout": timeout},
             timeout=timeout + 15.0,
         )
 
     def cleanup(self, sandbox_id: str, *, timeout: float = 60.0) -> dict[str, Any]:
         """Unmount and delete local resources for ``sandbox_id``."""
-        return self._call("DELETE", f"/v1/sandboxes/{quote(sandbox_id, safe='')}", timeout=timeout)
+        safe_id = _validate_path_segment(sandbox_id, "sandbox_id")
+        return self._call("DELETE", f"/v1/sandboxes/{quote(safe_id, safe='')}", timeout=timeout)
 
 
 @dataclass(frozen=True)
@@ -418,39 +471,43 @@ def _parse_kubeconfig(
         raise K8sApiError(0, f"kubeconfig cluster {ctx.get('cluster')!r} has no server URL")
 
     scratch: list[Path] = []
-    verify_tls = not bool(cluster.get("insecure-skip-tls-verify", False))
-    ca_path: str | None = None
-    if cluster.get("certificate-authority-data"):
-        ca_path = _write_temp_pem(str(cluster["certificate-authority-data"]), ".ca.pem", scratch)
-    elif cluster.get("certificate-authority"):
-        ca_path = str((path.parent / str(cluster["certificate-authority"])).resolve())
+    try:
+        verify_tls = not bool(cluster.get("insecure-skip-tls-verify", False))
+        ca_path: str | None = None
+        if cluster.get("certificate-authority-data"):
+            ca_path = _write_temp_pem(str(cluster["certificate-authority-data"]), ".ca.pem", scratch)
+        elif cluster.get("certificate-authority"):
+            ca_path = str((path.parent / str(cluster["certificate-authority"])).resolve())
 
-    cert_path: str | None = None
-    key_path: str | None = None
-    if user.get("client-certificate-data"):
-        cert_path = _write_temp_pem(str(user["client-certificate-data"]), ".cert.pem", scratch)
-    elif user.get("client-certificate"):
-        cert_path = str((path.parent / str(user["client-certificate"])).resolve())
-    if user.get("client-key-data"):
-        key_path = _write_temp_pem(str(user["client-key-data"]), ".key.pem", scratch)
-    elif user.get("client-key"):
-        key_path = str((path.parent / str(user["client-key"])).resolve())
+        cert_path: str | None = None
+        key_path: str | None = None
+        if user.get("client-certificate-data"):
+            cert_path = _write_temp_pem(str(user["client-certificate-data"]), ".cert.pem", scratch)
+        elif user.get("client-certificate"):
+            cert_path = str((path.parent / str(user["client-certificate"])).resolve())
+        if user.get("client-key-data"):
+            key_path = _write_temp_pem(str(user["client-key-data"]), ".key.pem", scratch)
+        elif user.get("client-key"):
+            key_path = str((path.parent / str(user["client-key"])).resolve())
 
-    token = str(user["token"]) if user.get("token") else None
-    if token is None and user.get("tokenFile"):
-        token = (path.parent / str(user["tokenFile"])).read_text(encoding="utf-8").strip()
+        token = str(user["token"]) if user.get("token") else None
+        if token is None and user.get("tokenFile"):
+            token = (path.parent / str(user["tokenFile"])).read_text(encoding="utf-8").strip()
 
-    resolved_ns = namespace or str(ctx.get("namespace") or "default")
-    return K8sConnectionConfig(
-        server=server,
-        namespace=resolved_ns,
-        bearer_token=token,
-        ca_cert_path=ca_path,
-        client_cert_path=cert_path,
-        client_key_path=key_path,
-        verify_tls=verify_tls,
-        temp_files=tuple(scratch),
-    )
+        resolved_ns = namespace or str(ctx.get("namespace") or "default")
+        return K8sConnectionConfig(
+            server=server,
+            namespace=resolved_ns,
+            bearer_token=token,
+            ca_cert_path=ca_path,
+            client_cert_path=cert_path,
+            client_key_path=key_path,
+            verify_tls=verify_tls,
+            temp_files=tuple(scratch),
+        )
+    except BaseException:
+        _cleanup_paths(scratch)
+        raise
 
 
 class K8sApiClient:
@@ -458,35 +515,39 @@ class K8sApiClient:
 
     def __init__(self, config: K8sConnectionConfig, *, timeout: float = 30.0) -> None:
         self.config = config
-        headers: dict[str, str] = {"Accept": "application/json"}
-        if config.bearer_token:
-            headers["Authorization"] = f"Bearer {config.bearer_token}"
-        verify: bool | ssl.SSLContext
-        has_client_cert = bool(config.client_cert_path and config.client_key_path)
-        if not config.verify_tls:
-            if has_client_cert:
-                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                assert config.client_cert_path is not None and config.client_key_path is not None
-                ctx.load_cert_chain(certfile=config.client_cert_path, keyfile=config.client_key_path)
+        try:
+            headers: dict[str, str] = {"Accept": "application/json"}
+            if config.bearer_token:
+                headers["Authorization"] = f"Bearer {config.bearer_token}"
+            verify: bool | ssl.SSLContext
+            has_client_cert = bool(config.client_cert_path and config.client_key_path)
+            if not config.verify_tls:
+                if has_client_cert:
+                    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    ctx.check_hostname = False
+                    ctx.verify_mode = ssl.CERT_NONE
+                    assert config.client_cert_path is not None and config.client_key_path is not None
+                    ctx.load_cert_chain(certfile=config.client_cert_path, keyfile=config.client_key_path)
+                    verify = ctx
+                else:
+                    verify = False
+            elif config.ca_cert_path or has_client_cert:
+                ctx = ssl.create_default_context(cafile=config.ca_cert_path)
+                if has_client_cert:
+                    assert config.client_cert_path is not None and config.client_key_path is not None
+                    ctx.load_cert_chain(certfile=config.client_cert_path, keyfile=config.client_key_path)
                 verify = ctx
             else:
-                verify = False
-        elif config.ca_cert_path or has_client_cert:
-            ctx = ssl.create_default_context(cafile=config.ca_cert_path)
-            if has_client_cert:
-                assert config.client_cert_path is not None and config.client_key_path is not None
-                ctx.load_cert_chain(certfile=config.client_cert_path, keyfile=config.client_key_path)
-            verify = ctx
-        else:
-            verify = True
-        self._client = httpx.Client(
-            base_url=config.server,
-            headers=headers,
-            verify=verify,
-            timeout=httpx.Timeout(timeout, connect=min(10.0, timeout)),
-        )
+                verify = True
+            self._client = httpx.Client(
+                base_url=config.server,
+                headers=headers,
+                verify=verify,
+                timeout=httpx.Timeout(timeout, connect=min(10.0, timeout)),
+            )
+        except BaseException:
+            _cleanup_paths(config.temp_files)
+            raise
 
     def _request(self, method: str, path: str, *, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
         try:
@@ -506,20 +567,23 @@ class K8sApiClient:
 
     def create_pod(self, namespace: str, manifest: Mapping[str, Any]) -> dict[str, Any]:
         """Create a Pod in ``namespace``."""
-        return self._request("POST", f"/api/v1/namespaces/{quote(namespace, safe='')}/pods", payload=manifest)
+        ns = _validate_path_segment(namespace, "namespace")
+        return self._request("POST", f"/api/v1/namespaces/{quote(ns, safe='')}/pods", payload=manifest)
 
     def get_pod(self, namespace: str, name: str) -> dict[str, Any]:
         """Fetch one Pod object."""
-        return self._request(
-            "GET", f"/api/v1/namespaces/{quote(namespace, safe='')}/pods/{quote(name, safe='')}"
-        )
+        ns = _validate_path_segment(namespace, "namespace")
+        pod = _validate_path_segment(name, "pod_name")
+        return self._request("GET", f"/api/v1/namespaces/{quote(ns, safe='')}/pods/{quote(pod, safe='')}")
 
     def delete_pod(self, namespace: str, name: str, *, grace_period_seconds: int = 0) -> None:
         """Delete a Pod idempotently (404 ignored)."""
+        ns = _validate_path_segment(namespace, "namespace")
+        pod = _validate_path_segment(name, "pod_name")
         try:
             self._request(
                 "DELETE",
-                f"/api/v1/namespaces/{quote(namespace, safe='')}/pods/{quote(name, safe='')}"
+                f"/api/v1/namespaces/{quote(ns, safe='')}/pods/{quote(pod, safe='')}"
                 f"?gracePeriodSeconds={grace_period_seconds}",
             )
         except K8sApiError as error:
@@ -528,7 +592,8 @@ class K8sApiClient:
 
     def get_node(self, name: str) -> dict[str, Any]:
         """Fetch one Node object."""
-        return self._request("GET", f"/api/v1/nodes/{quote(name, safe='')}")
+        node = _validate_path_segment(name, "node_name")
+        return self._request("GET", f"/api/v1/nodes/{quote(node, safe='')}")
 
     def list_nodes(self) -> list[dict[str, Any]]:
         """List all cluster Nodes."""
@@ -537,19 +602,22 @@ class K8sApiClient:
 
     def create_network_policy(self, namespace: str, manifest: Mapping[str, Any]) -> dict[str, Any]:
         """Create a NetworkPolicy in ``namespace``."""
+        ns = _validate_path_segment(namespace, "namespace")
         return self._request(
             "POST",
-            f"/apis/networking.k8s.io/v1/namespaces/{quote(namespace, safe='')}/networkpolicies",
+            f"/apis/networking.k8s.io/v1/namespaces/{quote(ns, safe='')}/networkpolicies",
             payload=manifest,
         )
 
     def delete_network_policy(self, namespace: str, name: str) -> None:
         """Delete a NetworkPolicy idempotently (404 ignored)."""
+        ns = _validate_path_segment(namespace, "namespace")
+        pol = _validate_path_segment(name, "policy_name")
         try:
             self._request(
                 "DELETE",
-                f"/apis/networking.k8s.io/v1/namespaces/{quote(namespace, safe='')}/"
-                f"networkpolicies/{quote(name, safe='')}",
+                f"/apis/networking.k8s.io/v1/namespaces/{quote(ns, safe='')}/"
+                f"networkpolicies/{quote(pol, safe='')}",
             )
         except K8sApiError as error:
             if error.status_code != 404:
@@ -558,8 +626,4 @@ class K8sApiClient:
     def close(self) -> None:
         """Close the HTTP client and remove temporary PEM files extracted from kubeconfig."""
         self._client.close()
-        for path in self.config.temp_files:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                log.debug("failed to unlink temp kubeconfig PEM %s", path)
+        _cleanup_paths(self.config.temp_files)

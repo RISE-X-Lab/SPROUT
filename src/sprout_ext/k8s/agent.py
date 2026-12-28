@@ -33,6 +33,7 @@ from sprout_ext.k8s.engine.format import (
     SnapshotError,
     SnapshotManifest,
     image_manifest_key,
+    is_valid_root_digest,
     manifest_key,
     validate_snapshot_id,
 )
@@ -135,6 +136,7 @@ class _SandboxHandle:
     step_to_id: dict[int, str] = field(default_factory=dict)
     step_to_name: dict[int, str] = field(default_factory=dict)
     present_steps: set[int] = field(default_factory=set)
+    closed: bool = False
     manifest_lock: threading.Lock = field(default_factory=threading.Lock)
     op_lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -201,6 +203,7 @@ class NodeSnapshotAgent:
 
         self._lock = threading.Lock()
         self._sandboxes: dict[str, _SandboxHandle] = {}
+        self._preparing: set[str] = set()
         self._stores: dict[str, Store] = {}
         self._publishers: dict[str, Publisher] = {}
         self._chunk_index = ChunkIndex()
@@ -270,8 +273,9 @@ class NodeSnapshotAgent:
             root_digest: str | None = None
             try:
                 meta = json.loads(store.get(img_key).decode("utf-8"))
-                candidate = str(meta.get("root") or "")
-                if candidate and store.exists(f"roots/{candidate}"):
+                candidate = meta.get("root") if isinstance(meta, dict) else None
+                if is_valid_root_digest(candidate) and store.exists(f"roots/{candidate}"):
+                    assert isinstance(candidate, str)
                     root_digest = candidate
             except (ObjectMissing, ValueError, SnapshotError):
                 root_digest = None
@@ -290,7 +294,17 @@ class NodeSnapshotAgent:
         img_key = image_manifest_key(slug)
         try:
             meta = json.loads(store.get(img_key).decode("utf-8"))
-            root_digest = str(meta["root"])
+            candidate = meta.get("root") if isinstance(meta, dict) else None
+            if not is_valid_root_digest(candidate):
+                raise AgentRequestError(
+                    502,
+                    f"corrupt base image manifest for {image!r}: invalid root digest {candidate!r}",
+                    code="corrupt_manifest",
+                )
+            assert isinstance(candidate, str)
+            root_digest = candidate
+        except AgentRequestError:
+            raise
         except (ObjectMissing, KeyError, ValueError, SnapshotError) as error:
             raise AgentRequestError(
                 404, f"base image {image!r} is not staged locally or in store {store.location}: {error}"
@@ -317,6 +331,9 @@ class NodeSnapshotAgent:
         publisher = self._get_publisher(store)
         remote: RemoteSnapshot | None = None
         extra_lazy: LazyDisk | None = None
+        disk: SandboxDisk | None = None
+        rootfs = directory / "rootfs"
+        rootfs_mounted = False
         try:
             if restored_root is not None:
                 remote = RemoteSnapshot(
@@ -343,16 +360,24 @@ class NodeSnapshotAgent:
                 notes=self.notes_dir,
                 on_durable=on_durable,
             )
-            rootfs = directory / "rootfs"
             mount_overlay(lowers, disk.mount_point, rootfs)
+            rootfs_mounted = True
             return _XfsDiskSession(
                 directory=directory, disk=disk, rootfs=rootfs, remote=remote, extra_lazy=extra_lazy
             )
         except BaseException:
+            if rootfs_mounted and os.path.ismount(rootfs):
+                try:
+                    unmount(rootfs)
+                except RuntimeError:
+                    unmount(rootfs, lazy=True)
+            if disk is not None:
+                disk.close(unmount_disk=True)
             if remote is not None:
                 remote.close()
             if extra_lazy is not None:
                 extra_lazy.close()
+            shutil.rmtree(directory, ignore_errors=True)
             raise
 
     def _resolve_restore_manifest(self, store: Store, snapshot_id: str) -> SnapshotManifest:
@@ -409,59 +434,68 @@ class NodeSnapshotAgent:
         except ValueError as error:
             raise AgentRequestError(400, f"invalid sandbox_id: {error}", code="invalid_sandbox_id") from error
         with self._lock:
-            if sandbox_id in self._sandboxes:
+            if sandbox_id in self._sandboxes or sandbox_id in self._preparing:
                 raise AgentRequestError(
-                    409, f"sandbox {sandbox_id!r} already prepared", code="already_exists"
+                    409,
+                    f"sandbox {sandbox_id!r} already exists or is preparing",
+                    code="already_exists",
                 )
+            self._preparing.add(sandbox_id)
 
-        store = self._get_store(store_location)
-        restored_root: str | None = None
-        if snapshot_id is not None:
-            manifest = self._resolve_restore_manifest(store, snapshot_id)
-            restored_root = manifest.root
-
-        handle_box: list[_SandboxHandle] = []
-
-        def on_durable(step: int, record: Durable) -> None:
-            handle = handle_box[0]
-            sid = handle.step_to_id[step]
-            name = handle.step_to_name.get(step, f"step-{step}")
-            with handle.manifest_lock:
-                manifest = SnapshotManifest(
-                    snapshot_id=sid,
-                    status="present",
-                    root=record.published.root,
-                    layers=handle.session.layers,
-                    image=handle.image,
-                    sandbox_id=handle.sandbox_id,
-                    step=step,
-                    created_at=datetime.now(UTC).isoformat(),
-                    labels={"name": name, "node": self.node_name},
-                )
-                handle.store.put(manifest_key(sid), manifest.encode())
-                handle.present_steps.add(step)
-
-        factory = self._session_factory or self._create_xfs_session
         try:
-            session = factory(sandbox_id, image, store, snapshot_id, restored_root, on_durable)
-        except AgentRequestError:
-            raise
-        except SnapshotError as error:
-            raise AgentRequestError(502, f"prepare failed for {sandbox_id!r}: {error}") from error
-        except (OSError, RuntimeError, ValueError) as error:
-            raise AgentRequestError(500, f"prepare failed for {sandbox_id!r}: {error}") from error
+            store = self._get_store(store_location)
+            restored_root: str | None = None
+            if snapshot_id is not None:
+                manifest = self._resolve_restore_manifest(store, snapshot_id)
+                restored_root = manifest.root
 
-        handle = _SandboxHandle(
-            sandbox_id=sandbox_id,
-            image=image,
-            store_location=store.location,
-            store=store,
-            session=session,
-            restored_from=snapshot_id,
-        )
-        handle_box.append(handle)
-        with self._lock:
-            self._sandboxes[sandbox_id] = handle
+            handle_box: list[_SandboxHandle] = []
+
+            def on_durable(step: int, record: Durable) -> None:
+                handle = handle_box[0]
+                sid = handle.step_to_id[step]
+                name = handle.step_to_name.get(step, f"step-{step}")
+                with handle.manifest_lock:
+                    if handle.closed:
+                        return
+                    manifest = SnapshotManifest(
+                        snapshot_id=sid,
+                        status="present",
+                        root=record.published.root,
+                        layers=handle.session.layers,
+                        image=handle.image,
+                        sandbox_id=handle.sandbox_id,
+                        step=step,
+                        created_at=datetime.now(UTC).isoformat(),
+                        labels={"name": name, "node": self.node_name},
+                    )
+                    handle.store.put(manifest_key(sid), manifest.encode())
+                    handle.present_steps.add(step)
+
+            factory = self._session_factory or self._create_xfs_session
+            try:
+                session = factory(sandbox_id, image, store, snapshot_id, restored_root, on_durable)
+            except AgentRequestError:
+                raise
+            except SnapshotError as error:
+                raise AgentRequestError(502, f"prepare failed for {sandbox_id!r}: {error}") from error
+            except (OSError, RuntimeError, ValueError) as error:
+                raise AgentRequestError(500, f"prepare failed for {sandbox_id!r}: {error}") from error
+
+            handle = _SandboxHandle(
+                sandbox_id=sandbox_id,
+                image=image,
+                store_location=store.location,
+                store=store,
+                session=session,
+                restored_from=snapshot_id,
+            )
+            handle_box.append(handle)
+            with self._lock:
+                self._sandboxes[sandbox_id] = handle
+        finally:
+            with self._lock:
+                self._preparing.discard(sandbox_id)
         log.info(
             "prepared sandbox %s on %s (image=%s restored_from=%s rootfs=%s)",
             sandbox_id,
@@ -486,6 +520,8 @@ class NodeSnapshotAgent:
         if handle is None:
             raise AgentRequestError(404, f"unknown sandbox {sandbox_id!r}", code="sandbox_not_found")
         with handle.op_lock:
+            if handle.closed:
+                raise AgentRequestError(404, f"sandbox {sandbox_id!r} is closed", code="sandbox_not_found")
             step = handle.next_step + 1
             snapshot_id = _make_snapshot_id(sandbox_id, step)
             handle.step_to_id[step] = snapshot_id
@@ -502,29 +538,29 @@ class NodeSnapshotAgent:
                 raise AgentRequestError(500, str(error), code="snapshot_failed") from error
             handle.next_step = step
 
-        # Register "uploading" manifest strictly before "present" completes.
-        with handle.manifest_lock:
-            if step not in handle.present_steps:
-                pending = SnapshotManifest(
-                    snapshot_id=snapshot_id,
-                    status="uploading",
-                    root=None,
-                    layers=handle.session.layers,
-                    image=handle.image,
-                    sandbox_id=handle.sandbox_id,
-                    step=step,
-                    created_at=datetime.now(UTC).isoformat(),
-                    labels={"name": name, "node": self.node_name},
-                )
-                try:
-                    handle.store.put(manifest_key(snapshot_id), pending.encode(), retry_for=1.0)
-                except SnapshotError as error:
-                    log.warning(
-                        "sandbox %s step %d: uploading manifest PUT skipped (%s); uploader will publish",
-                        sandbox_id,
-                        step,
-                        error,
+            # Register "uploading" manifest strictly before "present" completes or cleanup closes it.
+            with handle.manifest_lock:
+                if not handle.closed and step not in handle.present_steps:
+                    pending = SnapshotManifest(
+                        snapshot_id=snapshot_id,
+                        status="uploading",
+                        root=None,
+                        layers=handle.session.layers,
+                        image=handle.image,
+                        sandbox_id=handle.sandbox_id,
+                        step=step,
+                        created_at=datetime.now(UTC).isoformat(),
+                        labels={"name": name, "node": self.node_name},
                     )
+                    try:
+                        handle.store.put(manifest_key(snapshot_id), pending.encode(), retry_for=1.0)
+                    except SnapshotError as error:
+                        log.warning(
+                            "sandbox %s step %d: uploading manifest PUT skipped (%s); uploader will publish",
+                            sandbox_id,
+                            step,
+                            error,
+                        )
         return {
             "sandbox_id": sandbox_id,
             "snapshot_id": snapshot_id,
@@ -556,7 +592,10 @@ class NodeSnapshotAgent:
             handle = self._sandboxes.pop(sandbox_id, None)
         if handle is None:
             return {"sandbox_id": sandbox_id, "cleaned": False}
-        handle.session.close()
+        with handle.op_lock:
+            with handle.manifest_lock:
+                handle.closed = True
+            handle.session.close()
         log.info("cleaned up sandbox %s on %s", sandbox_id, self.node_name)
         return {"sandbox_id": sandbox_id, "cleaned": True}
 

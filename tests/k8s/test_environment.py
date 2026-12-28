@@ -148,6 +148,7 @@ class _FakePodExecutor:
         argv: list[str],
         stdin_bytes: bytes | None = None,
         timeout_sec: float | None = None,
+        max_output_bytes: int | None = 16 * 1024 * 1024,
     ) -> RawExecOutcome:
         self.calls.append((pod_name, list(argv), stdin_bytes))
         joined = " ".join(argv)
@@ -155,21 +156,29 @@ class _FakePodExecutor:
             import base64 as _b64
 
             b64_part = joined.split("printf %s ", 1)[1].split(" | base64 -d", 1)[0].strip("'\"")
-            path = joined.split("mv -f ", 1)[1].split()[-1].strip("'\"")
+            path = joined.split("mv -f -- ", 1)[1].split()[-1].strip("'\"")
             self.files[path] = _b64.b64decode(b64_part)
             return RawExecOutcome(b"", b"", 0)
         if "cat > " in joined and stdin_bytes is not None:
             path = (
-                joined.split("mv -f ", 1)[1].split()[-1].strip("'\"")
-                if "mv -f " in joined
+                joined.split("mv -f -- ", 1)[1].split()[-1].strip("'\"")
+                if "mv -f -- " in joined
                 else joined.split("cat > ", 1)[1].strip("'\"")
             )
             self.files[path] = stdin_bytes
             return RawExecOutcome(b"", b"", 0)
-        if "cat " in joined and argv[-1].startswith("cat "):
-            path = argv[-1].split("cat ", 1)[1].strip("'\"")
+        if "wc -c < " in joined and "[ -f " in joined:
+            path = argv[-1].split("wc -c < ", 1)[1].strip("'\"")
             if path in self.files:
-                return RawExecOutcome(self.files[path], b"", 0)
+                return RawExecOutcome(f"{len(self.files[path])}\n".encode(), b"", 0)
+            return RawExecOutcome(b"", b"missing", 1)
+        if argv and argv[-1].startswith("cat -- "):
+            path = argv[-1].split("cat -- ", 1)[1].strip("'\"")
+            if path in self.files:
+                data = self.files[path]
+                if max_output_bytes is not None:
+                    data = data[:max_output_bytes]
+                return RawExecOutcome(data, b"", 0)
             return RawExecOutcome(b"", b"missing", 1)
         return RawExecOutcome(b"ok\n", b"", 0)
 
@@ -507,3 +516,190 @@ def test_load_k8s_config_extracts_and_cleans_pem_tempfiles(tmp_path: Path) -> No
     client.close()
     for path in cfg.temp_files:
         assert not path.exists()
+
+
+async def test_download_file_over_16mib_not_truncated_and_short_download_fails(tmp_path: Path) -> None:
+    from sprout_ext.k8s.exec import KubectlPodExecutor
+
+    big_payload = b"A" * (17 * 1024 * 1024)
+    big_file = tmp_path / "remote_big.bin"
+    big_file.write_bytes(big_payload)
+    fake_kubectl = tmp_path / "fake-kubectl.sh"
+    fake_kubectl.write_text(
+        f"#!/bin/sh\ncase \"$*\" in\n  *'wc -c'*) printf '%d\\n' {len(big_payload)} ;;\n"
+        f"  *'cat --'*) cat {big_file} ;;\n  *) echo ok ;;\nesac\n",
+        encoding="utf-8",
+    )
+    fake_kubectl.chmod(0o755)
+
+    k8s = _FakeK8sApi({"node-a": "10.200.0.1"})
+    agents: dict[str, _FakeAgentClient] = {}
+    env = _make_env(
+        tmp_path / "big",
+        k8s=k8s,
+        agents=agents,
+        executor=KubectlPodExecutor(kubectl_bin=str(fake_kubectl)),
+        node_name="node-a",
+    )
+    await env.start(force_build=False)
+    out = tmp_path / "downloaded.bin"
+    await env.download_file("/work/big.bin", out)
+    assert out.stat().st_size == len(big_payload)
+    await env.stop(delete=True)
+
+    # Verify truncated download raises RuntimeError instead of writing partial file.
+    class _TruncatingExec(_FakePodExecutor):
+        async def exec_raw(self, **kwargs: Any) -> RawExecOutcome:
+            res = await super().exec_raw(**kwargs)
+            if kwargs["argv"][-1].startswith("cat -- "):
+                return RawExecOutcome(res.stdout[:10], b"", 0)
+            return res
+
+    trunc_exec = _TruncatingExec()
+    trunc_exec.files["/work/f.bin"] = b"x" * 100
+    env2 = _make_env(tmp_path / "trunc", k8s=k8s, agents=agents, executor=trunc_exec, node_name="node-a")
+    await env2.start(force_build=False)
+    with pytest.raises(RuntimeError, match="truncated download"):
+        await env2.download_file("/work/f.bin", tmp_path / "bad.bin")
+    assert not (tmp_path / "bad.bin").exists()
+    await env2.stop(delete=True)
+
+
+async def test_chroot_argv_blocks_injection_and_supports_numeric_uid(tmp_path: Path) -> None:
+    k8s = _FakeK8sApi({"node-a": "10.200.0.1"})
+    agents: dict[str, _FakeAgentClient] = {}
+    executor = _FakePodExecutor()
+    env = _make_env(tmp_path, k8s=k8s, agents=agents, executor=executor, node_name="node-a")
+
+    with pytest.raises(ValueError, match="invalid environment variable name"):
+        env._chroot_argv("echo ok", env={"BAD;id": "1"})
+    with pytest.raises(ValueError, match="invalid sandbox user"):
+        env._chroot_argv("echo ok", user="-c evil")
+    with pytest.raises(ValueError, match="invalid negative uid"):
+        env._chroot_argv("echo ok", user=-1)
+
+    num_argv = env._chroot_argv("id", cwd="/-weird", env={"OK_VAR": "1"}, user=1000)
+    assert "cd -- /-weird" in num_argv[-1]
+    assert "uid=1000;" in num_argv[-1]
+
+    named_argv = env._chroot_argv("id", user="alice")
+    assert "su -s /bin/bash alice -c" in named_argv[-1]
+
+
+async def test_pem_tempfiles_cleaned_on_parse_ssl_and_start_errors(tmp_path: Path) -> None:
+    ca_b64 = base64.b64encode(b"NOT-A-VALID-PEM").decode()
+    kc_missing_token = tmp_path / "kc-missing-token.yaml"
+    kc_missing_token.write_text(
+        json.dumps(
+            {
+                "apiVersion": "v1",
+                "kind": "Config",
+                "current-context": "c",
+                "clusters": [
+                    {
+                        "name": "cl",
+                        "cluster": {"server": "https://127.0.0.1:6443", "certificate-authority-data": ca_b64},
+                    }
+                ],
+                "users": [{"name": "u", "user": {"tokenFile": "does-not-exist.tok"}}],
+                "contexts": [{"name": "c", "context": {"cluster": "cl", "user": "u"}}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    before = set(Path("/tmp").glob("sprout-k8s-*.pem"))
+    with pytest.raises(OSError):
+        load_k8s_config(kubeconfig=kc_missing_token)
+    assert set(Path("/tmp").glob("sprout-k8s-*.pem")) == before
+
+    # K8sApiClient.__init__ cleans temp PEMs on ssl.SSLError.
+    kc_bad_pem = tmp_path / "kc-bad-pem.yaml"
+    kc_bad_pem.write_text(
+        json.dumps(
+            {
+                "apiVersion": "v1",
+                "kind": "Config",
+                "current-context": "c",
+                "clusters": [
+                    {
+                        "name": "cl",
+                        "cluster": {"server": "https://127.0.0.1:6443", "certificate-authority-data": ca_b64},
+                    }
+                ],
+                "users": [{"name": "u", "user": {"token": "tok"}}],
+                "contexts": [{"name": "c", "context": {"cluster": "cl", "user": "u"}}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    import ssl
+
+    cfg = load_k8s_config(kubeconfig=kc_bad_pem)
+    assert len(cfg.temp_files) == 1
+    with pytest.raises(ssl.SSLError):
+        K8sApiClient(cfg)
+    assert all(not p.exists() for p in cfg.temp_files)
+
+    # KubernetesEnvironment.start() cleans up self._k8s if node lookup fails.
+    kc_valid_http = tmp_path / "kc-http.yaml"
+    kc_valid_http.write_text(
+        json.dumps(
+            {
+                "apiVersion": "v1",
+                "kind": "Config",
+                "current-context": "c",
+                "clusters": [
+                    {
+                        "name": "cl",
+                        "cluster": {
+                            "server": "http://127.0.0.1:1",
+                            "certificate-authority-data": ca_b64,
+                            "insecure-skip-tls-verify": True,
+                        },
+                    }
+                ],
+                "users": [{"name": "u", "user": {"token": "tok"}}],
+                "contexts": [{"name": "c", "context": {"cluster": "cl", "user": "u"}}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    env_fail = _make_env(
+        tmp_path / "start-fail",
+        k8s=None,  # type: ignore[arg-type]
+        agents={},
+        executor=_FakePodExecutor(),
+        kubeconfig=kc_valid_http,
+        node_name="missing-node",
+    )
+    with pytest.raises(K8sApiError):
+        await env_fail.start(force_build=False)
+    assert set(Path("/tmp").glob("sprout-k8s-*.pem")) == before
+
+
+async def test_k8s_api_blocks_path_traversal_and_netpol_409_is_idempotent(tmp_path: Path) -> None:
+    from sprout_ext.k8s.transport import K8sConnectionConfig
+
+    client = K8sApiClient(K8sConnectionConfig(server="http://127.0.0.1:1", verify_tls=False))
+    try:
+        with pytest.raises(ValueError, match="invalid pod_name"):
+            client.delete_pod("default", "..")
+        with pytest.raises(ValueError, match="invalid namespace"):
+            client.get_pod("../kube-system", "pod-1")
+        with pytest.raises(ValueError, match="invalid node_name"):
+            client.get_node("node/a")
+        with pytest.raises(ValueError, match="invalid policy_name"):
+            client.delete_network_policy("default", "pol?x=1")
+    finally:
+        client.close()
+
+    class _ConflictNetpolK8s(_FakeK8sApi):
+        def create_network_policy(self, namespace: str, manifest: Mapping[str, Any]) -> dict[str, Any]:
+            raise K8sApiError(409, "already exists")
+
+    k8s = _ConflictNetpolK8s({"node-a": "10.200.0.1"})
+    env = _make_env(tmp_path / "np", k8s=k8s, agents={}, executor=_FakePodExecutor(), node_name="node-a")
+    await env.start(force_build=False)
+    await env._apply_network_policy(NetworkPolicy(network_mode=NetworkMode.NO_NETWORK))
+    assert env._netpol_name is not None
+    await env.stop(delete=True)

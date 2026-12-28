@@ -53,6 +53,9 @@ _ROOTFS_MOUNT = "/sprout-rootfs"
 _CONTAINER_NAME = "sandbox"
 _NO_LIMIT_S = 24 * 3600
 _DNS_INVALID_RE = re.compile(r"[^a-z0-9-]+")
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_NUMERIC_USER_RE = re.compile(r"^\d+(?::\d+)?$")
+_NAMED_USER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*\$?$")
 
 _POD_INIT_SCRIPT = (
     "set -eu; "
@@ -475,45 +478,47 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
         """Prepare XFS/FUSE rootfs on the target node, start the Pod, and stage task files."""
         if force_build:
             raise ValueError("Sprout never builds an image; run the trial without force_build")
-        if self.snapshot is not None:
-            store_client = self._snapshot_store or K8sSnapshotStore(
-                self._store_uri, endpoint_url=self._s3_endpoint
-            )
-            self._snapshot_store = store_client
-            statuses = await store_client.status([self.snapshot])
-            state = statuses.get(self.snapshot)
-            if state == "uploading":
-                raise ValueError(f"snapshot {self.snapshot!r} is still uploading to {self._store_uri}")
-            if state != "present":
-                raise ValueError(f"{self._store_uri} holds no snapshot {self.snapshot!r} (status={state!r})")
-
-        k8s, executor = self._ensure_clients()
-        node_name, node_obj = await asyncio.to_thread(self._select_node, k8s)
-        agent_url = self._resolve_agent_url(node_name, node_obj)
-        agent_client = self._agent_factory(agent_url)
-
-        suffix = uuid4().hex[:10]
-        sandbox_id = _dns_label(self.session_id, suffix)
-        pod_name = sandbox_id
-
-        prepared = await asyncio.to_thread(
-            agent_client.prepare,
-            sandbox_id=sandbox_id,
-            image=self.image,
-            store=self._store_uri,
-            snapshot_id=self.snapshot,
-        )
-        rootfs_path = str(prepared["rootfs"])
-        restored_root = prepared.get("restored_root")
-
-        self._sandbox_id = sandbox_id
-        self._pod_name = pod_name
-        self._node_name = node_name
-        self._agent_client = agent_client
-        self._rootfs_path = rootfs_path
-        self._restored_root = str(restored_root) if restored_root else None
-
         try:
+            if self.snapshot is not None:
+                store_client = self._snapshot_store or K8sSnapshotStore(
+                    self._store_uri, endpoint_url=self._s3_endpoint
+                )
+                self._snapshot_store = store_client
+                statuses = await store_client.status([self.snapshot])
+                state = statuses.get(self.snapshot)
+                if state == "uploading":
+                    raise ValueError(f"snapshot {self.snapshot!r} is still uploading to {self._store_uri}")
+                if state != "present":
+                    raise ValueError(
+                        f"{self._store_uri} holds no snapshot {self.snapshot!r} (status={state!r})"
+                    )
+
+            k8s, executor = self._ensure_clients()
+            node_name, node_obj = await asyncio.to_thread(self._select_node, k8s)
+            agent_url = self._resolve_agent_url(node_name, node_obj)
+            agent_client = self._agent_factory(agent_url)
+
+            suffix = uuid4().hex[:10]
+            sandbox_id = _dns_label(self.session_id, suffix)
+            pod_name = sandbox_id
+
+            prepared = await asyncio.to_thread(
+                agent_client.prepare,
+                sandbox_id=sandbox_id,
+                image=self.image,
+                store=self._store_uri,
+                snapshot_id=self.snapshot,
+            )
+            rootfs_path = str(prepared["rootfs"])
+            restored_root = prepared.get("restored_root")
+
+            self._sandbox_id = sandbox_id
+            self._pod_name = pod_name
+            self._node_name = node_name
+            self._agent_client = agent_client
+            self._rootfs_path = rootfs_path
+            self._restored_root = str(restored_root) if restored_root else None
+
             if self._network_disabled:
                 await self._set_deny_egress(True)
             manifest = self._build_pod_manifest(
@@ -627,16 +632,48 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
     ) -> list[str]:
         parts: list[str] = []
         for key, value in (env or {}).items():
+            if not isinstance(key, str) or not _ENV_KEY_RE.fullmatch(key):
+                raise ValueError(f"invalid environment variable name: {key!r}")
             parts.append(f"export {key}={shlex.quote(value)}")
         if cwd:
-            parts.append(f"cd {shlex.quote(cwd)}")
+            parts.append(f"cd -- {shlex.quote(cwd)}")
         parts.append(shell_cmd)
         script = "\n".join(parts)
-        account = str(user) if user is not None else self.run_user
-        if account not in ("root", "0"):
-            inner = f"su -s /bin/bash {shlex.quote(account)} -c {shlex.quote(script)}"
-            return ["chroot", _ROOTFS_MOUNT, "/bin/sh", "-c", inner]
-        return ["chroot", _ROOTFS_MOUNT, "/bin/bash", "-c", script]
+
+        raw_user: str | int = self.run_user if user is None else user
+        if isinstance(raw_user, bool):
+            raise ValueError(f"invalid sandbox user: {raw_user!r}")
+        if isinstance(raw_user, int):
+            if raw_user < 0:
+                raise ValueError(f"invalid negative uid: {raw_user!r}")
+            account = str(raw_user)
+        else:
+            account = str(raw_user)
+
+        if account in ("root", "0", "0:0"):
+            return ["chroot", _ROOTFS_MOUNT, "/bin/bash", "-c", script]
+        if _NUMERIC_USER_RE.fullmatch(account):
+            uid_str, _, gid_str = account.partition(":")
+            gid_expr = gid_str if gid_str else f"$(getent passwd {uid_str} | cut -d: -f4 || true)"
+            q_script = shlex.quote(script)
+            inner = (
+                f'uid={uid_str}; gid="{gid_expr}"; [ -n "$gid" ] || gid="$uid"; '
+                'if setpriv --reuid "$uid" --regid "$gid" --clear-groups -- true 2>/dev/null; then '
+                f'exec setpriv --reuid "$uid" --regid "$gid" --clear-groups -- /bin/bash -c {q_script}; '
+                "elif command -v python3 >/dev/null 2>&1; then "
+                "exec python3 -c 'import os,sys; os.setgroups([]); os.setgid(int(sys.argv[2])); "
+                'os.setuid(int(sys.argv[1])); os.execv("/bin/bash", ["/bin/bash", "-c", sys.argv[3]])\' '
+                f'"$uid" "$gid" {q_script}; '
+                "else "
+                f'u="$(getent passwd "$uid" | cut -d: -f1)"; [ -n "$u" ] && '
+                f'exec su -s /bin/bash "$u" -c {q_script}; '
+                "exit 126; fi"
+            )
+            return ["chroot", _ROOTFS_MOUNT, "/bin/sh", "-ec", inner]
+        if _NAMED_USER_RE.fullmatch(account):
+            inner = f"exec su -s /bin/bash {shlex.quote(account)} -c {shlex.quote(script)}"
+            return ["chroot", _ROOTFS_MOUNT, "/bin/sh", "-ec", inner]
+        raise ValueError(f"invalid sandbox user specification: {account!r}")
 
     async def exec(
         self,
@@ -650,8 +687,12 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
         pod_name, executor = self._require_running()
         account = user if user is not None else self.run_user
         variables = self._merge_env(env) or {}
-        if account not in ("root", "0", 0) and "HOME" not in variables:
-            command = f'export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"\n{command}'
+        if account not in ("root", "0", "0:0", 0) and "HOME" not in variables:
+            command = (
+                '_sprout_home="$(getent passwd "$(id -u)" | cut -d: -f6 || true)"; '
+                '[ -n "$_sprout_home" ] && export HOME="$_sprout_home"\n'
+                f"{command}"
+            )
         directory = cwd or self.task_env_config.workdir or "/"
         limit = float(timeout_sec or _NO_LIMIT_S)
         argv = self._chroot_argv(command, cwd=directory, env=variables, user=account)
@@ -688,8 +729,8 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
         if expected <= 32 * 1024:
             encoded = base64.b64encode(data).decode("ascii")
             script = (
-                f"mkdir -p {parent} && printf %s {shlex.quote(encoded)} | base64 -d > {tmp_dest} && "
-                f"mv -f {tmp_dest} {dest}"
+                f"mkdir -p -- {parent} && printf %s {shlex.quote(encoded)} | base64 -d > {tmp_dest} && "
+                f"mv -f -- {tmp_dest} {dest}"
             )
             outcome = await executor.exec_raw(
                 namespace=self._namespace,
@@ -700,8 +741,8 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
             )
         else:
             script = (
-                f"mkdir -p {parent} && cat > {tmp_dest} && "
-                f'[ "$(wc -c < {tmp_dest})" -eq {expected} ] && mv -f {tmp_dest} {dest}'
+                f"mkdir -p -- {parent} && cat > {tmp_dest} && "
+                f'[ "$(wc -c < {tmp_dest})" -eq {expected} ] && mv -f -- {tmp_dest} {dest}'
             )
             outcome = await executor.exec_raw(
                 namespace=self._namespace,
@@ -726,11 +767,12 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
             tar.add(source_dir, arcname=".")
         archive_bytes = buf.getvalue()
-        target = shlex.quote(str(target_dir))
+        safe_dir = f"./{target_dir}" if str(target_dir).startswith("-") else str(target_dir)
+        target = shlex.quote(safe_dir)
         if len(archive_bytes) <= 32 * 1024:
             encoded = base64.b64encode(archive_bytes).decode("ascii")
             script = (
-                f"mkdir -p {target} && printf %s {shlex.quote(encoded)} | base64 -d | "
+                f"mkdir -p -- {target} && printf %s {shlex.quote(encoded)} | base64 -d | "
                 f"tar -xzf - --no-same-owner -C {target}"
             )
             outcome = await executor.exec_raw(
@@ -750,7 +792,7 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
                     _ROOTFS_MOUNT,
                     "/bin/sh",
                     "-ec",
-                    f"mkdir -p {target} && tar -xzf - --no-same-owner -C {target}",
+                    f"mkdir -p -- {target} && tar -xzf - --no-same-owner -C {target}",
                 ],
                 stdin_bytes=archive_bytes,
                 timeout_sec=180.0,
@@ -762,20 +804,44 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
             )
 
     async def download_file(self, source_path: str, target_path: Path | str) -> None:
-        """Read ``source_path`` from the sandbox rootfs and write to ``target_path``."""
+        """Read ``source_path`` from the sandbox rootfs without truncation and verify byte length."""
         pod_name, executor = self._require_running()
         src = shlex.quote(str(source_path))
+        size_outcome = await executor.exec_raw(
+            namespace=self._namespace,
+            pod_name=pod_name,
+            container=_CONTAINER_NAME,
+            argv=["chroot", _ROOTFS_MOUNT, "/bin/sh", "-ec", f"[ -f {src} ] && wc -c < {src}"],
+            timeout_sec=30.0,
+        )
+        if size_outcome.return_code != 0:
+            raise RuntimeError(
+                f"download_file {source_path} stat failed (exit {size_outcome.return_code}): "
+                f"{size_outcome.stderr.decode('utf-8', errors='replace')}"
+            )
+        try:
+            expected_size = int(size_outcome.stdout.decode("utf-8", errors="replace").strip())
+        except ValueError as error:
+            raise RuntimeError(
+                f"download_file {source_path}: invalid size output {size_outcome.stdout!r}"
+            ) from error
         outcome = await executor.exec_raw(
             namespace=self._namespace,
             pod_name=pod_name,
             container=_CONTAINER_NAME,
-            argv=["chroot", _ROOTFS_MOUNT, "/bin/sh", "-ec", f"cat {src}"],
+            argv=["chroot", _ROOTFS_MOUNT, "/bin/sh", "-ec", f"cat -- {src}"],
             timeout_sec=120.0,
+            max_output_bytes=None,
         )
         if outcome.return_code != 0:
             raise RuntimeError(
                 f"download_file {source_path} failed (exit {outcome.return_code}): "
                 f"{outcome.stderr.decode('utf-8', errors='replace')}"
+            )
+        if len(outcome.stdout) != expected_size:
+            raise RuntimeError(
+                f"download_file {source_path}: truncated download "
+                f"({len(outcome.stdout)} of {expected_size} bytes)"
             )
         target = Path(target_path)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -802,7 +868,11 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
                     "egress": [],
                 },
             }
-            await asyncio.to_thread(self._k8s.create_network_policy, self._namespace, manifest)
+            try:
+                await asyncio.to_thread(self._k8s.create_network_policy, self._namespace, manifest)
+            except K8sApiError as error:
+                if error.status_code != 409:
+                    raise
             self._netpol_name = policy_name
         elif self._netpol_name is not None:
             name, self._netpol_name = self._netpol_name, None

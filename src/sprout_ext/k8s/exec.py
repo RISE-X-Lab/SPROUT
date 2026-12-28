@@ -38,6 +38,7 @@ class PodExecutor(Protocol):
         argv: list[str],
         stdin_bytes: bytes | None = None,
         timeout_sec: float | None = None,
+        max_output_bytes: int | None = MAX_OUTPUT_BYTES,
     ) -> RawExecOutcome: ...
 
 
@@ -84,6 +85,7 @@ class KubectlPodExecutor:
         argv: list[str],
         stdin_bytes: bytes | None = None,
         timeout_sec: float | None = None,
+        max_output_bytes: int | None = MAX_OUTPUT_BYTES,
     ) -> RawExecOutcome:
         """Run ``argv`` inside ``pod_name`` and return raw stdout, stderr, and exit code."""
         cmd = self._build_argv(
@@ -112,8 +114,10 @@ class KubectlPodExecutor:
                 pass
             raise TimeoutError(f"command inside pod {pod_name} timed out after {timeout_sec} s") from None
         code = proc.returncode if proc.returncode is not None else 1
+        out_bytes = stdout if max_output_bytes is None else stdout[:max_output_bytes]
+        err_cap = MAX_OUTPUT_BYTES if max_output_bytes is None else max_output_bytes
         return RawExecOutcome(
-            stdout=stdout[:MAX_OUTPUT_BYTES],
-            stderr=stderr[:MAX_OUTPUT_BYTES],
+            stdout=out_bytes,
+            stderr=stderr[:err_cap],
             return_code=code,
         )

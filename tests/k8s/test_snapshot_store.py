@@ -260,3 +260,79 @@ def test_pyproject_registers_k8s_extra_without_psycopg() -> None:
     assert not any("psycopg" in dep.lower() for dep in extras["k8s"])
     entry_points = pyproject["project"]["entry-points"]["sprout.snapshot_stores"]
     assert entry_points["k8s"] == "sprout_ext.k8s.store:open_k8s_snapshot_store"
+
+
+def test_cold_start_import_of_transport_and_engine_has_no_circular_import() -> None:
+    import os
+    import subprocess
+    import sys
+
+    import sprout_ext
+
+    env = {**os.environ, "PYTHONPATH": str(Path(sprout_ext.__file__).resolve().parents[1])}
+    for stmt in (
+        "from sprout_ext.k8s.transport import Store",
+        "from sprout_ext.k8s.engine.format import Root",
+        "from sprout_ext.k8s.engine import SandboxDisk",
+        "from sprout_ext.k8s.store import open_k8s_snapshot_store",
+    ):
+        run = subprocess.run(
+            [sys.executable, "-c", stmt], env=env, capture_output=True, text=True, timeout=30
+        )
+        assert run.returncode == 0, f"{stmt} failed:\n{run.stderr}"
+
+
+@pytest.mark.parametrize(
+    "bad_uri",
+    [
+        "http://127.0.0.1:badport/bucket",
+        "http:///bucket",
+        "http://user:pass@127.0.0.1:9000/bucket",
+        "s3://bucket/a b",
+        "s3://bucket/../escape",
+        "s3://../bucket",
+        "s3://bucket:9000/prefix",
+        "ftp://127.0.0.1/bucket",
+    ],
+)
+def test_malformed_store_uris_raise_snapshot_store_error(bad_uri: str) -> None:
+    with pytest.raises(SnapshotStoreError):
+        K8sSnapshotStore(bad_uri)
+
+
+def test_root_decode_rejects_non_hex_layers() -> None:
+    import zlib
+
+    from sprout_ext.k8s.engine.format import CorruptObject
+
+    payload = zlib.compress(
+        json.dumps(
+            {
+                "version": 1,
+                "disk_size": 4096,
+                "chunk_size": 4096,
+                "layers": ["../escape"],
+                "labels": {},
+                "packs": [],
+                "segments": [],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode(),
+        6,
+    )
+    with pytest.raises(CorruptObject, match="invalid layers"):
+        Root.decode(payload, digest(payload).hex())
+
+
+def test_store_discards_failed_connections_without_unbounded_growth() -> None:
+    from sprout_ext.k8s.transport import StoreUnavailable
+
+    store = Store("http://127.0.0.1:1/bucket", timeout=0.05, retry_for=0.0)
+    try:
+        for _ in range(3):
+            with pytest.raises(StoreUnavailable):
+                store.exists("missing")
+        assert len(store._connections) == 0
+    finally:
+        store.close()

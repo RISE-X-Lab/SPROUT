@@ -310,6 +310,26 @@ def test_arch_guards_blocks_layering_network_sql_except_and_ip_violations(tmp_pa
         assert rule in err
 
 
+def test_arch_guards_blocks_relative_import_bypass_and_parent_init_cycles(tmp_path):
+    """Relative imports (``from .. import coord``) and parent ``__init__`` cycles must be caught."""
+    bypass = {
+        "src/sprout_ext/k8s/rel_bypass.py": "from .. import coord\nfrom ..coord import store\n",
+        "src/sprout_ext/k8s/cycle_a.py": "from . import cycle_b\n",
+        "src/sprout_ext/k8s/cycle_b.py": "from . import cycle_a\n",
+        "src/sprout_ext/k8s/pkg/__init__.py": "from .other import X\n",
+        "src/sprout_ext/k8s/pkg/sub.py": "Y = 1\n",
+        "src/sprout_ext/k8s/pkg/other.py": "from sprout_ext.k8s.parent_user import Z\nX = 1\n",
+        "src/sprout_ext/k8s/parent_user.py": "from sprout_ext.k8s.pkg.sub import Y\nZ = Y\n",
+    }
+    code, err = run_check(repository(tmp_path, bypass), "checks/arch_guards.py")
+    assert code == 1
+    assert "[k8s_no_pg_ext_imports]" in err
+    assert "sprout_ext.coord" in err
+    assert "[no_ext_import_cycles]" in err
+    assert "sprout_ext.k8s.cycle_a -> sprout_ext.k8s.cycle_b -> sprout_ext.k8s.cycle_a" in err
+    assert "sprout_ext.k8s.parent_user -> sprout_ext.k8s.pkg -> sprout_ext.k8s.pkg.other" in err
+
+
 def test_arch_guards_passes_clean_code_and_ratchet_baseline(tmp_path):
     clean = {
         "src/sprout/ok.py": "try:\n    x = 1\nexcept Exception:\n    pass\n",

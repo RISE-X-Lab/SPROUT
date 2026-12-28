@@ -272,3 +272,146 @@ def test_hardened_freezer_bounds_hung_sync_phase_and_thaws(
         assert agent.helper_pid is None
     finally:
         agent.close()
+
+
+def test_freezer_close_thaws_when_killing_hung_helper(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    thaws: list[int] = []
+    monkeypatch.setattr(freezer, "thaw", lambda fd: bool(thaws.append(fd)))
+    hung_close = tmp_path / "hung_close_helper.py"
+    hung_close.write_text(
+        "import sys, time\nprint('{}', flush=True)\ntime.sleep(30)\n",
+        encoding="utf-8",
+    )
+    agent = freezer.Freezer(
+        tmp_path,
+        hung_close,
+        deadline=5.0,
+        helper=(sys.executable, str(hung_close)),
+        notes=tmp_path / "notes",
+    )
+    agent._start()
+    agent.close(timeout=0.1)
+    assert len(thaws) >= 2
+
+
+def test_guard_sweep_discards_abandoned_already_thawed_note(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from sprout_ext.k8s.engine import guard
+
+    monkeypatch.setattr(guard.Freezer, "recover", lambda mount: False)
+    guard.write_note(tmp_path / "stale.json", "/mnt/stale", -120.0)
+    assert guard.sweep(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_node_agent_rejects_concurrent_prepare_and_post_cleanup_snapshot(
+    s3_endpoint: tuple[SimulatedS3, str], tmp_path: Path
+) -> None:
+    _, endpoint = s3_endpoint
+    store_uri = "s3://cluster-bucket/race"
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_session(
+        sandbox_id: str,
+        image: str,
+        store: Store,
+        snapshot_id: str | None,
+        restored_root: str | None,
+        on_durable: Callable[[int, Durable], None],
+    ) -> DiskSession:
+        entered.set()
+        release.wait(timeout=5.0)
+        rootfs = tmp_path / "roots" / sandbox_id
+        rootfs.mkdir(parents=True, exist_ok=True)
+        return _FakeDiskSession(rootfs=rootfs, store=store, layers=("0" * 64,), on_durable=on_durable)
+
+    agent = NodeSnapshotAgent(
+        tmp_path / "vol", node_name="node-a", endpoint_url=endpoint, session_factory=slow_session
+    )
+    srv, thr, client = _start_agent_server(agent)
+    try:
+        # 1. Path traversal rejected on client before HTTP call.
+        for bad in ("..", "a/b", "id?x=1", "id#frag", "bad id"):
+            with pytest.raises(ValueError):
+                client.cleanup(bad)
+            with pytest.raises(ValueError):
+                client.snapshot(bad, name="step-1")
+
+        # 2. Concurrent prepare with same sandbox_id returns 409 immediately.
+        first_result: list[dict[str, object]] = []
+        t1 = threading.Thread(
+            target=lambda: first_result.append(
+                client.prepare(sandbox_id="sbx-dup", image="alpine:3.22", store=store_uri)
+            )
+        )
+        t1.start()
+        assert entered.wait(timeout=5.0)
+        with pytest.raises(NodeAgentError, match="already exists or is preparing"):
+            client.prepare(sandbox_id="sbx-dup", image="alpine:3.22", store=store_uri)
+        release.set()
+        t1.join(timeout=5.0)
+        assert len(first_result) == 1
+
+        # 3. Cleanup blocks new snapshots and marks closed.
+        client.cleanup("sbx-dup")
+        with pytest.raises(NodeAgentError, match="unknown sandbox"):
+            client.snapshot("sbx-dup", name="step-1")
+    finally:
+        release.set()
+        srv.shutdown()
+        thr.join()
+        srv.server_close()
+        agent.close()
+
+
+def test_node_agent_partial_xfs_prepare_cleans_up_disk_and_rejects_bad_image_root(
+    s3_endpoint: tuple[SimulatedS3, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from sprout_ext.k8s import agent as agent_mod
+    from sprout_ext.k8s.engine.format import image_manifest_key
+
+    _, endpoint = s3_endpoint
+    store_uri = "s3://cluster-bucket/partial"
+    raw = Store(store_uri, endpoint_url=endpoint)
+    slug = agent_mod._image_slug("bad-img:v1")
+    raw.put(image_manifest_key(slug), b'{"image": "bad-img:v1", "root": "../escape"}')
+    raw.close()
+
+    node_agent = NodeSnapshotAgent(tmp_path / "vol", node_name="node-a", endpoint_url=endpoint)
+    try:
+        # Bad image root digest rejected with 502.
+        with pytest.raises(agent_mod.AgentRequestError) as exc_info:
+            node_agent._ensure_base_image("bad-img:v1", node_agent._get_store(store_uri))
+        assert exc_info.value.status == 502
+
+        # Partial _create_xfs_session failure closes disk and removes directory.
+        closed_disks: list[bool] = []
+
+        class _FakeDisk:
+            mount_point = tmp_path / "mnt"
+            layers = ("0" * 64,)
+
+            def close(self, *, unmount_disk: bool = True) -> None:
+                closed_disks.append(unmount_disk)
+
+        monkeypatch.setattr(node_agent, "_ensure_template", lambda: tmp_path / "empty.img")
+        monkeypatch.setattr(node_agent, "_ensure_base_image", lambda img, st: ("0" * 64, tmp_path, None))
+        monkeypatch.setattr(agent_mod.SandboxDisk, "create", classmethod(lambda cls, *a, **kw: _FakeDisk()))
+        monkeypatch.setattr(
+            agent_mod,
+            "mount_overlay",
+            lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("overlay boom")),
+        )
+
+        with pytest.raises(RuntimeError, match="overlay boom"):
+            node_agent._create_xfs_session(
+                "sbx-partial", "img:v1", node_agent._get_store(store_uri), None, None, lambda s, d: None
+            )
+        assert closed_disks == [True]
+        assert not (node_agent.sandboxes_dir / "sbx-partial").exists()
+    finally:
+        node_agent.close()
