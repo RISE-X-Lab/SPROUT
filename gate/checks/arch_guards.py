@@ -3,8 +3,9 @@
 
 Strict rules fail on any violation:
 - core_no_ext_imports, core_no_psycopg, sandbox_no_sprout_imports, ext_no_cli_imports
+- k8s_no_psycopg, k8s_no_pg_ext_imports: src/sprout_ext/k8s stays decoupled from PG extension.
 - ext_no_core_private_imports: src/sprout_ext never imports _private symbols from Core.
-- ext_network_boundary: HTTP clients in src/sprout_ext stay in coord/client.py or rl/meter.py.
+- ext_network_boundary: HTTP clients in src/sprout_ext stay in allowlisted transport modules.
 - ext_host_helpers_no_sql: host helpers in src/sprout_ext never execute SQL.
 - single_schema_owner: SQL DDL in src/sprout_ext lives only in src/sprout_ext/core/schema.py.
 - no_ext_import_cycles: src/sprout_ext internal import graph must be a DAG.
@@ -28,7 +29,12 @@ from pathlib import Path, PurePosixPath
 REPO = Path(__file__).resolve().parents[2]
 BASELINE_PATH = REPO / "gate" / "baselines" / "arch_guards.json"
 HTTP_CLIENT_MODULES = {"httpx", "requests", "aiohttp", "http.client", "urllib.request"}
-EXT_HTTP_ALLOWLIST = {"src/sprout_ext/coord/client.py", "src/sprout_ext/rl/meter.py"}
+EXT_HTTP_ALLOWLIST = {
+    "src/sprout_ext/coord/client.py",
+    "src/sprout_ext/rl/meter.py",
+    "src/sprout_ext/k8s/transport.py",
+}
+K8S_FORBIDDEN_EXT_SUBPACKAGES = ("core", "coord", "host", "rl")
 EXT_SCHEMA_OWNER = "src/sprout_ext/core/schema.py"
 EXT_HOST_HELPERS = {
     "src/sprout_ext/__main__.py",
@@ -124,6 +130,7 @@ def check_python_file(
     is_core = rel.startswith(("src/sprout/", "src/sprout_sandbox/"))
     is_sandbox = rel.startswith("src/sprout_sandbox/")
     is_ext = rel.startswith("src/sprout_ext/")
+    is_k8s = rel.startswith("src/sprout_ext/k8s/")
     mod_name = module_name_of(rel) if is_ext else ""
 
     for lineno, mod in imported_targets(tree):
@@ -132,6 +139,15 @@ def check_python_file(
             findings.append(f"{rel}:{lineno}: [core_no_ext_imports] Core must not import {mod}")
         if is_core and top in {"psycopg", "psycopg_pool"}:
             findings.append(f"{rel}:{lineno}: [core_no_psycopg] Core must not import {mod}")
+        if is_k8s and top in {"psycopg", "psycopg_pool"}:
+            findings.append(f"{rel}:{lineno}: [k8s_no_psycopg] K8s backend must not import {mod}")
+        if is_k8s and any(
+            mod == f"sprout_ext.{sub}" or mod.startswith(f"sprout_ext.{sub}.")
+            for sub in K8S_FORBIDDEN_EXT_SUBPACKAGES
+        ):
+            findings.append(
+                f"{rel}:{lineno}: [k8s_no_pg_ext_imports] K8s backend must not import PG extension {mod}"
+            )
         if is_sandbox and top == "sprout":
             findings.append(f"{rel}:{lineno}: [sandbox_no_sprout_imports] Sandbox must not import {mod}")
         if is_ext and (mod == "sprout.cli" or mod.startswith("sprout.cli.")):
@@ -140,7 +156,7 @@ def check_python_file(
             if top in HTTP_CLIENT_MODULES or mod in HTTP_CLIENT_MODULES:
                 findings.append(
                     f"{rel}:{lineno}: [ext_network_boundary] "
-                    f"HTTP client {mod} allowed only in coord/client.py or rl/meter.py"
+                    f"HTTP client {mod} allowed only in coord/client.py, rl/meter.py, or k8s/transport.py"
                 )
 
     for node in ast.walk(tree):

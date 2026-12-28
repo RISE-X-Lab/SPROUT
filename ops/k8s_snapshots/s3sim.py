@@ -35,7 +35,7 @@ class SimulatedS3(ThreadingHTTPServer):
         self.lock = threading.Lock()
         #: ``cut_puts`` is how many of the next PUTs lose their connection halfway.
         self.controls: dict[str, float] = {"latency_ms": 0, "mb_per_s": 0, "cut_puts": 0, "down": 0}
-        self.stats = {"put": 0, "get": 0, "head": 0, "bytes_in": 0, "bytes_out": 0}
+        self.stats = {"put": 0, "get": 0, "head": 0, "delete": 0, "bytes_in": 0, "bytes_out": 0}
 
     def path_of(self, key: str) -> Path:
         path = (self.directory / key.lstrip("/")).resolve()
@@ -159,6 +159,14 @@ class Handler(BaseHTTPRequestHandler):
                 sent += len(part)
                 self._pace(started, sent)
         self._count("bytes_out", sent)
+
+    def do_DELETE(self) -> None:
+        self._count("delete")
+        if not self._begin():
+            return
+        path = self.server.path_of(self.path)
+        path.unlink(missing_ok=True)
+        self._answer(204)
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

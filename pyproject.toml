@@ -17,9 +17,13 @@ dependencies = [
 [project.scripts]
 sprout = "sprout.cli:main"
 
+[project.entry-points."sprout.snapshot_stores"]
+k8s = "sprout_ext.k8s.store:open_k8s_snapshot_store"
+
 [project.optional-dependencies]
 # Kept for compatibility with `pip install -e '.[harbor]'`; harbor==0.22.0 is a base dependency.
 harbor = []
+k8s = ["pyyaml>=6"]
 ext = ["psycopg[binary]>=3.2,<4", "psycopg-pool>=3.2,<4"]
 dev = ["pytest>=8", "ruff", "mypy", "pyyaml>=6", "types-PyYAML", "hatchling"]
 # Regenerating the logo (ops/figures/gen_logo.py).

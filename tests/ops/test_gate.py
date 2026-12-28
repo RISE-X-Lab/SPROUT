@@ -284,6 +284,7 @@ def test_arch_guards_blocks_layering_network_sql_except_and_ip_violations(tmp_pa
         ),
         "src/sprout_ext/host/runtime.py": "import sprout_ext.host.worker\n",
         "src/sprout_ext/host/cache.py": "def f(cur):\n    cur.execute('SELECT 1')\n",
+        "src/sprout_ext/k8s/bad.py": "import psycopg\nimport sprout_ext.coord.store\nimport httpx\n",
         "src/sprout/silent.py": "try:\n    x = 1\nexcept Exception:\n    pass\n",
         "docs/leak.md": "host is 8.8.8.8\n",
     }
@@ -293,6 +294,8 @@ def test_arch_guards_blocks_layering_network_sql_except_and_ip_violations(tmp_pa
     for rule in (
         "[core_no_ext_imports]",
         "[core_no_psycopg]",
+        "[k8s_no_psycopg]",
+        "[k8s_no_pg_ext_imports]",
         "[no_bare_except]",
         "[sandbox_no_sprout_imports]",
         "[ext_no_cli_imports]",

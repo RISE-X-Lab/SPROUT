@@ -139,6 +139,7 @@ if receipt is not None:
 | **Coordination (`coord/`)** | `coord/store.py`, `coord/service.py`, `coord/leases.py`, `coord/ledger.py`, `coord/client.py` | PostgreSQL pool, coordinator auth service, fenced leases, budget ledger, and isolated strategy HTTP client. |
 | **Host Runtime (`host/`)** | `host/worker.py`, `host/runtime.py`, `host/inputs.py`, `host/cache.py`, `host/capacity.py`, `host/reclaim.py`, `host/parent_inspect.py`, `host/parents.py` | Worker loop, Harbor task input staging, image pull deduplication, btrfs space admission/reclamation, and parent snapshot proofs. |
 | **Async RL (`rl/`)** | `rl/history.py`, `rl/meter.py`, `rl/policy.py`, `rl/search.py`, `rl/sampling.py`, `rl/trainer.py` | Trajectory upload/export, metered forwarding with token IDs/logprobs, policy rescoring, per-search isolation, and idempotent trainer delivery. |
+| **Kubernetes (`k8s/`)** | `k8s/environment.py`, `k8s/agent.py`, `k8s/store.py`, `k8s/transport.py`, `k8s/exec.py`, `k8s/engine/*` | Database-free Kubernetes backend: one-sandbox-per-Pod I2 `KubernetesEnvironment`, I3 Node Snapshot Agent DaemonSet (XFS clone + FUSE lazy restore), and I4 `K8sSnapshotStore` (`s3://` manifests). |
 
 ## Operational Guarantees
 
@@ -146,7 +147,20 @@ if receipt is not None:
 - **Budget safety**: upstream model calls and prefill rescoring flow through `rl/meter.py` and `coord/ledger.py`; cancelled runs stop forwarding and leave zero unsettled reservations.
 - **Immutable deliveries**: once delivered to a trainer consumer, rescoring or replay never mutates historical deliveries; inserted turns remain marked `inserted` and default out of loss unless opted in and tokenizer-aligned.
 - **Per-search isolation**: external search callers receive readers scoped to a single search and cannot observe sibling searches.
-- **Enforced architecture**: `gate/checks/arch_guards.py` statically enforces zero import cycles across `src/sprout_ext/`, single-file schema ownership (`src/sprout_ext/core/schema.py`), HTTP confinement (`coord/client.py` and `rl/meter.py`), and zero SQL inside host helpers (`host/cache.py`, `host/capacity.py`, `host/inputs.py`, `host/parent_inspect.py`, `host/reclaim.py`).
+- **Enforced architecture**: `gate/checks/arch_guards.py` statically enforces zero import cycles across `src/sprout_ext/`, single-file schema ownership (`src/sprout_ext/core/schema.py`), HTTP confinement (`coord/client.py`, `rl/meter.py`, and `k8s/transport.py`), database-free isolation of `src/sprout_ext/k8s/` (`k8s_no_psycopg`, `k8s_no_pg_ext_imports`), and zero SQL inside host helpers (`host/cache.py`, `host/capacity.py`, `host/inputs.py`, `host/parent_inspect.py`, `host/reclaim.py`).
+
+## Kubernetes Backend (`src/sprout_ext/k8s`)
+
+`src/sprout_ext/k8s` runs checkpointed Harbor trials directly on Kubernetes without PostgreSQL or `psycopg`:
+
+```bash
+pip install -e '.[k8s]'
+```
+
+- **I2 Runtime (`KubernetesEnvironment`)**: Harbor `BaseEnvironment` + `CheckpointableEnvironment` scheduling one sandbox Pod per trial with CPU/memory limits, `NetworkPolicy` enforcement, optional `node_name` / `SPROUT_K8S_NODE_NAME` targeting, and `SandboxLostError` abort on `WriteLost`.
+- **I3 Node Snapshot Agent (`python3 -m sprout_ext.k8s.agent`)**: Runs per worker node over an XFS volume (`mkfs.xfs -m reflink=1,rmapbt=0`), prepares fresh or cross-node FUSE-restored overlays, clones writable ext4 disks per step (`FICLONE`), and uploads chunked packs, roots, and manifests in the background.
+- **I4 Offline Store (`K8sSnapshotStore`)**: Registered via the `sprout.snapshot_stores` entry point under backend name `k8s`; powers `sprout snapshots`, `sprout resume`, and `sprout sweep` over `s3://` or `http(s)://` object storage (with optional `SPROUT_K8S_S3_ENDPOINT` / `AWS_ENDPOINT_URL` for S3-compatible endpoints).
+- **Local 2-node k3s verification**: `ops/k8s_snapshots/vm/k3s_e2e.sh` boots an unprivileged 2-node k3s cluster (`node-a` server + `node-b` agent) in KVM with simulated S3 and a scripted local model endpoint to verify Node A rollout -> `sprout snapshots` -> Node B cross-node FUSE `sprout resume` -> `sprout export` -> `sprout sweep` and fault paths with zero cloud or model spend.
 
 ## Validated Scope & Known Limits
 

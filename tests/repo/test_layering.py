@@ -208,3 +208,43 @@ def test_shared_harbor_run_code_exists_in_one_file():
             str(path.relative_to(REPO)) for path in harbor_files if needle in path.read_text(encoding="utf-8")
         ]
         assert matches == expected, f"{needle} found in {matches}"
+
+
+def test_k8s_backend_stays_isolated_from_pg_extension_and_psycopg():
+    """``src/sprout_ext/k8s`` stays free of ``psycopg``, PG subpackages, and non-transport HTTP."""
+    k8s_files = sorted((SRC / "sprout_ext" / "k8s").rglob("*.py"))
+    assert k8s_files != []
+    forbidden_prefixes = (
+        "psycopg",
+        "psycopg_pool",
+        "sprout_ext.core",
+        "sprout_ext.coord",
+        "sprout_ext.host",
+        "sprout_ext.rl",
+        "sprout.cli",
+    )
+    http_modules = {"httpx", "requests", "aiohttp", "http.client", "urllib.request"}
+    transport = SRC / "sprout_ext" / "k8s" / "transport.py"
+
+    offenders: list[str] = []
+    for path in k8s_files:
+        for module in sorted(imported_modules(path)):
+            if any(module == prefix or module.startswith(prefix + ".") for prefix in forbidden_prefixes):
+                offenders.append(f"{path.relative_to(REPO)} imports {module}")
+            if path != transport and (module in http_modules or module.partition(".")[0] in http_modules):
+                offenders.append(f"{path.relative_to(REPO)} imports HTTP client {module}")
+    assert offenders == []
+
+    loaded = modules_loaded_by("import sprout_ext.k8s")
+    assert not any(
+        mod == prefix or mod.startswith(prefix + ".")
+        for mod in loaded
+        for prefix in (
+            "psycopg",
+            "psycopg_pool",
+            "sprout_ext.core",
+            "sprout_ext.coord",
+            "sprout_ext.host",
+            "sprout_ext.rl",
+        )
+    )

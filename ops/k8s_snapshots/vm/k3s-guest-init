@@ -1,0 +1,139 @@
+#!/bin/sh
+# Boot one k3s node (server on node-a, agent on node-b) inside an unprivileged KVM VM.
+set -u
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+export PYTHONDONTWRITEBYTECODE=1
+
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mkdir -p /dev/shm /dev/pts /sys/fs/cgroup /tmp /run /var/lib/sprout-k8s /var/lib/rancher/k3s/agent/images /code
+mount -t tmpfs shm /dev/shm
+mount -t devpts pts /dev/pts
+mount -t tmpfs tmp /tmp
+mount -t tmpfs run /run
+mount -t cgroup2 none /sys/fs/cgroup
+mount --make-rshared /
+
+for module in virtio_net xfs loop fuse overlay br_netfilter vxlan nf_tables ip_tables \
+  iptable_filter iptable_nat xt_MASQUERADE xt_addrtype xt_conntrack xt_comment; do
+  modprobe "$module" 2>/dev/null || true
+done
+
+NODE="node-a"
+ROLE="server"
+NODE_IP="10.200.0.1"
+SERVER_IP="10.200.0.1"
+S3_PORT="9000"
+TOKEN="sprout-k3s-local-token"
+read -r CMDLINE </proc/cmdline
+# shellcheck disable=SC2086
+for word in $CMDLINE; do
+  case "$word" in
+    sprout.node=*) NODE="${word#sprout.node=}" ;;
+    sprout.role=*) ROLE="${word#sprout.role=}" ;;
+    sprout.node_ip=*) NODE_IP="${word#sprout.node_ip=}" ;;
+    sprout.server_ip=*) SERVER_IP="${word#sprout.server_ip=}" ;;
+    sprout.s3_port=*) S3_PORT="${word#sprout.s3_port=}" ;;
+    sprout.token=*) TOKEN="${word#sprout.token=}" ;;
+  esac
+done
+
+hostname "$NODE"
+printf '127.0.0.1 localhost %s\n%s %s\n' "$NODE" "$NODE_IP" "$NODE" >/etc/hosts
+printf 'nameserver 10.0.2.3\n' >/etc/resolv.conf
+printf '%s00000000000000000000000000\n' "$(printf '%s' "$NODE" | md5sum | cut -c1-32)" | cut -c1-32 >/etc/machine-id
+
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+ip link set eth1 up
+ip addr add "${NODE_IP}/24" dev eth1
+
+# Enable forwarding and bridge netfilter for k3s flannel + kube-proxy.
+sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
+sysctl -w net.bridge.bridge-nf-call-iptables=1 >/dev/null 2>&1 || true
+
+# Format dedicated XFS volume with reflink=1,rmapbt=0 per ADR-0005.
+mkfs.xfs -q -f -m reflink=1,rmapbt=0 /dev/vda
+mount -t xfs -o noatime /dev/vda /var/lib/sprout-k8s
+mkdir -p /var/lib/sprout-k8s/k3s-data/agent/images
+
+# Move airgap container images off tmpfs onto the XFS volume for k3s containerd.
+mv /code/airgap/*.tar* /var/lib/sprout-k8s/k3s-data/agent/images/ 2>/dev/null || true
+
+# Stage base sandbox ext4 disk ONLY on node-a so node-b must restore lazily over FUSE.
+if [ "$ROLE" = "server" ] && [ -b /dev/vdd ]; then
+  echo "[$NODE] copying base sandbox disk from /dev/vdd to /var/lib/sprout-k8s/base-sandbox.img"
+  cp --sparse=always /dev/vdd /var/lib/sprout-k8s/base-sandbox.img
+fi
+
+echo "[$NODE] starting k3s $ROLE ($NODE_IP)"
+if [ "$ROLE" = "server" ]; then
+  k3s server \
+    --data-dir=/var/lib/sprout-k8s/k3s-data \
+    --node-name="$NODE" \
+    --node-ip="$NODE_IP" \
+    --advertise-address="$NODE_IP" \
+    --tls-san=127.0.0.1 \
+    --tls-san="$NODE_IP" \
+    --token="$TOKEN" \
+    --flannel-iface=eth1 \
+    --disable=traefik,servicelb,metrics-server \
+    --write-kubeconfig-mode=644 \
+    >/tmp/k3s.log 2>&1 &
+  K3S_PID=$!
+
+  i=0
+  while [ ! -s /etc/rancher/k3s/k3s.yaml ] && [ "$i" -lt 120 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  if [ ! -s /etc/rancher/k3s/k3s.yaml ]; then
+    echo "[$NODE] ERROR: k3s.yaml not created"
+    tail -n 60 /tmp/k3s.log
+    poweroff -f
+  fi
+
+  # Upload kubeconfig to host's SimulatedS3 bootstrap key with retries.
+  python3 -c '
+import pathlib, time, urllib.request
+data = pathlib.Path("/etc/rancher/k3s/k3s.yaml").read_bytes()
+for _ in range(60):
+    try:
+        req = urllib.request.Request("http://10.0.2.2:'"$S3_PORT"'/bootstrap/kubeconfig.yaml", data=data, method="PUT")
+        urllib.request.urlopen(req, timeout=10).read()
+        break
+    except Exception:
+        time.sleep(1)
+'
+  echo "[$NODE] K3S-SERVER-READY"
+else
+  # Wait until server API is reachable on eth1 before joining.
+  i=0
+  while [ "$i" -lt 120 ]; do
+    if python3 -c "import socket; s=socket.create_connection(('$SERVER_IP', 6443), 2); s.close()" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  k3s agent \
+    --data-dir=/var/lib/sprout-k8s/k3s-data \
+    --server="https://${SERVER_IP}:6443" \
+    --token="$TOKEN" \
+    --node-name="$NODE" \
+    --node-ip="$NODE_IP" \
+    --flannel-iface=eth1 \
+    >/tmp/k3s.log 2>&1 &
+  K3S_PID=$!
+  echo "[$NODE] K3S-AGENT-STARTED"
+fi
+
+tail -f /tmp/k3s.log &
+wait "$K3S_PID"
+STATUS=$?
+echo "[$NODE] k3s exited with status $STATUS"
+tail -n 80 /tmp/k3s.log
+poweroff -f
