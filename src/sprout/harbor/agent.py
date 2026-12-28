@@ -186,8 +186,7 @@ async def run_with_gateway(
         assert gateway_port is not None
         status = "failed"
         flushed = False
-        had_exception = False
-        cancelled = False
+        skip_flush = False
         try:
             async with ckpt.expose_gateway(gateway_port) as gateway_url:
                 variables.update(gateway_env(token.token, gateway_url))
@@ -222,38 +221,30 @@ async def run_with_gateway(
                     "(cost_limit already reached)"
                 )
             status = "completed"
-        except asyncio.CancelledError:
-            had_exception = True
-            cancelled = True
-            raise
-        except BaseException:
-            had_exception = True
+        except (KeyboardInterrupt, SystemExit):
+            skip_flush = True
             raise
         finally:
-            # In threads: a capture in progress needs this event loop to finish.
-            await asyncio.to_thread(policy.close)
-            await asyncio.to_thread(gateway.stop)
-            if (
-                had_exception
-                and not cancelled
-                and options.snapshots
-                and not flushed
-                and policy.fatal_error is None
-            ):
-                try:
-                    await _flush_and_record(ckpt, descriptor.sandbox_id, journal)
-                except Exception as flush_error:  # noqa: BLE001 - preserve original rollout exception
-                    _logger.warning(
-                        "sandbox %s failed to flush snapshots after rollout error: %s",
-                        descriptor.sandbox_id,
-                        flush_error,
-                    )
-                    journal.emit(
-                        CHECKPOINT_FLUSH_FAILED,
-                        snapshot_ids=[],
-                        error=f"{type(flush_error).__name__}: {flush_error}",
-                    )
-            journal.emit(RUN_FINISHED, status=status)
+            try:
+                # In threads: a capture in progress needs this event loop to finish.
+                await asyncio.to_thread(policy.close)
+                await asyncio.to_thread(gateway.stop)
+                if options.snapshots and not flushed and not skip_flush and policy.fatal_error is None:
+                    try:
+                        await _flush_and_record(ckpt, descriptor.sandbox_id, journal)
+                    except Exception as flush_error:  # noqa: BLE001 - preserve original rollout exception
+                        _logger.warning(
+                            "sandbox %s failed to flush snapshots after rollout error: %s",
+                            descriptor.sandbox_id,
+                            flush_error,
+                        )
+                        journal.emit(
+                            CHECKPOINT_FLUSH_FAILED,
+                            snapshot_ids=[],
+                            error=f"{type(flush_error).__name__}: {flush_error}",
+                        )
+            finally:
+                journal.emit(RUN_FINISHED, status=status)
 
 
 async def _flush_and_record(ckpt: CheckpointableEnvironment, sandbox_id: str, journal: JournalWriter) -> None:

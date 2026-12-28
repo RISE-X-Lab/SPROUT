@@ -679,3 +679,117 @@ async def test_secondary_flush_error_preserves_original_rollout_error_and_normal
     assert env_ok.events.count("flush_snapshots") == 1
     ok_records = read_journal(logs_ok / "trajectory.jsonl")
     assert ok_records[-1]["type"] == RUN_FINISHED and ok_records[-1]["status"] == "failed"
+
+
+async def test_wait_for_timeout_cancellation_flushes_captured_snapshots_and_raises_timeout_error(tmp_path):
+    """B1 follow-up: Harbor's ``asyncio.wait_for`` timeout (``CancelledError``) still flushes snapshots."""
+
+    class AsyncFlushEnv(FakeRemoteEnvironment):
+        async def flush_snapshots(self) -> frozenset[str]:
+            await asyncio.to_thread(lambda: None)
+            self.events.append("flush_snapshots")
+            return self._flush_result
+
+    env = AsyncFlushEnv(
+        environment_dir=HARBOR_SHELL_TASK / "environment",
+        trial_dir=tmp_path / "trial-wait-for",
+    )
+    logs_dir = tmp_path / "logs-wait-for"
+    captured_before_hang = False
+
+    with chat_server([terminal_reply("a"), last_reply()]) as upstream:
+
+        async def invoke(token: str, gateway_url: str) -> None:
+            nonlocal captured_before_hang
+            messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+            async with httpx.AsyncClient(trust_env=False) as client:
+                first = await _send_chat(client, gateway_url, token, messages)
+                assert first.status_code == 200
+                msg = first.json()["choices"][0]["message"]
+                messages = [*messages, msg, {"role": "tool", "tool_call_id": "call_0", "content": "ok"}]
+                second = await _send_chat(client, gateway_url, token, messages)
+                assert second.status_code == 200
+            captured_before_hang = True
+            await asyncio.Event().wait()
+
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                run_with_gateway(
+                    sandbox=env,
+                    logs_dir=logs_dir,
+                    slot="openhands-sdk",
+                    slot_version="1.0",
+                    model_name="openai/m",
+                    instruction="solve",
+                    persistence_dir="/var/lib/sprout-openhands",
+                    base_url=upstream.url,
+                    api_key="provider-secret",
+                    options=SproutOptions(),
+                    gateway_env=lambda token, url: {"LLM_API_KEY": token, "LLM_BASE_URL": url},
+                    invoke=invoke,
+                ),
+                timeout=0.5,
+            )
+
+    assert captured_before_hang is True
+    assert env.exposed_active is False
+    assert env.events.count("flush_snapshots") == 1
+    records = read_journal(logs_dir / "trajectory.jsonl")
+    assert any(r["type"] == CHECKPOINT_CAPTURED and r["step"] == 1 and r["captured"] for r in records)
+    assert records[-1]["type"] == RUN_FINISHED and records[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "signal_exc",
+    [KeyboardInterrupt("ctrl-c"), SystemExit(130)],
+    ids=["keyboard-interrupt", "system-exit"],
+)
+async def test_process_exit_signals_skip_flush_and_propagate(tmp_path, signal_exc):
+    """B1 follow-up: ``KeyboardInterrupt`` and ``SystemExit`` skip flush, write failed, and propagate."""
+
+    class SignalOnGatewayExitEnv(FakeRemoteEnvironment):
+        @asynccontextmanager
+        async def expose_gateway(self, port: int) -> AsyncIterator[str]:
+            async with super().expose_gateway(port) as url:
+                yield url
+            raise signal_exc
+
+    env = SignalOnGatewayExitEnv(
+        environment_dir=HARBOR_SHELL_TASK / "environment",
+        trial_dir=tmp_path / "trial-signal",
+    )
+    logs_dir = tmp_path / "logs-signal"
+
+    with chat_server([terminal_reply("a"), last_reply()]) as upstream:
+
+        async def invoke(token: str, gateway_url: str) -> None:
+            messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+            async with httpx.AsyncClient(trust_env=False) as client:
+                first = await _send_chat(client, gateway_url, token, messages)
+                assert first.status_code == 200
+                msg = first.json()["choices"][0]["message"]
+                messages = [*messages, msg, {"role": "tool", "tool_call_id": "call_0", "content": "ok"}]
+                second = await _send_chat(client, gateway_url, token, messages)
+                assert second.status_code == 200
+
+        with pytest.raises(type(signal_exc)) as raised:
+            await run_with_gateway(
+                sandbox=env,
+                logs_dir=logs_dir,
+                slot="openhands-sdk",
+                slot_version="1.0",
+                model_name="openai/m",
+                instruction="solve",
+                persistence_dir="/var/lib/sprout-openhands",
+                base_url=upstream.url,
+                api_key="provider-secret",
+                options=SproutOptions(),
+                gateway_env=lambda token, url: {"LLM_API_KEY": token, "LLM_BASE_URL": url},
+                invoke=invoke,
+            )
+
+    assert raised.value is signal_exc
+    assert env.exposed_active is False
+    assert "flush_snapshots" not in env.events
+    records = read_journal(logs_dir / "trajectory.jsonl")
+    assert records[-1]["type"] == RUN_FINISHED and records[-1]["status"] == "failed"
