@@ -307,6 +307,94 @@ def test_guard_sweep_discards_abandoned_already_thawed_note(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_guard_sweep_survives_malformed_and_missing_key_notes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from sprout_ext.k8s.engine import guard
+
+    thawed_mounts: list[Path] = []
+    monkeypatch.setattr(guard.Freezer, "recover", lambda mount: not thawed_mounts.append(mount))
+    (tmp_path / "list.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (tmp_path / "no-until.json").write_text('{"mount": "/mnt/a"}', encoding="utf-8")
+    (tmp_path / "no-mount.json").write_text('{"until": 0}', encoding="utf-8")
+    (tmp_path / "bad-until.json").write_text('{"until": "oops", "mount": "/mnt/b"}', encoding="utf-8")
+    (tmp_path / "bad-mount.json").write_text('{"until": 0, "mount": 123}', encoding="utf-8")
+    guard.write_note(tmp_path / "valid.json", "/mnt/ok", -1.0)
+
+    assert guard.sweep(tmp_path) == ["/mnt/ok"]
+    assert thawed_mounts == [Path("/mnt/ok")]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_node_agent_serializes_concurrent_cold_template_and_base_image_setup(
+    s3_endpoint: tuple[SimulatedS3, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from sprout_ext.k8s import agent as agent_mod
+
+    _, endpoint = s3_endpoint
+    store_uri = "s3://cluster-bucket/cold-race"
+    base_disk = tmp_path / "base.img"
+    base_disk.write_bytes(b"\x01" * (64 * 1024))
+    node_agent = NodeSnapshotAgent(
+        tmp_path / "vol", node_name="node-a", endpoint_url=endpoint, base_image_disk=base_disk
+    )
+    try:
+        # 1. Concurrent _ensure_template creates template once without racing on tmp filename.
+        format_calls: list[Path] = []
+
+        def fake_format(path: Path, size: int) -> None:
+            format_calls.append(path)
+            path.write_bytes(b"tpl")
+
+        monkeypatch.setattr(agent_mod, "format_disk", fake_format)
+        tpl_results: list[Path] = []
+        barrier = threading.Barrier(4)
+
+        def call_tpl() -> None:
+            barrier.wait(timeout=5.0)
+            tpl_results.append(node_agent._ensure_template())
+
+        threads = [threading.Thread(target=call_tpl) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+        assert len(format_calls) == 1
+        assert tpl_results == [node_agent.template_path] * 4
+
+        # 2. Concurrent _ensure_base_image mounts and publishes the image exactly once.
+        mounted: set[Path] = set()
+        mount_calls = 0
+
+        def fake_mount(disk: Path, target: Path, options: str, *, read_only: bool = False) -> None:
+            nonlocal mount_calls
+            mount_calls += 1
+            target.mkdir(parents=True, exist_ok=True)
+            mounted.add(target)
+
+        monkeypatch.setattr(agent_mod, "mount_disk_file", fake_mount)
+        monkeypatch.setattr(agent_mod, "unmount", lambda target, *, lazy=False: mounted.discard(Path(target)))
+        monkeypatch.setattr(agent_mod.os.path, "ismount", lambda p: Path(p) in mounted)
+        store = node_agent._get_store(store_uri)
+        img_results: list[tuple[str, Path, object]] = []
+        img_barrier = threading.Barrier(4)
+
+        def call_img() -> None:
+            img_barrier.wait(timeout=5.0)
+            img_results.append(node_agent._ensure_base_image("alpine:3.22", store))
+
+        img_threads = [threading.Thread(target=call_img) for _ in range(4)]
+        for t in img_threads:
+            t.start()
+        for t in img_threads:
+            t.join(timeout=5.0)
+        assert mount_calls == 1
+        assert len(img_results) == 4
+        assert len({r[0] for r in img_results}) == 1
+    finally:
+        node_agent.close()
+
+
 def test_node_agent_rejects_concurrent_prepare_and_post_cleanup_snapshot(
     s3_endpoint: tuple[SimulatedS3, str], tmp_path: Path
 ) -> None:

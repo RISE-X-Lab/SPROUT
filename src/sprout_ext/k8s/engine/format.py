@@ -163,6 +163,8 @@ class Root:
             body = json.loads(zlib.decompress(data))
         except (zlib.error, ValueError) as error:
             raise CorruptObject(f"root {name}: invalid payload: {error}") from error
+        if not isinstance(body, dict):
+            raise CorruptObject(f"root {name}: payload must be a JSON object")
         if body.get("version") != FORMAT_VERSION:
             raise SnapshotError(f"root {name}: unknown format version {body.get('version')}")
         raw_layers = body.get("layers")

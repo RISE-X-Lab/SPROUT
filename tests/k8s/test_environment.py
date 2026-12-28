@@ -703,3 +703,23 @@ async def test_k8s_api_blocks_path_traversal_and_netpol_409_is_idempotent(tmp_pa
     await env._apply_network_policy(NetworkPolicy(network_mode=NetworkMode.NO_NETWORK))
     assert env._netpol_name is not None
     await env.stop(delete=True)
+
+
+def test_write_temp_pem_unlinks_file_on_enospc(monkeypatch: pytest.MonkeyPatch) -> None:
+    import errno
+    import os
+
+    from sprout_ext.k8s.transport import _write_temp_pem
+
+    before = set(Path("/tmp").glob("sprout-k8s-*.pem"))
+    scratch: list[Path] = []
+    monkeypatch.setattr(
+        os,
+        "write",
+        lambda fd, data: (_ for _ in ()).throw(OSError(errno.ENOSPC, "No space left on device")),
+    )
+    with pytest.raises(OSError, match="No space left on device"):
+        _write_temp_pem(base64.b64encode(b"FAKE-KEY").decode(), ".key.pem", scratch)
+    assert len(scratch) == 1
+    assert not scratch[0].exists()
+    assert set(Path("/tmp").glob("sprout-k8s-*.pem")) == before

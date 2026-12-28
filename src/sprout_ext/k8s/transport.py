@@ -128,10 +128,16 @@ def _validate_uri_parts(raw: str, *, allow_s3: bool) -> tuple[str, str, int | No
     return parts.scheme, host, port, path
 
 
+def _format_netloc(host: str, port: int | None) -> str:
+    """Format ``host`` (bracketing IPv6 literals) and optional ``port`` into a valid netloc."""
+    formatted_host = f"[{host}]" if ":" in host else host
+    return f"{formatted_host}:{port}" if port is not None else formatted_host
+
+
 def normalize_store_location(location: str) -> str:
     """Validate and canonicalize an object store location URI (removing trailing slashes)."""
     scheme, host, port, path = _validate_uri_parts(location, allow_s3=True)
-    netloc = f"{host}:{port}" if port is not None else host
+    netloc = _format_netloc(host, port)
     return f"{scheme}://{netloc}{path}"
 
 
@@ -154,7 +160,7 @@ def resolve_http_endpoint(location: str, *, endpoint_url: str | None = None) -> 
             f"or AWS_ENDPOINT_URL"
         )
     ep_scheme, ep_host, ep_port, ep_path = _validate_uri_parts(endpoint, allow_s3=False)
-    ep_netloc = f"{ep_host}:{ep_port}" if ep_port is not None else ep_host
+    ep_netloc = _format_netloc(ep_host, ep_port)
     base = f"{ep_scheme}://{ep_netloc}{ep_path}"
     prefix = path.strip("/")
     http_url = f"{base}/{host}/{prefix}" if prefix else f"{base}/{host}"
@@ -405,13 +411,17 @@ class K8sConnectionConfig:
 def _write_temp_pem(data_b64: str, suffix: str, scratch: list[Path]) -> str:
     raw = base64.b64decode(data_b64)
     fd, path = tempfile.mkstemp(prefix="sprout-k8s-", suffix=suffix)
-    try:
-        os.chmod(path, 0o600)
-        os.write(fd, raw)
-    finally:
-        os.close(fd)
     temp = Path(path)
     scratch.append(temp)
+    try:
+        try:
+            os.chmod(path, 0o600)
+            os.write(fd, raw)
+        finally:
+            os.close(fd)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
     return str(temp)
 
 

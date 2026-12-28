@@ -202,6 +202,8 @@ class NodeSnapshotAgent:
             directory.mkdir(parents=True, exist_ok=True)
 
         self._lock = threading.Lock()
+        self._template_lock = threading.Lock()
+        self._image_locks: dict[tuple[str, str], threading.Lock] = {}
         self._sandboxes: dict[str, _SandboxHandle] = {}
         self._preparing: set[str] = set()
         self._stores: dict[str, Store] = {}
@@ -238,12 +240,26 @@ class NodeSnapshotAgent:
             return publisher
 
     def _ensure_template(self) -> Path:
-        if not self.template_path.is_file():
-            tmp = self.template_path.with_suffix(".tmp")
-            tmp.unlink(missing_ok=True)
-            format_disk(tmp, self.disk_size_bytes)
-            os.replace(tmp, self.template_path)
+        if self.template_path.is_file():
+            return self.template_path
+        with self._template_lock:
+            if not self.template_path.is_file():
+                tmp = self.template_path.with_name(f"empty.{uuid4().hex}.tmp")
+                try:
+                    format_disk(tmp, self.disk_size_bytes)
+                    os.replace(tmp, self.template_path)
+                except BaseException:
+                    tmp.unlink(missing_ok=True)
+                    raise
         return self.template_path
+
+    def _get_image_lock(self, key: tuple[str, str]) -> threading.Lock:
+        with self._lock:
+            lock = self._image_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._image_locks[key] = lock
+            return lock
 
     def _resolve_local_image_disk(self, image: str) -> Path | None:
         if image in self.image_disks and self.image_disks[image].is_file():
@@ -258,62 +274,63 @@ class NodeSnapshotAgent:
     def _ensure_base_image(self, image: str, store: Store) -> tuple[str, Path, LazyDisk | None]:
         """Return ``(base_root_digest, base_mount_point, optional_lazy_disk)`` for ``image``."""
         key = (store.location, image)
-        with self._lock:
-            cached = self._prepared_images.get(key)
-        if cached is not None and os.path.ismount(cached.mount_point):
-            return cached.root, cached.mount_point, None
+        with self._get_image_lock(key):
+            with self._lock:
+                cached = self._prepared_images.get(key)
+            if cached is not None and os.path.ismount(cached.mount_point):
+                return cached.root, cached.mount_point, None
 
-        slug = _image_slug(image)
-        local_disk = self._resolve_local_image_disk(image)
-        if local_disk is not None:
-            mount_point = self.images_dir / slug / "mnt"
-            if not os.path.ismount(mount_point):
-                mount_disk_file(local_disk, mount_point, "ro,noload,noatime", read_only=True)
+            slug = _image_slug(image)
+            local_disk = self._resolve_local_image_disk(image)
+            if local_disk is not None:
+                mount_point = self.images_dir / slug / "mnt"
+                if not os.path.ismount(mount_point):
+                    mount_disk_file(local_disk, mount_point, "ro,noload,noatime", read_only=True)
+                img_key = image_manifest_key(slug)
+                root_digest: str | None = None
+                try:
+                    meta = json.loads(store.get(img_key).decode("utf-8"))
+                    candidate = meta.get("root") if isinstance(meta, dict) else None
+                    if is_valid_root_digest(candidate) and store.exists(f"roots/{candidate}"):
+                        assert isinstance(candidate, str)
+                        root_digest = candidate
+                except (ObjectMissing, ValueError, SnapshotError):
+                    root_digest = None
+                if root_digest is None:
+                    img_publisher = Publisher(store, index=self._chunk_index, chunk_size=IMAGE_CHUNK_SIZE)
+                    try:
+                        published, _ = img_publisher.publish_image(local_disk, labels={"image": image})
+                    finally:
+                        img_publisher.close()
+                    root_digest = published.root
+                    store.put(img_key, json.dumps({"image": image, "root": root_digest}).encode("utf-8"))
+                with self._lock:
+                    self._prepared_images[key] = _PreparedImage(root=root_digest, mount_point=mount_point)
+                return root_digest, mount_point, None
+
             img_key = image_manifest_key(slug)
-            root_digest: str | None = None
             try:
                 meta = json.loads(store.get(img_key).decode("utf-8"))
                 candidate = meta.get("root") if isinstance(meta, dict) else None
-                if is_valid_root_digest(candidate) and store.exists(f"roots/{candidate}"):
-                    assert isinstance(candidate, str)
-                    root_digest = candidate
-            except (ObjectMissing, ValueError, SnapshotError):
-                root_digest = None
-            if root_digest is None:
-                img_publisher = Publisher(store, index=self._chunk_index, chunk_size=IMAGE_CHUNK_SIZE)
-                try:
-                    published, _ = img_publisher.publish_image(local_disk, labels={"image": image})
-                finally:
-                    img_publisher.close()
-                root_digest = published.root
-                store.put(img_key, json.dumps({"image": image, "root": root_digest}).encode("utf-8"))
-            with self._lock:
-                self._prepared_images[key] = _PreparedImage(root=root_digest, mount_point=mount_point)
-            return root_digest, mount_point, None
-
-        img_key = image_manifest_key(slug)
-        try:
-            meta = json.loads(store.get(img_key).decode("utf-8"))
-            candidate = meta.get("root") if isinstance(meta, dict) else None
-            if not is_valid_root_digest(candidate):
+                if not is_valid_root_digest(candidate):
+                    raise AgentRequestError(
+                        502,
+                        f"corrupt base image manifest for {image!r}: invalid root digest {candidate!r}",
+                        code="corrupt_manifest",
+                    )
+                assert isinstance(candidate, str)
+                root_digest = candidate
+            except AgentRequestError:
+                raise
+            except (ObjectMissing, KeyError, ValueError, SnapshotError) as error:
                 raise AgentRequestError(
-                    502,
-                    f"corrupt base image manifest for {image!r}: invalid root digest {candidate!r}",
-                    code="corrupt_manifest",
-                )
-            assert isinstance(candidate, str)
-            root_digest = candidate
-        except AgentRequestError:
-            raise
-        except (ObjectMissing, KeyError, ValueError, SnapshotError) as error:
-            raise AgentRequestError(
-                404, f"base image {image!r} is not staged locally or in store {store.location}: {error}"
-            ) from error
-        lazy_dir = self.images_dir / f"lazy-{slug}-{uuid4().hex[:6]}"
-        lazy_disk = LazyDisk(
-            store.location, root_digest, lazy_dir, self.cache_dir, endpoint_url=self.endpoint_url
-        )
-        return root_digest, lazy_disk.mount_point, lazy_disk
+                    404, f"base image {image!r} is not staged locally or in store {store.location}: {error}"
+                ) from error
+            lazy_dir = self.images_dir / f"lazy-{slug}-{uuid4().hex[:6]}"
+            lazy_disk = LazyDisk(
+                store.location, root_digest, lazy_dir, self.cache_dir, endpoint_url=self.endpoint_url
+            )
+            return root_digest, lazy_disk.mount_point, lazy_disk
 
     def _create_xfs_session(
         self,

@@ -28,28 +28,33 @@ def sweep(notes: Path, *, stale_grace: float = STALE_GRACE) -> list[str]:
     for note in notes.glob("*.json"):
         try:
             content = json.loads(note.read_text())
+            if not isinstance(content, dict):
+                raise ValueError("note payload must be a JSON object")
+            until = float(content["until"])
+            mount_path = content["mount"]
+            if not isinstance(mount_path, str) or not mount_path:
+                raise ValueError(f"invalid mount field: {mount_path!r}")
         except FileNotFoundError:
             continue
-        except ValueError as error:
+        except (OSError, ValueError, KeyError, TypeError) as error:
             log.warning("guard: discarding corrupt note %s: %s", note, error)
             note.unlink(missing_ok=True)
             continue
         now = time.monotonic()
-        until = float(content["until"])
         if now < until:
             continue
         try:
-            if Freezer.recover(Path(content["mount"])):
-                thawed.append(content["mount"])
+            if Freezer.recover(Path(mount_path)):
+                thawed.append(mount_path)
                 note.unlink(missing_ok=True)
             elif now >= until + stale_grace:
-                log.info("guard: removing stale already-thawed note for %s", content["mount"])
+                log.info("guard: removing stale already-thawed note for %s", mount_path)
                 note.unlink(missing_ok=True)
         except FileNotFoundError:
-            log.info("guard: %s is gone", content["mount"])
+            log.info("guard: %s is gone", mount_path)
             note.unlink(missing_ok=True)
         except OSError as error:
-            log.warning("guard: %s: %s", content["mount"], error)
+            log.warning("guard: %s: %s", mount_path, error)
     return thawed
 
 

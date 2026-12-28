@@ -336,3 +336,32 @@ def test_store_discards_failed_connections_without_unbounded_growth() -> None:
         assert len(store._connections) == 0
     finally:
         store.close()
+
+
+def test_ipv6_store_locations_and_endpoints_preserve_brackets() -> None:
+    from sprout_ext.k8s.transport import normalize_store_location, resolve_http_endpoint
+
+    assert normalize_store_location("http://[::1]:8080/bucket/") == "http://[::1]:8080/bucket"
+    assert normalize_store_location("https://[::1]/bucket/") == "https://[::1]/bucket"
+    canonical, http_url = resolve_http_endpoint("s3://my-bucket/p/", endpoint_url="http://[::1]:9000/")
+    assert canonical == "s3://my-bucket/p"
+    assert http_url == "http://[::1]:9000/my-bucket/p"
+    store = Store("s3://my-bucket/p", endpoint_url="http://[::1]:9000")
+    try:
+        assert store.location == "s3://my-bucket/p"
+        assert store.http_url == "http://[::1]:9000/my-bucket/p"
+        assert store._host == "::1"
+        assert store._port == 9000
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("raw_json", [b"[1,2,3]", b'"hello"', b"null", b"42"])
+def test_root_decode_rejects_non_dict_json_as_corrupt_object(raw_json: bytes) -> None:
+    import zlib
+
+    from sprout_ext.k8s.engine.format import CorruptObject
+
+    payload = zlib.compress(raw_json, 6)
+    with pytest.raises(CorruptObject, match="JSON object"):
+        Root.decode(payload, digest(payload).hex())
