@@ -128,16 +128,17 @@ def _validate_uri_parts(raw: str, *, allow_s3: bool) -> tuple[str, str, int | No
     return parts.scheme, host, port, path
 
 
-def _format_netloc(host: str, port: int | None) -> str:
+def format_netloc(host: str, port: int | None) -> str:
     """Format ``host`` (bracketing IPv6 literals) and optional ``port`` into a valid netloc."""
-    formatted_host = f"[{host}]" if ":" in host else host
+    bare = host.strip("[]")
+    formatted_host = f"[{bare}]" if ":" in bare else bare
     return f"{formatted_host}:{port}" if port is not None else formatted_host
 
 
 def normalize_store_location(location: str) -> str:
     """Validate and canonicalize an object store location URI (removing trailing slashes)."""
     scheme, host, port, path = _validate_uri_parts(location, allow_s3=True)
-    netloc = _format_netloc(host, port)
+    netloc = format_netloc(host, port)
     return f"{scheme}://{netloc}{path}"
 
 
@@ -160,7 +161,7 @@ def resolve_http_endpoint(location: str, *, endpoint_url: str | None = None) -> 
             f"or AWS_ENDPOINT_URL"
         )
     ep_scheme, ep_host, ep_port, ep_path = _validate_uri_parts(endpoint, allow_s3=False)
-    ep_netloc = _format_netloc(ep_host, ep_port)
+    ep_netloc = format_netloc(ep_host, ep_port)
     base = f"{ep_scheme}://{ep_netloc}{ep_path}"
     prefix = path.strip("/")
     http_url = f"{base}/{host}/{prefix}" if prefix else f"{base}/{host}"
@@ -442,13 +443,17 @@ def load_k8s_config(
     if cfg_path is not None and cfg_path.is_file():
         return _parse_kubeconfig(cfg_path, context=context, namespace=namespace)
     if _IN_CLUSTER_TOKEN.is_file() and os.environ.get("KUBERNETES_SERVICE_HOST"):
-        host = os.environ["KUBERNETES_SERVICE_HOST"]
-        port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+        host = os.environ["KUBERNETES_SERVICE_HOST"].strip()
+        port_raw = os.environ.get("KUBERNETES_SERVICE_PORT", "443").strip()
+        try:
+            port_num = int(port_raw)
+        except ValueError as error:
+            raise K8sApiError(0, f"invalid KUBERNETES_SERVICE_PORT: {port_raw!r}") from error
         ns = namespace or (
             _IN_CLUSTER_NS.read_text(encoding="utf-8").strip() if _IN_CLUSTER_NS.is_file() else "default"
         )
         return K8sConnectionConfig(
-            server=f"https://{host}:{port}",
+            server=f"https://{format_netloc(host, port_num)}",
             namespace=ns or "default",
             bearer_token=_IN_CLUSTER_TOKEN.read_text(encoding="utf-8").strip(),
             ca_cert_path=str(_IN_CLUSTER_CA) if _IN_CLUSTER_CA.is_file() else None,

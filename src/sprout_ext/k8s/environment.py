@@ -41,6 +41,7 @@ from sprout_ext.k8s.transport import (
     NodeAgentError,
     NodeWriteLostError,
     StoreConfigError,
+    format_netloc,
     load_k8s_config,
     normalize_store_location,
 )
@@ -336,7 +337,7 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
     async def expose_gateway(self, port: int) -> AsyncIterator[str]:
         """Yield the gateway ``/v1`` base URL reachable from inside the sandbox Pod."""
         host = self._gateway_host or _host_address()
-        yield f"http://{host}:{port}/v1"
+        yield f"http://{format_netloc(host, port)}/v1"
 
     # --- Cluster & node agent wiring ---
 
@@ -390,7 +391,7 @@ class KubernetesEnvironment(BaseEnvironment):  # type: ignore[misc]
                 f"cannot determine Node Snapshot Agent URL for node {node_name!r}; "
                 "set node_agent_endpoints or ensure the node reports an InternalIP"
             )
-        return f"http://{ip}:{self._agent_port}"
+        return f"http://{format_netloc(ip, self._agent_port)}"
 
     def _build_pod_manifest(
         self, *, pod_name: str, sandbox_id: str, node_name: str, rootfs_path: str

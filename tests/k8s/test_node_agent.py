@@ -395,6 +395,105 @@ def test_node_agent_serializes_concurrent_cold_template_and_base_image_setup(
         node_agent.close()
 
 
+def test_node_agent_isolates_chunk_index_across_stores_and_prevents_base_image_mount_races_and_leaks(
+    s3_endpoint: tuple[SimulatedS3, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from sprout_ext.k8s import agent as agent_mod
+    from sprout_ext.k8s.engine.publisher import DiskTable, load_root, load_table
+    from sprout_ext.k8s.engine.reader import ChunkReader, check_packs
+    from sprout_ext.k8s.transport import StoreUnavailable
+
+    server, endpoint = s3_endpoint
+    store_a_uri = "s3://bucket-a/e1"
+    store_b_uri = "s3://bucket-b/e2"
+    base_disk = tmp_path / "base.img"
+    base_bytes = b"\x5a" * (64 * 1024)
+    base_disk.write_bytes(base_bytes)
+    step_disk = tmp_path / "step.img"
+    step_bytes = b"\x3c" * (32 * 1024)
+    step_disk.write_bytes(step_bytes)
+
+    node_agent = NodeSnapshotAgent(
+        tmp_path / "vol", node_name="node-a", endpoint_url=endpoint, base_image_disk=base_disk
+    )
+    mounted: set[Path] = set()
+    mount_calls = 0
+
+    def fake_mount(disk: Path, target: Path, options: str, *, read_only: bool = False) -> None:
+        nonlocal mount_calls
+        mount_calls += 1
+        target.mkdir(parents=True, exist_ok=True)
+        mounted.add(target)
+
+    monkeypatch.setattr(agent_mod, "mount_disk_file", fake_mount)
+    monkeypatch.setattr(agent_mod, "unmount", lambda target, *, lazy=False: mounted.discard(Path(target)))
+    monkeypatch.setattr(agent_mod.os.path, "ismount", lambda p: Path(p) in mounted)
+
+    try:
+        # 1. S3 down during _ensure_base_image must fail without mounting (0 leaked mounts).
+        server.controls["down"] = 1
+        down_store = Store("s3://bucket-down/e0", endpoint_url=endpoint, retry_for=0.05, timeout=0.5)
+        try:
+            with pytest.raises(StoreUnavailable):
+                node_agent._ensure_base_image("alpine:3.22", down_store)
+            assert mount_calls == 0
+            assert mounted == set()
+        finally:
+            down_store.close()
+            server.controls["down"] = 0
+
+        # 2. Cross-store concurrent _ensure_base_image mounts once and isolates ChunkIndex per store.
+        sa = node_agent._get_store(store_a_uri)
+        sb = node_agent._get_store(store_b_uri)
+        results: dict[str, str] = {}
+        barrier = threading.Barrier(2)
+
+        def prep(label: str, st: Store) -> None:
+            barrier.wait(timeout=5.0)
+            root, _, _ = node_agent._ensure_base_image("alpine:3.22", st)
+            results[label] = root
+
+        t_a = threading.Thread(target=prep, args=("a", sa))
+        t_b = threading.Thread(target=prep, args=("b", sb))
+        t_a.start()
+        t_b.start()
+        t_a.join(timeout=5.0)
+        t_b.join(timeout=5.0)
+        assert mount_calls == 1
+        assert set(results) == {"a", "b"}
+
+        # Verify bucket-b holds all packs for its published base image root.
+        loaded_b = load_root(sb, results["b"])
+        table_b = load_table(sb, loaded_b)
+        check_packs(sb, table_b)
+        assert (
+            ChunkReader(sb, table_b, loaded_b.chunk_size, tmp_path / "cache-img-b").read(
+                0, loaded_b.disk_size
+            )
+            == base_bytes
+        )
+
+        # 3. Sandbox step Publisher also isolates ChunkIndex between bucket-a and bucket-b.
+        pub_a = node_agent._get_publisher(sa)
+        pub_b = node_agent._get_publisher(sb)
+        assert pub_a.index is not pub_b.index
+        step_a, _ = pub_a.publish(step_disk, [(0, len(step_bytes))], DiskTable())
+        step_b, _ = pub_b.publish(step_disk, [(0, len(step_bytes))], DiskTable())
+        assert step_a.root == step_b.root
+        loaded_step_b = load_root(sb, step_b.root)
+        table_step_b = load_table(sb, loaded_step_b)
+        check_packs(sb, table_step_b)
+        assert (
+            ChunkReader(sb, table_step_b, loaded_step_b.chunk_size, tmp_path / "cache-step-b").read(
+                0, loaded_step_b.disk_size
+            )
+            == step_bytes
+        )
+    finally:
+        node_agent.close()
+        assert mounted == set()
+
+
 def test_node_agent_rejects_concurrent_prepare_and_post_cleanup_snapshot(
     s3_endpoint: tuple[SimulatedS3, str], tmp_path: Path
 ) -> None:

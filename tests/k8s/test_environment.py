@@ -723,3 +723,41 @@ def test_write_temp_pem_unlinks_file_on_enospc(monkeypatch: pytest.MonkeyPatch) 
     assert len(scratch) == 1
     assert not scratch[0].exists()
     assert set(Path("/tmp").glob("sprout-k8s-*.pem")) == before
+
+
+async def test_ipv6_node_internal_ip_gateway_and_in_cluster_urls_are_bracketed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sprout_ext.k8s import transport as transport_mod
+
+    k8s = _FakeK8sApi({"node-v6": "fd00::1"})
+    agents: dict[str, _FakeAgentClient] = {}
+    env = _make_env(
+        tmp_path / "v6",
+        k8s=k8s,
+        agents=agents,
+        executor=_FakePodExecutor(),
+        node_name="node-v6",
+        gateway_host="fd00::2",
+    )
+    await env.start(force_build=False)
+    assert "http://[fd00::1]:9100" in agents
+    async with env.expose_gateway(18443) as url:
+        assert url == "http://[fd00::2]:18443/v1"
+    await env.stop(delete=True)
+
+    # In-cluster KUBERNETES_SERVICE_HOST IPv6 literal.
+    tok = tmp_path / "token"
+    tok.write_text("sa-token", encoding="utf-8")
+    ns = tmp_path / "namespace"
+    ns.write_text("sprout-ns", encoding="utf-8")
+    monkeypatch.delenv("KUBECONFIG", raising=False)
+    monkeypatch.setattr(transport_mod, "_IN_CLUSTER_TOKEN", tok)
+    monkeypatch.setattr(transport_mod, "_IN_CLUSTER_CA", tmp_path / "missing-ca")
+    monkeypatch.setattr(transport_mod, "_IN_CLUSTER_NS", ns)
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "fd00::10")
+    monkeypatch.setenv("KUBERNETES_SERVICE_PORT", "6443")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "empty-home"))
+    cfg = load_k8s_config()
+    assert cfg.server == "https://[fd00::10]:6443"
+    assert cfg.namespace == "sprout-ns"

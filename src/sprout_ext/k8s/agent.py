@@ -203,13 +203,14 @@ class NodeSnapshotAgent:
 
         self._lock = threading.Lock()
         self._template_lock = threading.Lock()
-        self._image_locks: dict[tuple[str, str], threading.Lock] = {}
+        self._image_locks: dict[str, threading.Lock] = {}
         self._sandboxes: dict[str, _SandboxHandle] = {}
         self._preparing: set[str] = set()
         self._stores: dict[str, Store] = {}
         self._publishers: dict[str, Publisher] = {}
-        self._chunk_index = ChunkIndex()
+        self._chunk_indices: dict[str, ChunkIndex] = {}
         self._prepared_images: dict[tuple[str, str], _PreparedImage] = {}
+        self._mounted_images: set[Path] = set()
 
     def _get_store(self, location: str) -> Store:
         try:
@@ -230,12 +231,22 @@ class NodeSnapshotAgent:
                 created.close()
             return store
 
+    def _get_chunk_index(self, store_location: str) -> ChunkIndex:
+        """Return a ``ChunkIndex`` strictly isolated to ``store_location``."""
+        with self._lock:
+            index = self._chunk_indices.get(store_location)
+            if index is None:
+                index = ChunkIndex()
+                self._chunk_indices[store_location] = index
+            return index
+
     def _get_publisher(self, store: Store) -> Publisher:
+        index = self._get_chunk_index(store.location)
         with self._lock:
             existing = self._publishers.get(store.location)
             if existing is not None:
                 return existing
-            publisher = Publisher(store, index=self._chunk_index)
+            publisher = Publisher(store, index=index)
             self._publishers[store.location] = publisher
             return publisher
 
@@ -253,12 +264,12 @@ class NodeSnapshotAgent:
                     raise
         return self.template_path
 
-    def _get_image_lock(self, key: tuple[str, str]) -> threading.Lock:
+    def _get_image_lock(self, slug: str) -> threading.Lock:
         with self._lock:
-            lock = self._image_locks.get(key)
+            lock = self._image_locks.get(slug)
             if lock is None:
                 lock = threading.Lock()
-                self._image_locks[key] = lock
+                self._image_locks[slug] = lock
             return lock
 
     def _resolve_local_image_disk(self, image: str) -> Path | None:
@@ -274,18 +285,15 @@ class NodeSnapshotAgent:
     def _ensure_base_image(self, image: str, store: Store) -> tuple[str, Path, LazyDisk | None]:
         """Return ``(base_root_digest, base_mount_point, optional_lazy_disk)`` for ``image``."""
         key = (store.location, image)
-        with self._get_image_lock(key):
+        slug = _image_slug(image)
+        with self._get_image_lock(slug):
             with self._lock:
                 cached = self._prepared_images.get(key)
             if cached is not None and os.path.ismount(cached.mount_point):
                 return cached.root, cached.mount_point, None
 
-            slug = _image_slug(image)
             local_disk = self._resolve_local_image_disk(image)
             if local_disk is not None:
-                mount_point = self.images_dir / slug / "mnt"
-                if not os.path.ismount(mount_point):
-                    mount_disk_file(local_disk, mount_point, "ro,noload,noatime", read_only=True)
                 img_key = image_manifest_key(slug)
                 root_digest: str | None = None
                 try:
@@ -297,14 +305,21 @@ class NodeSnapshotAgent:
                 except (ObjectMissing, ValueError, SnapshotError):
                     root_digest = None
                 if root_digest is None:
-                    img_publisher = Publisher(store, index=self._chunk_index, chunk_size=IMAGE_CHUNK_SIZE)
+                    img_publisher = Publisher(
+                        store, index=self._get_chunk_index(store.location), chunk_size=IMAGE_CHUNK_SIZE
+                    )
                     try:
                         published, _ = img_publisher.publish_image(local_disk, labels={"image": image})
                     finally:
                         img_publisher.close()
                     root_digest = published.root
                     store.put(img_key, json.dumps({"image": image, "root": root_digest}).encode("utf-8"))
+                # Mount only after remote publication succeeds so S3 failures leak zero mounts.
+                mount_point = self.images_dir / slug / "mnt"
+                if not os.path.ismount(mount_point):
+                    mount_disk_file(local_disk, mount_point, "ro,noload,noatime", read_only=True)
                 with self._lock:
+                    self._mounted_images.add(mount_point)
                     self._prepared_images[key] = _PreparedImage(root=root_digest, mount_point=mount_point)
                 return root_digest, mount_point, None
 
@@ -628,20 +643,24 @@ class NodeSnapshotAgent:
         with self._lock:
             publishers = list(self._publishers.values())
             stores = list(self._stores.values())
-            prepared = list(self._prepared_images.values())
+            mount_points = set(self._mounted_images) | {
+                item.mount_point for item in self._prepared_images.values()
+            }
             self._publishers.clear()
             self._stores.clear()
+            self._chunk_indices.clear()
             self._prepared_images.clear()
+            self._mounted_images.clear()
         for publisher in publishers:
             publisher.close()
         for store in stores:
             store.close()
-        for item in prepared:
-            if os.path.ismount(item.mount_point):
+        for mount_point in mount_points:
+            if os.path.ismount(mount_point):
                 try:
-                    unmount(item.mount_point)
+                    unmount(mount_point)
                 except RuntimeError:
-                    unmount(item.mount_point, lazy=True)
+                    unmount(mount_point, lazy=True)
 
 
 class NodeSnapshotServer(ThreadingHTTPServer):
