@@ -60,14 +60,24 @@ class StepCheckpointPolicy:
         self._latest: str | None = None
         #: Assistant message returned locally for the initial history until the history advances.
         self._pending_message = inserted_message
+        #: Guards ``_fatal_error`` independently of ``_lock`` so the event loop never blocks on snapshots.
+        self._fatal_lock = threading.Lock()
         self._fatal_error: SandboxLostError | None = None
         journal.subscribe(self._count_recorded_request)
 
     @property
     def fatal_error(self) -> SandboxLostError | None:
         """The first latched ``SandboxLostError``, if snapshot capture aborted the run."""
-        with self._lock:
+        with self._fatal_lock:
             return self._fatal_error
+
+    def _latch_fatal(self, error: SandboxLostError) -> bool:
+        """Store ``error`` if none is latched yet; return True iff this call latched it."""
+        with self._fatal_lock:
+            if self._fatal_error is not None:
+                return False
+            self._fatal_error = error
+            return True
 
     def prepare_model_request(self, payload: dict[str, Any], /) -> dict[str, Any] | LocalReply:
         """Capture the step before this request, and return ``payload`` or the pending local reply.
@@ -78,17 +88,16 @@ class StepCheckpointPolicy:
         fatal: SandboxLostError | None = None
         first_fatal = False
         with self._lock:
-            if self._fatal_error is not None:
-                raise ValueError(f"sandbox lost: {self._fatal_error}")
+            latched = self.fatal_error
+            if latched is not None:
+                raise ValueError(f"sandbox lost: {latched}")
             if self.control.reason is not None:
                 raise ValueError(self.control.reason)
             if self._latest is not None and digest != self._latest:
                 try:
                     self._capture(final=False)
                 except SandboxLostError as error:
-                    first_fatal = self._fatal_error is None
-                    if first_fatal:
-                        self._fatal_error = error
+                    first_fatal = self._latch_fatal(error)
                     fatal = error
                 else:
                     self._pending_message = None
@@ -107,8 +116,9 @@ class StepCheckpointPolicy:
         fatal: SandboxLostError | None = None
         first_fatal = False
         with self._lock:
-            if self._fatal_error is not None:
-                raise self._fatal_error
+            latched = self.fatal_error
+            if latched is not None:
+                raise latched
             if self._latest is None:
                 if self._pending_message is not None:
                     raise ValueError(
@@ -119,9 +129,7 @@ class StepCheckpointPolicy:
             try:
                 self._capture(final=True)
             except SandboxLostError as error:
-                first_fatal = self._fatal_error is None
-                if first_fatal:
-                    self._fatal_error = error
+                first_fatal = self._latch_fatal(error)
                 fatal = error
         if fatal is not None:
             self._trigger_fatal(fatal, notify=first_fatal)

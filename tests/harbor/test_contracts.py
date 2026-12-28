@@ -793,3 +793,140 @@ async def test_process_exit_signals_skip_flush_and_propagate(tmp_path, signal_ex
     assert "flush_snapshots" not in env.events
     records = read_journal(logs_dir / "trajectory.jsonl")
     assert records[-1]["type"] == RUN_FINISHED and records[-1]["status"] == "failed"
+
+
+async def test_async_take_snapshot_timeout_does_not_deadlock_flushes_and_stops_gateway(tmp_path):
+    """B1 (P0) regression: ``wait_for`` timeout during async ``take_snapshot`` never AB-BA deadlocks."""
+    snapshot_started = asyncio.Event()
+
+    class SlowAsyncSnapshotEnv(FakeRemoteEnvironment):
+        async def take_snapshot(self, name: str) -> str | None:
+            self.events.append(f"snapshot:{name}")
+            snapshot_started.set()
+            # real-wait: yield event loop during async snapshot so wait_for cancels mid-capture
+            await asyncio.sleep(0.25)
+            return f"async-{name}"
+
+        async def flush_snapshots(self) -> frozenset[str]:
+            await asyncio.to_thread(lambda: None)
+            self.events.append("flush_snapshots")
+            return frozenset()
+
+    env = SlowAsyncSnapshotEnv(
+        environment_dir=HARBOR_SHELL_TASK / "environment",
+        trial_dir=tmp_path / "trial-deadlock",
+    )
+    logs_dir = tmp_path / "logs-deadlock"
+
+    with chat_server([terminal_reply("a"), last_reply()]) as upstream:
+
+        async def invoke(token: str, gateway_url: str) -> None:
+            messages: list[dict[str, Any]] = [{"role": "user", "content": "go"}]
+            async with httpx.AsyncClient(trust_env=False) as client:
+                first = await _send_chat(client, gateway_url, token, messages)
+                assert first.status_code == 200
+                msg = first.json()["choices"][0]["message"]
+                messages = [*messages, msg, {"role": "tool", "tool_call_id": "call_0", "content": "ok"}]
+                # Request 2 blocks on gateway thread inside SlowAsyncSnapshotEnv.take_snapshot("step-1").
+                await _send_chat(client, gateway_url, token, messages)
+
+        task = asyncio.create_task(
+            run_with_gateway(
+                sandbox=env,
+                logs_dir=logs_dir,
+                slot="openhands-sdk",
+                slot_version="1.0",
+                model_name="openai/m",
+                instruction="solve",
+                persistence_dir="/var/lib/sprout-openhands",
+                base_url=upstream.url,
+                api_key="provider-secret",
+                options=SproutOptions(),
+                gateway_env=lambda token, url: {"LLM_API_KEY": token, "LLM_BASE_URL": url},
+                invoke=invoke,
+            )
+        )
+        await asyncio.wait_for(snapshot_started.wait(), timeout=5.0)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(task, timeout=0.05)
+
+    assert snapshot_started.is_set()
+    assert env.exposed_active is False
+    assert env.events.count("flush_snapshots") == 1
+    with pytest.raises(httpx.ConnectError):
+        httpx.get(f"http://127.0.0.1:{env.exposed_ports[0]}/health", timeout=1.0)
+    records = read_journal(logs_dir / "trajectory.jsonl")
+    assert records[-1]["type"] == RUN_FINISHED and records[-1]["status"] == "failed"
+
+
+async def test_double_cancel_during_policy_close_still_stops_gateway_and_writes_run_finished(
+    tmp_path, monkeypatch
+):
+    """B2 (P1) regression: second ``CancelledError`` inside ``policy.close()`` still stops the gateway."""
+    import threading
+
+    from sprout.harbor.checkpoint import StepCheckpointPolicy
+
+    final_capture_entered = asyncio.Event()
+    release_capture = asyncio.Event()
+    close_entered = threading.Event()
+    real_close = StepCheckpointPolicy.close
+
+    def tracked_close(self: StepCheckpointPolicy) -> None:
+        close_entered.set()
+        real_close(self)
+
+    monkeypatch.setattr(StepCheckpointPolicy, "close", tracked_close)
+
+    class BlockingFinalSnapshotEnv(FakeRemoteEnvironment):
+        async def take_snapshot(self, name: str) -> str | None:
+            self.events.append(f"snapshot:{name}")
+            final_capture_entered.set()
+            await release_capture.wait()
+            return f"final-{name}"
+
+    env = BlockingFinalSnapshotEnv(
+        environment_dir=HARBOR_SHELL_TASK / "environment",
+        trial_dir=tmp_path / "trial-double-cancel",
+    )
+    logs_dir = tmp_path / "logs-double-cancel"
+
+    with chat_server([last_reply()]) as upstream:
+
+        async def invoke(token: str, gateway_url: str) -> None:
+            async with httpx.AsyncClient(trust_env=False) as client:
+                resp = await _send_chat(client, gateway_url, token, [{"role": "user", "content": "hi"}])
+                assert resp.status_code == 200
+
+        task = asyncio.create_task(
+            run_with_gateway(
+                sandbox=env,
+                logs_dir=logs_dir,
+                slot="openhands-sdk",
+                slot_version="1.0",
+                model_name="openai/m",
+                instruction="solve",
+                persistence_dir="/var/lib/sprout-openhands",
+                base_url=upstream.url,
+                api_key="provider-secret",
+                options=SproutOptions(),
+                gateway_env=lambda token, url: {"LLM_API_KEY": token, "LLM_BASE_URL": url},
+                invoke=invoke,
+            )
+        )
+        try:
+            await asyncio.wait_for(final_capture_entered.wait(), timeout=5.0)
+            # First cancel interrupts capture_final and moves run_with_gateway into finally -> policy.close().
+            task.cancel()
+            assert await asyncio.to_thread(close_entered.wait, 5.0)
+            # Second cancel interrupts await asyncio.to_thread(policy.close); gateway must still stop.
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=5.0)
+
+            with pytest.raises(httpx.ConnectError):
+                httpx.get(f"http://127.0.0.1:{env.exposed_ports[0]}/health", timeout=1.0)
+            records = read_journal(logs_dir / "trajectory.jsonl")
+            assert records[-1]["type"] == RUN_FINISHED and records[-1]["status"] == "failed"
+        finally:
+            release_capture.set()

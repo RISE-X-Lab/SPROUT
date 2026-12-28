@@ -226,9 +226,11 @@ async def run_with_gateway(
             raise
         finally:
             try:
-                # In threads: a capture in progress needs this event loop to finish.
-                await asyncio.to_thread(policy.close)
-                await asyncio.to_thread(gateway.stop)
+                try:
+                    # In threads: a capture in progress needs this event loop to finish.
+                    await asyncio.to_thread(policy.close)
+                finally:
+                    await asyncio.to_thread(gateway.stop)
                 if options.snapshots and not flushed and not skip_flush and policy.fatal_error is None:
                     try:
                         await _flush_and_record(ckpt, descriptor.sandbox_id, journal)
