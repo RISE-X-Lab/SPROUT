@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-import socket
+import logging
 import tempfile
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
@@ -21,17 +22,22 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.task.config import NetworkMode
 from harbor.models.task.paths import TaskPaths
 
-from sprout._run.events import FORK_ORIGIN, RUN_FINISHED, RUN_STARTED, SANDBOX_CREATED
+from sprout._run.events import (
+    CHECKPOINT_FLUSH_FAILED,
+    FORK_ORIGIN,
+    RUN_FINISHED,
+    RUN_STARTED,
+    SANDBOX_CREATED,
+)
 from sprout._run.journal import JournalWriter
 from sprout.gateway.routing import DEFAULT_ROUTE, ModelRoute, RoutingTable, endpoint
 from sprout.gateway.server import GATEWAY_EVENT, GatewayServer
 from sprout.harbor.checkpoint import StepCheckpointPolicy
-from sprout.harbor.environment import PodmanEnvironment
+from sprout.harbor.contracts import CheckpointableEnvironment, SandboxLostError
 
-#: How a container reaches this host. Podman maps the name to the host's outbound address.
-_HOST_NAME = "host.containers.internal"
 _INSTALLED = "/installed-agent"
 _MESSAGE = f"{_INSTALLED}/resume_message.txt"
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -52,18 +58,21 @@ def check_environment(
     agent_name: str,
     agent_label: str,
     options: SproutOptions,
-) -> PodmanEnvironment:
+) -> CheckpointableEnvironment:
     """Return ``environment`` if the agent can run in it, else raise ``ValueError``."""
-    if not isinstance(environment, PodmanEnvironment):
-        raise ValueError(f"{agent_name} needs --env sprout.harbor:PodmanEnvironment")
+    if not isinstance(environment, BaseEnvironment) or not isinstance(environment, CheckpointableEnvironment):
+        raise ValueError(
+            f"{agent_name} needs --env sprout.harbor:PodmanEnvironment (or another CheckpointableEnvironment)"
+        )
+    env: Any = environment
     # Harbor runs each of these steps as one more agent phase. One sandbox holds one conversation.
-    if TaskPaths(environment.environment_dir.parent).has_configured_steps():
+    if TaskPaths(env.environment_dir.parent).has_configured_steps():
         raise ValueError(f"{agent_name} does not support a multi-step task ([[steps]] in task.toml)")
-    if environment.network_policy.network_mode == NetworkMode.NO_NETWORK:
+    if env.network_policy.network_mode == NetworkMode.NO_NETWORK:
         raise ValueError(
             f"{agent_label} in the sandbox needs a network to reach its model; the task allows none"
         )
-    if options.resume_message_file is not None and not environment.snapshot:
+    if options.resume_message_file is not None and environment.fork_origin is None:
         raise ValueError("resume_message_file needs a resume; give the environment a snapshot")
     if options.resume_message_file is not None:
         load_resume_message(Path(options.resume_message_file))
@@ -72,7 +81,7 @@ def check_environment(
 
 async def run_with_gateway(
     *,
-    sandbox: PodmanEnvironment,
+    sandbox: BaseEnvironment,
     logs_dir: Path,
     slot: str,
     slot_version: str | None,
@@ -87,41 +96,49 @@ async def run_with_gateway(
     require_user_request: bool = False,
 ) -> None:
     """Run an agent behind a local Sprout gateway with per-step checkpoints and resume support."""
+    if not isinstance(sandbox, CheckpointableEnvironment):
+        raise TypeError(f"expected a CheckpointableEnvironment, got {type(sandbox).__name__}")
+    ckpt: CheckpointableEnvironment = sandbox
+    env: Any = sandbox
     message = (
         load_resume_message(Path(options.resume_message_file))
         if options.resume_message_file is not None
         else None
     )
+    origin = ckpt.fork_origin
     table = RoutingTable({DEFAULT_ROUTE: ModelRoute(base_url=endpoint(base_url), api_key=api_key)})
     variables = {"SPROUT_PERSISTENCE_DIR": persistence_dir}
-    if sandbox.snapshot:
+    if origin is not None:
         variables["SPROUT_RESUME_MODE"] = "1"
     if isinstance(message, bytes):
         with tempfile.TemporaryDirectory() as staging:
             staged = Path(staging) / "resume_message.txt"
             staged.write_bytes(message)
-            await sandbox.upload_file(staged, _MESSAGE)
+            await env.upload_file(staged, _MESSAGE)
         # The copy has the mode of the file on this host, and the agent's user can be another one.
-        await sandbox.exec(f"chmod a+r {_MESSAGE}", user="root")
+        await env.exec(f"chmod a+r {_MESSAGE}", user="root")
         variables["SPROUT_RESUME_MESSAGE_FILE"] = _MESSAGE
-    sandbox_id = sandbox.sandbox.require_id()
-    with JournalWriter(logs_dir / "trajectory.jsonl", agent_id=slot, sandbox_id=sandbox_id) as journal:
-        if sandbox.snapshot:
+    descriptor = ckpt.describe_sandbox()
+    with JournalWriter(
+        logs_dir / "trajectory.jsonl", agent_id=slot, sandbox_id=descriptor.sandbox_id
+    ) as journal:
+        if origin is not None:
             journal.emit(
                 FORK_ORIGIN,
-                snapshot_id=sandbox.snapshot,
-                source_run_id=sandbox.source_run_id,
-                source_step=sandbox.source_step,
-                branch_step=sandbox.source_step,
-                source_trial=sandbox.source_trial,
+                snapshot_id=origin.snapshot_id,
+                source_run_id=origin.source_run_id,
+                source_step=origin.source_step,
+                branch_step=origin.source_step,
+                source_trial=origin.source_trial,
             )
-        journal.emit(
-            SANDBOX_CREATED,
-            sandbox_id=sandbox_id,
-            backend="podman",
-            image=sandbox.image,
-            store=str(sandbox.store),
-        )
+        sandbox_payload: dict[str, Any] = {
+            "sandbox_id": descriptor.sandbox_id,
+            "backend": descriptor.backend,
+            "image": descriptor.image,
+        }
+        if descriptor.store is not None:
+            sandbox_payload["store"] = descriptor.store
+        journal.emit(SANDBOX_CREATED, **sandbox_payload)
         journal.emit(
             RUN_STARTED,
             slot=slot,
@@ -138,23 +155,72 @@ async def run_with_gateway(
 
         journal.subscribe(count_request)
         token = table.mint(slot, run_id=journal.run_id)
+        loop = asyncio.get_running_loop()
+        invoke_task: asyncio.Task[None] | None = None
+
+        def cancel_agent(_error: SandboxLostError) -> None:
+            task = invoke_task
+            if task is not None and not task.done():
+                task.cancel()
+
+        def on_fatal(error: SandboxLostError) -> None:
+            with suppress(RuntimeError):
+                loop.call_soon_threadsafe(cancel_agent, error)
+
         policy = StepCheckpointPolicy(
             journal=journal,
-            take_snapshot=_snapshots_of(sandbox) if options.snapshots else None,
+            take_snapshot=_snapshots_of(ckpt) if options.snapshots else None,
             session_ckpt=persistence_dir,
-            first_step=(sandbox.source_step or 0) + 1,
+            first_step=(origin.source_step if origin is not None else 0) + 1,
             inserted_message=message if isinstance(message, dict) else None,
+            on_fatal=on_fatal,
         )
-        gateway = GatewayServer(table, journal=journal, host=_host_address(), request_policy=policy)
+        gateway = GatewayServer(
+            table,
+            journal=journal,
+            host=ckpt.gateway_bind_host(),
+            request_policy=policy,
+        )
         gateway.start()
-        gateway_url = f"http://{_HOST_NAME}:{urlsplit(gateway.base_url).port}/v1"
-        variables.update(gateway_env(token.token, gateway_url))
+        gateway_port = urlsplit(gateway.base_url).port
+        assert gateway_port is not None
         status = "failed"
         try:
-            with sandbox.scoped_exec_env(variables):
-                await invoke(token.token, gateway_url)
-            await asyncio.to_thread(policy.capture_final)
-            await asyncio.to_thread(policy.close)
+            async with ckpt.expose_gateway(gateway_port) as gateway_url:
+                variables.update(gateway_env(token.token, gateway_url))
+
+                async def run_invoke() -> None:
+                    with env.scoped_exec_env(variables):
+                        await invoke(token.token, gateway_url)
+
+                invoke_task = asyncio.create_task(run_invoke())
+                if policy.fatal_error is not None:
+                    invoke_task.cancel()
+                try:
+                    await invoke_task
+                except BaseException:
+                    if not invoke_task.done():
+                        invoke_task.cancel()
+                        with suppress(BaseException):
+                            await invoke_task
+                    if policy.fatal_error is not None:
+                        raise policy.fatal_error from None
+                    raise
+                if policy.fatal_error is not None:
+                    raise policy.fatal_error
+                await asyncio.to_thread(policy.capture_final)
+                await asyncio.to_thread(policy.close)
+            if options.snapshots:
+                failed_flush = await ckpt.flush_snapshots()
+                if failed_flush:
+                    failed_ids = sorted(failed_flush)
+                    _logger.warning(
+                        "sandbox %s failed to flush %d snapshot(s): %s",
+                        descriptor.sandbox_id,
+                        len(failed_ids),
+                        ", ".join(failed_ids),
+                    )
+                    journal.emit(CHECKPOINT_FLUSH_FAILED, snapshot_ids=failed_ids)
             if require_user_request and isinstance(message, bytes) and requests == 0:
                 raise ValueError(
                     "the user message was not delivered: the agent sent no model request "
@@ -224,7 +290,7 @@ def _validate_assistant_tool_calls(tool_calls: object) -> None:
             raise ValueError(f"resume_message_file tool_calls[{index}] must have function.name")
 
 
-def _snapshots_of(sandbox: PodmanEnvironment) -> Callable[[str], str | None]:
+def _snapshots_of(sandbox: CheckpointableEnvironment) -> Callable[[str], str | None]:
     """``sandbox.take_snapshot`` for the gateway's threads, run on the event loop of the caller."""
     loop = asyncio.get_running_loop()
 
@@ -232,12 +298,3 @@ def _snapshots_of(sandbox: PodmanEnvironment) -> Callable[[str], str | None]:
         return asyncio.run_coroutine_threadsafe(sandbox.take_snapshot(name), loop).result()
 
     return take_snapshot
-
-
-def _host_address() -> str:
-    """The address of this host on its default route, which ``host.containers.internal`` names.
-
-    A connect of a UDP socket sends nothing. It only selects the local address."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.connect(("1.1.1.1", 53))
-        return str(probe.getsockname()[0])

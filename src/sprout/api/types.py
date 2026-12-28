@@ -51,7 +51,7 @@ class SnapshotList:
 
     trial_dir: Path | None
     journal_path: Path
-    store: Path
+    store: Path | str
     swept: bool
     snapshots: tuple[SnapshotInfo, ...]
     step_numbering_note: str
@@ -59,10 +59,10 @@ class SnapshotList:
 
 @dataclass(frozen=True)
 class SweepResult:
-    """Outcome of sweeping a trial's snapshots from its btrfs store."""
+    """Outcome of sweeping a trial's snapshots from its store."""
 
     journal_path: Path
-    store: Path | None
+    store: Path | str | None
     snapshot_ids: tuple[str, ...]
     dry_run: bool
     already_swept: bool

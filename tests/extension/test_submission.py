@@ -561,7 +561,7 @@ def _scripted_trial(monkeypatch):
     async def no_download(self, source_dir, target_dir):
         pass
 
-    monkeypatch.setattr("sprout.harbor.agent._host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr("sprout.harbor.environment._host_address", lambda: "127.0.0.1")
     monkeypatch.setattr(OpenHandsSDK, "install", skip_install)
     monkeypatch.setattr(OpenHandsSDK, "run", ask_script)
     monkeypatch.setattr(PodmanEnvironment, "exec", verifier)

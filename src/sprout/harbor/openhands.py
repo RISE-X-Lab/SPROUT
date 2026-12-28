@@ -15,7 +15,8 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 from sprout.harbor.agent import SproutOptions, check_environment, run_with_gateway
-from sprout.harbor.environment import PERSISTENCE_DIR, PodmanEnvironment
+from sprout.harbor.contracts import CheckpointableEnvironment
+from sprout.harbor.environment import PERSISTENCE_DIR
 
 #: The variables of the provider connection. Only the gateway reads their values.
 _KEY, _BASE_URL = "LLM_API_KEY", "LLM_BASE_URL"
@@ -23,7 +24,7 @@ _INSTALLED = "/installed-agent"
 
 
 class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
-    """Harbor's ``openhands-sdk`` agent on a ``PodmanEnvironment``, with one snapshot for each step."""
+    """Harbor's ``openhands-sdk`` agent on any ``CheckpointableEnvironment``."""
 
     def __init__(
         self,
@@ -51,19 +52,19 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
     async def install(self, environment: BaseEnvironment) -> None:
         sandbox = self._checked(environment)
         # Harbor gives the venv to the default user, or to root. An image with another User needs its own.
-        with sandbox.with_default_user(sandbox.run_user.partition(":")[0]):
+        with environment.with_default_user(sandbox.describe_sandbox().run_user.partition(":")[0]):
             await super().install(environment)
         harbor_runner = Path(openhands_sdk.__file__).with_name("openhands_sdk_runner.py")
-        await sandbox.upload_file(harbor_runner, f"{_INSTALLED}/harbor_runner.py")
+        await environment.upload_file(harbor_runner, f"{_INSTALLED}/harbor_runner.py")
         runner = Path(__file__).with_name("openhands_runner.py")
-        await sandbox.upload_file(runner, f"{_INSTALLED}/run_agent.py")
+        await environment.upload_file(runner, f"{_INSTALLED}/run_agent.py")
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         """Run OpenHands through a gateway of its own, and capture each step.
 
         Raises ``ValueError`` without ``LLM_BASE_URL``, for an agent phase without a network, or for an
         invalid or non-resume ``resume_message_file``."""
-        sandbox = self._checked(environment)
+        self._checked(environment)
         base_url = self._get_env(_BASE_URL)
         if not base_url:
             raise ValueError(f"set {_BASE_URL} to the provider's OpenAI-compatible endpoint")
@@ -72,7 +73,7 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
             await super(SproutOpenHandsSDK, self).run(instruction, environment, context)
 
         await run_with_gateway(
-            sandbox=sandbox,
+            sandbox=environment,
             logs_dir=self.logs_dir,
             slot=self.name(),
             slot_version=self.version(),
@@ -86,7 +87,7 @@ class SproutOpenHandsSDK(openhands_sdk.OpenHandsSDK):  # type: ignore[misc]
             invoke=invoke,
         )
 
-    def _checked(self, environment: BaseEnvironment) -> PodmanEnvironment:
+    def _checked(self, environment: BaseEnvironment) -> CheckpointableEnvironment:
         """``environment`` if the agent can run in it. Raises ``ValueError`` if not."""
         return check_environment(
             environment,

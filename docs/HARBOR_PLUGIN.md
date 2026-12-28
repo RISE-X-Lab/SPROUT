@@ -430,7 +430,8 @@ Each other instruction, such as `ENV`, `WORKDIR` or `USER`, and a second `FROM`,
 
 `SproutOpenHandsSDK` and `SproutMiniSweAgent` raise `ValueError` in each of these cases:
 
-- another environment than `PodmanEnvironment`, such as Harbor's default `--env docker`
+- an environment that does not implement `sprout.harbor:CheckpointableEnvironment` (such as Harbor's
+  default `--env docker`; `PodmanEnvironment` is the built-in single-host implementation)
 - a task with `[[steps]]`, in a new trial and in a resume
 - an agent phase without a network
 - a `resume_message_file` without a resume, or a file that is missing, unreadable, invalid UTF-8,

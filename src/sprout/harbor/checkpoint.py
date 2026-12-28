@@ -21,6 +21,7 @@ from sprout._run.control import RunControl
 from sprout._run.events import CHECKPOINT_CAPTURED
 from sprout._run.journal import JournalWriter
 from sprout.gateway.server import GATEWAY_EVENT, LocalReply, messages_digest
+from sprout.harbor.contracts import SandboxLostError
 
 #: Seconds that ``close`` waits for the record of a cancelled request. An agent that does not read the
 #: gateway's answer can delay it.
@@ -38,17 +39,19 @@ class StepCheckpointPolicy:
         session_ckpt: str,
         first_step: int = 1,
         inserted_message: dict[str, Any] | None = None,
+        on_fatal: Callable[[SandboxLostError], None] | None = None,
     ) -> None:
         """``take_snapshot`` makes a snapshot by name and returns its id, or None if it failed.
 
         ``first_step`` is k+1 after a resume from step k. ``inserted_message`` answers the first
-        request locally without calling the provider."""
-        #: Its stop cancels the request that the gateway forwards. Only ``close`` requests it.
+        request locally without calling the provider. ``on_fatal`` runs on ``SandboxLostError``."""
+        #: Its stop cancels the request that the gateway forwards.
         self.control = RunControl()
         self.first_step = first_step
         self._journal = journal
         self._take_snapshot = take_snapshot
         self._session_ckpt = session_ckpt
+        self._on_fatal = on_fatal
         self._lock = threading.Condition()
         #: The requests that the gateway forwards now, and has not recorded.
         self._open_requests = 0
@@ -57,29 +60,55 @@ class StepCheckpointPolicy:
         self._latest: str | None = None
         #: Assistant message returned locally for the initial history until the history advances.
         self._pending_message = inserted_message
+        self._fatal_error: SandboxLostError | None = None
         journal.subscribe(self._count_recorded_request)
+
+    @property
+    def fatal_error(self) -> SandboxLostError | None:
+        """The first latched ``SandboxLostError``, if snapshot capture aborted the run."""
+        with self._lock:
+            return self._fatal_error
 
     def prepare_model_request(self, payload: dict[str, Any], /) -> dict[str, Any] | LocalReply:
         """Capture the step before this request, and return ``payload`` or the pending local reply.
 
         Other messages than in the latest request prove that the model replied to it. The same messages
-        are a retry, and capture nothing. Raises ``ValueError`` after ``close``."""
+        are a retry, and capture nothing. Raises ``ValueError`` after ``close`` or fatal abort."""
         digest = messages_digest(payload)
+        fatal: SandboxLostError | None = None
+        first_fatal = False
         with self._lock:
+            if self._fatal_error is not None:
+                raise ValueError(f"sandbox lost: {self._fatal_error}")
             if self.control.reason is not None:
                 raise ValueError(self.control.reason)
             if self._latest is not None and digest != self._latest:
-                self._capture(final=False)
-                self._pending_message = None
-            self._latest = digest
-            self._open_requests += 1
-            if self._pending_message is not None:
-                return LocalReply(message=self._pending_message)
+                try:
+                    self._capture(final=False)
+                except SandboxLostError as error:
+                    first_fatal = self._fatal_error is None
+                    if first_fatal:
+                        self._fatal_error = error
+                    fatal = error
+                else:
+                    self._pending_message = None
+            if fatal is None:
+                self._latest = digest
+                self._open_requests += 1
+                if self._pending_message is not None:
+                    return LocalReply(message=self._pending_message)
+        if fatal is not None:
+            self._trigger_fatal(fatal, notify=first_fatal)
+            raise ValueError(f"sandbox lost: {fatal}") from fatal
         return payload
 
     def capture_final(self) -> None:
         """Capture the last step. Call it once, after the agent exited without an error."""
+        fatal: SandboxLostError | None = None
+        first_fatal = False
         with self._lock:
+            if self._fatal_error is not None:
+                raise self._fatal_error
             if self._latest is None:
                 if self._pending_message is not None:
                     raise ValueError(
@@ -87,7 +116,16 @@ class StepCheckpointPolicy:
                         "(resuming from the final step of a finished conversation is not supported)"
                     )
                 return
-            self._capture(final=True)
+            try:
+                self._capture(final=True)
+            except SandboxLostError as error:
+                first_fatal = self._fatal_error is None
+                if first_fatal:
+                    self._fatal_error = error
+                fatal = error
+        if fatal is not None:
+            self._trigger_fatal(fatal, notify=first_fatal)
+            raise fatal
 
     def close(self) -> None:
         """Cancel each open request, and wait for its record and for a capture in progress.
@@ -97,6 +135,12 @@ class StepCheckpointPolicy:
         self.control.request_stop("the agent's run is over")
         with self._lock:
             self._lock.wait_for(lambda: self._open_requests == 0, timeout=_CANCEL_TIMEOUT_S)
+
+    def _trigger_fatal(self, error: SandboxLostError, *, notify: bool) -> None:
+        """Stop future requests outside ``_lock`` and invoke ``on_fatal`` once."""
+        self.control.request_stop(f"sandbox lost: {error}")
+        if notify and self._on_fatal is not None:
+            self._on_fatal(error)
 
     def _count_recorded_request(self, record: dict[str, Any]) -> None:
         """The gateway writes one record for each forwarded, failed, or locally answered request."""
@@ -109,7 +153,21 @@ class StepCheckpointPolicy:
         self._step += 1
         if self._take_snapshot is None:
             return
-        snapshot_id = self._take_snapshot(f"step-{self._step}")
+        try:
+            snapshot_id = self._take_snapshot(f"step-{self._step}")
+        except SandboxLostError:
+            self._journal.emit(
+                CHECKPOINT_CAPTURED,
+                step=self._step,
+                snapshot_id="",
+                captured=False,
+                reason="sandbox_lost",
+                disk_only=True,
+                final=final,
+                session_ckpt=self._session_ckpt,
+                source="gateway",
+            )
+            raise
         self._journal.emit(
             CHECKPOINT_CAPTURED,
             step=self._step,

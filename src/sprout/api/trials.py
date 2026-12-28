@@ -266,7 +266,7 @@ async def resume(
     if not isinstance(raw_config, dict):
         raise TrialNotFoundError(f"invalid config.json in {source_dir}: expected a JSON object")
 
-    snapshot_list, run_ids = inspect_snapshots(source_dir, store=store)
+    snapshot_list, run_ids = await inspect_snapshots(source_dir, store=store)
     if snapshot_list.swept:
         raise SnapshotNotFoundError(f"snapshots for {source_dir} were already swept")
     info = next((item for item in snapshot_list.snapshots if item.step == step), None)
@@ -274,10 +274,13 @@ async def resume(
         raise SnapshotNotFoundError(f"step {step} has no checkpoint in {source_dir}")
     if not info.captured or not info.snapshot_id:
         raise SnapshotNotFoundError(f"step {step} in {source_dir} has no captured snapshot ({info.reason})")
-    if info.store_status != "present":
-        snapshots_dir = snapshot_list.store / "snapshots"
+    if info.store_status == "uploading":
         raise SnapshotNotFoundError(
-            f"snapshot {info.snapshot_id!r} for step {step} is not present in {snapshots_dir}"
+            f"snapshot {info.snapshot_id!r} for step {step} is still uploading to {snapshot_list.store}"
+        )
+    if info.store_status != "present":
+        raise SnapshotNotFoundError(
+            f"snapshot {info.snapshot_id!r} for step {step} is not present in {snapshot_list.store}"
         )
     source_run_id = run_ids.get(step, "")
     if not source_run_id:

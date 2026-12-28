@@ -52,6 +52,7 @@ USAGE_UPDATED = "usage.updated"  # {usage: Usage.as_dict(), cumulative?: bool}
 # --- session & rollback ----------------------------------------------------
 SESSION_REF = "session.ref"  # {native_session_id, transcript_path?, capabilities?}
 CHECKPOINT_CAPTURED = "checkpoint.captured"  # {step, snapshot_id, reason, disk_only, session_ckpt?}
+CHECKPOINT_FLUSH_FAILED = "checkpoint.flush_failed"  # {snapshot_ids}
 FORK_ORIGIN = "fork.origin"  # {snapshot_id, source_run_id, source_step, branch_step, source_trial?}
 #: A full (memory) snapshot taken after the final disk one, when the run asked for it.
 #: It is not a branch point, and a benchmark can release it after grading.

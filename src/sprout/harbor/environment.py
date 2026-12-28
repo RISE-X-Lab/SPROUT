@@ -14,8 +14,11 @@ from __future__ import annotations
 
 import json
 import shlex
+import socket
 import tarfile
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
@@ -26,11 +29,14 @@ from harbor.environments.definition import COMPOSE_FILE_NAME
 from harbor.models.task.config import NetworkMode, NetworkPolicy
 from harbor.models.trial.paths import EnvironmentPaths
 
+from sprout.harbor.contracts import ForkOrigin, SandboxDescriptor
 from sprout.harbor.overlay import ImageOverlay, overlay_for
 from sprout_sandbox import PodmanPool, Sandbox
 from sprout_sandbox.btrfs_store import default_podman_store
 from sprout_sandbox.podman_cli import PodmanError
 
+#: How a container reaches this host. Podman maps the name to the host's outbound address.
+_HOST_NAME = "host.containers.internal"
 #: Where OpenHands keeps its conversation, inside the rootfs, so that each snapshot holds it.
 PERSISTENCE_DIR = "/var/lib/sprout-openhands"
 _PATHS = EnvironmentPaths()
@@ -142,6 +148,37 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         """The user of a command whose caller names none: Harbor's default, else the image's ``User``."""
         image_user = self._pool.image_config(self.sandbox).get("User")
         return str(self._resolve_user(None) or image_user or "root")
+
+    @property
+    def fork_origin(self) -> ForkOrigin | None:
+        """Origin of a resumed sandbox, or None for a fresh run (readable before ``start``)."""
+        if self.snapshot is None or self.source_run_id is None or self.source_step is None:
+            return None
+        return ForkOrigin(
+            snapshot_id=self.snapshot,
+            source_run_id=self.source_run_id,
+            source_step=self.source_step,
+            source_trial=self.source_trial,
+        )
+
+    def describe_sandbox(self) -> SandboxDescriptor:
+        """Identity and runtime metadata of this running Podman sandbox."""
+        return SandboxDescriptor(
+            backend="podman",
+            sandbox_id=self.sandbox.require_id(),
+            image=self.image,
+            store=str(self.store),
+            run_user=self.run_user,
+        )
+
+    def gateway_bind_host(self) -> str:
+        """Host address where Sprout's local gateway binds for this Podman container."""
+        return _host_address()
+
+    @asynccontextmanager
+    async def expose_gateway(self, port: int) -> AsyncIterator[str]:
+        """Yield the gateway base URL reachable from inside the Podman container."""
+        yield f"http://{_HOST_NAME}:{port}/v1"
 
     async def start(self, force_build: bool) -> None:
         """Start the sandbox. One from a snapshot has the task's files already, so it gets none.
@@ -296,6 +333,19 @@ class PodmanEnvironment(BaseEnvironment):  # type: ignore[misc]
         except (PodmanError, OSError) as error:
             self.logger.warning(f"snapshot {name} of {self.session_id} failed: {error}")
             return None
+
+    async def flush_snapshots(self) -> frozenset[str]:
+        """Btrfs snapshots are local and synchronous; nothing remains to flush."""
+        return frozenset()
+
+
+def _host_address() -> str:
+    """The address of this host on its default route, which ``host.containers.internal`` names.
+
+    A connect of a UDP socket sends nothing. It only selects the local address."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("1.1.1.1", 53))
+        return str(probe.getsockname()[0])
 
 
 def _check_source(snapshot: object, run_id: object, step: object, source_trial: object = None) -> None:

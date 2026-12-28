@@ -6,8 +6,22 @@ package runs in Harbor's process and needs the ``harbor`` extra. ``docs/HARBOR_P
 how to use it.
 """
 
+from sprout.harbor.contracts import (
+    CheckpointableEnvironment,
+    ForkOrigin,
+    SandboxDescriptor,
+    SandboxLostError,
+)
 from sprout.harbor.environment import PodmanEnvironment
 from sprout.harbor.mini_swe_agent import SproutMiniSweAgent
 from sprout.harbor.openhands import SproutOpenHandsSDK
 
-__all__ = ["PodmanEnvironment", "SproutMiniSweAgent", "SproutOpenHandsSDK"]
+__all__ = [
+    "CheckpointableEnvironment",
+    "ForkOrigin",
+    "PodmanEnvironment",
+    "SandboxDescriptor",
+    "SandboxLostError",
+    "SproutMiniSweAgent",
+    "SproutOpenHandsSDK",
+]

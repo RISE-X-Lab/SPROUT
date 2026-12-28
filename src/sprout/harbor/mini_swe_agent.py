@@ -18,7 +18,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 from sprout.harbor.agent import SproutOptions, check_environment, run_with_gateway
-from sprout.harbor.environment import PodmanEnvironment
+from sprout.harbor.contracts import CheckpointableEnvironment
 
 #: Pinned release matching ``mini_swe_agent_runner.py``'s reliance on ``DefaultAgent`` internals.
 DEFAULT_VERSION = "2.4.6"
@@ -39,7 +39,7 @@ def _has_exact_tool_version(stdout: str, version: str) -> bool:
 
 
 class SproutMiniSweAgent(mini_swe_agent.MiniSweAgent):  # type: ignore[misc]
-    """Harbor's ``mini-swe-agent`` on a ``PodmanEnvironment``, with per-step snapshots and resume."""
+    """Harbor's ``mini-swe-agent`` on any ``CheckpointableEnvironment``."""
 
     def __init__(
         self,
@@ -85,23 +85,23 @@ class SproutMiniSweAgent(mini_swe_agent.MiniSweAgent):  # type: ignore[misc]
 
     async def install(self, environment: BaseEnvironment) -> None:
         sandbox = self._checked(environment)
-        await sandbox.exec(f"mkdir -p {PERSISTENCE_DIR} && chmod 777 {PERSISTENCE_DIR}", user="root")
-        run_user = sandbox.run_user.partition(":")[0]
-        with sandbox.with_default_user(run_user):
-            check = await sandbox.exec(f"{_UV_ENV} uv tool list 2>/dev/null")
+        await environment.exec(f"mkdir -p {PERSISTENCE_DIR} && chmod 777 {PERSISTENCE_DIR}", user="root")
+        run_user = sandbox.describe_sandbox().run_user.partition(":")[0]
+        with environment.with_default_user(run_user):
+            check = await environment.exec(f"{_UV_ENV} uv tool list 2>/dev/null")
             already_installed = check.return_code == 0 and _has_exact_tool_version(
                 check.stdout or "", self._version
             )
             if not already_installed:
-                await sandbox.exec(
+                await environment.exec(
                     'grep -q run_mini_swe_agent.py "$HOME/.local/bin/mini-swe-agent" 2>/dev/null '
                     '&& rm -f "$HOME/.local/bin/mini-swe-agent" || true'
                 )
                 await super().install(environment)
         runner = Path(__file__).with_name("mini_swe_agent_runner.py")
-        await sandbox.upload_file(runner, _MINI_RUNNER)
-        await sandbox.exec(f"chmod a+r {_MINI_RUNNER}", user="root")
-        with sandbox.with_default_user(run_user):
+        await environment.upload_file(runner, _MINI_RUNNER)
+        await environment.exec(f"chmod a+r {_MINI_RUNNER}", user="root")
+        with environment.with_default_user(run_user):
             # Remove uv's symlink before writing the POSIX shim so uv's tool venv stays intact.
             await self.exec_as_agent(
                 environment,
@@ -118,7 +118,7 @@ class SproutMiniSweAgent(mini_swe_agent.MiniSweAgent):  # type: ignore[misc]
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         """Run mini-swe-agent through a local Sprout gateway and capture each step."""
-        sandbox = self._checked(environment)
+        self._checked(environment)
         base_url = self._get_env("OPENAI_BASE_URL", "OPENAI_API_BASE")
         if not base_url:
             raise ValueError(
@@ -134,7 +134,7 @@ class SproutMiniSweAgent(mini_swe_agent.MiniSweAgent):  # type: ignore[misc]
                 self._gateway_connection = None
 
         await run_with_gateway(
-            sandbox=sandbox,
+            sandbox=environment,
             logs_dir=self.logs_dir,
             slot=self.name(),
             slot_version=self.version(),
@@ -153,7 +153,7 @@ class SproutMiniSweAgent(mini_swe_agent.MiniSweAgent):  # type: ignore[misc]
             require_user_request=True,
         )
 
-    def _checked(self, environment: BaseEnvironment) -> PodmanEnvironment:
+    def _checked(self, environment: BaseEnvironment) -> CheckpointableEnvironment:
         """``environment`` if the agent can run in it. Raises ``ValueError`` if not."""
         return check_environment(
             environment,

@@ -35,6 +35,7 @@ from sprout._run.journal import read_journal  # noqa: E402
 from sprout.api.trials import _resolve_agent  # noqa: E402
 from sprout.harbor import PodmanEnvironment, SproutMiniSweAgent, mini_swe_agent, mini_swe_agent_runner  # noqa: E402
 from sprout.harbor import agent as harbor_agent  # noqa: E402
+from sprout.harbor import environment as harbor_env  # noqa: E402
 from sprout.harbor.checkpoint import StepCheckpointPolicy  # noqa: E402
 from tests.harbor.conftest import commands  # noqa: E402
 from tests.sprout_sandbox.harbor_trials import harbor_reward, live_harbor_store  # noqa: E402
@@ -135,7 +136,7 @@ async def _trial_result(
 
 @pytest.fixture
 def agent(tmp_path, monkeypatch) -> SproutMiniSweAgent:
-    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_env, "_host_address", lambda: "127.0.0.1")
     return SproutMiniSweAgent(
         logs_dir=tmp_path,
         model_name="openai/scripted",
@@ -580,7 +581,7 @@ async def test_user_and_assistant_role_files_stage_or_stay_on_host(
 ):
     """User message stages only UTF-8 content bytes; assistant message stays on host with 0 cp calls."""
     source = _seed_snapshot(podman_store, step=2)
-    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_env, "_host_address", lambda: "127.0.0.1")
 
     # (1) User JSON file
     user_file = tmp_path / "user.json"
@@ -673,7 +674,7 @@ async def test_snapshots_false_takes_zero_snapshots_and_writes_no_checkpoint_rec
     tmp_path, monkeypatch, fake_podman, fake_btrfs, podman_store, is_resume
 ):
     """ADR-0014 C6 (UC-2, fast): ``snapshots=False`` completes, scores, and takes 0 btrfs snapshots."""
-    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_env, "_host_address", lambda: "127.0.0.1")
     seen_take_snapshot: list[Any] = []
     real_policy = StepCheckpointPolicy
     real_exec = PodmanEnvironment.exec
@@ -758,7 +759,7 @@ async def test_final_step_with_assistant_message_fails_trial_without_verifier(
     async def exit_without_request(self, instruction, env, context):
         return None
 
-    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_env, "_host_address", lambda: "127.0.0.1")
     monkeypatch.setattr(MiniSweAgent, "install", no_install)
     monkeypatch.setattr(MiniSweAgent, "run", exit_without_request)
 
@@ -798,7 +799,7 @@ async def test_user_message_without_model_request_fails_trial_without_verifier(
     async def exit_without_request(self, instruction, env, context):
         return None
 
-    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_env, "_host_address", lambda: "127.0.0.1")
     monkeypatch.setattr(MiniSweAgent, "install", no_install)
     monkeypatch.setattr(MiniSweAgent, "run", exit_without_request)
 
@@ -831,7 +832,7 @@ async def test_fork_origin_records_source_trial(
     """ADR-0015 C9: shared ``agent.py`` records ``source_trial`` in ``fork.origin`` for mini-swe-agent."""
     source = _seed_snapshot(podman_store, step=2)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(harbor_agent, "_host_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(harbor_env, "_host_address", lambda: "127.0.0.1")
 
     async def no_op_run(self, instruction, environment, context):
         return None

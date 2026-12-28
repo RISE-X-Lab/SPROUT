@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
-from sprout.api.errors import TrialNotFoundError
+from sprout.api.errors import SproutError, TrialNotFoundError
 from sprout.api.types import SnapshotInfo, SnapshotList
 
 STEP_NUMBERING_NOTE = (
@@ -13,15 +14,20 @@ STEP_NUMBERING_NOTE = (
 )
 
 
-def inspect_snapshots(
+async def inspect_snapshots(
     target: str | Path, *, store: str | Path | None = None
 ) -> tuple[SnapshotList, dict[int, str]]:
     """Read checkpoint records for ``target`` and return ``(SnapshotList, step -> run_id)``."""
     from sprout._run.events import CHECKPOINT_CAPTURED, SANDBOX_CREATED
     from sprout._run.journal import journal_events
+    from sprout._run.snapshot_store import (
+        VALID_PRESENCE,
+        SnapshotPresence,
+        SnapshotStoreError,
+        open_snapshot_store,
+    )
     from sprout._run.sweep import journal_path
     from sprout_sandbox.btrfs_store import default_podman_store
-    from sprout_sandbox.podman_images import read_config
 
     target_path = Path(target).expanduser().resolve()
     trial_dir = target_path if target_path.is_dir() else None
@@ -33,21 +39,47 @@ def inspect_snapshots(
     except (OSError, ValueError) as error:
         raise TrialNotFoundError(f"cannot read trial journal {resolved_journal}: {error}") from error
 
+    journal_backend = "podman"
     journal_store: str | None = None
     swept = False
     checkpoints: list[dict[str, object]] = []
     for record in records:
         event_type = record.get("type")
-        if event_type == SANDBOX_CREATED and record.get("store"):
-            journal_store = str(record["store"])
+        if event_type == SANDBOX_CREATED:
+            if record.get("backend"):
+                journal_backend = str(record["backend"])
+                journal_store = str(record["store"]) if record.get("store") else None
+            elif record.get("store"):
+                journal_store = str(record["store"])
         elif event_type == CHECKPOINT_CAPTURED:
             checkpoints.append(record)
         elif event_type == "snapshots.swept":
             swept = True
 
-    resolved_store = (
-        Path(store if store is not None else (journal_store or default_podman_store())).expanduser().resolve()
+    raw_store: str | Path | None = store if store is not None else journal_store
+    if journal_backend == "podman" and raw_store is None:
+        raw_store = default_podman_store()
+    try:
+        snapshot_store = open_snapshot_store(journal_backend, raw_store)
+    except SnapshotStoreError as error:
+        raise SproutError(str(error)) from error
+
+    captured_ids = list(
+        dict.fromkeys(
+            str(record.get("snapshot_id") or "")
+            for record in checkpoints
+            if isinstance(record.get("step"), int)
+            and not isinstance(record.get("step"), bool)
+            and bool(record.get("captured", bool(record.get("snapshot_id"))))
+            and bool(record.get("snapshot_id"))
+        )
     )
+    statuses: Mapping[str, SnapshotPresence] = {}
+    if not swept and captured_ids:
+        try:
+            statuses = await snapshot_store.status(captured_ids)
+        except SnapshotStoreError as error:
+            raise SproutError(str(error)) from error
 
     items: list[SnapshotInfo] = []
     run_ids: dict[int, str] = {}
@@ -64,15 +96,13 @@ def inspect_snapshots(
         elif not captured or not snapshot_id:
             store_status = "none"
         else:
-            snapshot_path = resolved_store / "snapshots" / snapshot_id
-            store_status = "missing"
-            if snapshot_path.is_dir():
-                try:
-                    read_config(snapshot_path)
-                except (OSError, ValueError):
-                    pass
-                else:
-                    store_status = "present"
+            presence = statuses.get(snapshot_id)
+            if presence not in VALID_PRESENCE:
+                raise SproutError(
+                    f"snapshot store {journal_backend!r} returned invalid status "
+                    f"{presence!r} for {snapshot_id!r}"
+                )
+            store_status = presence
         resumable = captured and bool(snapshot_id) and store_status == "present"
         items.append(
             SnapshotInfo(
@@ -91,7 +121,7 @@ def inspect_snapshots(
         SnapshotList(
             trial_dir=trial_dir,
             journal_path=resolved_journal,
-            store=resolved_store,
+            store=snapshot_store.location,
             swept=swept,
             snapshots=tuple(items),
             step_numbering_note=STEP_NUMBERING_NOTE,
@@ -102,5 +132,5 @@ def inspect_snapshots(
 
 async def list_snapshots(target: str | Path, *, store: str | Path | None = None) -> SnapshotList:
     """List recorded checkpoint steps of a trial directory or journal file and their store status."""
-    snapshot_list, _ = inspect_snapshots(target, store=store)
+    snapshot_list, _ = await inspect_snapshots(target, store=store)
     return snapshot_list

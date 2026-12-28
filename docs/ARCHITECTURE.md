@@ -6,7 +6,7 @@ This document defines SPROUT's product boundaries, module ownership, and enforce
 
 | Layer | Package(s) | Responsibility | Hard Boundary |
 | --- | --- | --- | --- |
-| **Core** | `src/sprout/`, `src/sprout_sandbox/` | Single-host reproducible execution: Podman + btrfs per-step snapshots, Harbor adapter, HTTP gateway, resume/injection, raw export, CLI & public async API. | Zero database or cluster dependencies (`harbor==0.22.0` + `httpx` only). Never imports `sprout_ext` or `psycopg`. |
+| **Core** | `src/sprout/`, `src/sprout_sandbox/` | Single-host reproducible execution: Podman + btrfs per-step snapshots, Harbor adapter (`CheckpointableEnvironment` runtime contract), HTTP gateway, offline `SnapshotStore` contract/registry (`sprout.snapshot_stores`), resume/injection, raw export, CLI & public async API. | Zero database or cluster dependencies (`harbor==0.22.0` + `httpx` only). Never imports `sprout_ext` or `psycopg`; never dynamically imports journal backend strings. |
 | **Extension** | `src/sprout_ext/` | Multi-host experiment coordination, PostgreSQL run store, fenced leases, budget metering, image/disk capacity management, per-search isolation, and async RL trajectory sampling. | Optional extra (`pip install -e '.[ext]'`). Depends downward on Core; never imports `sprout.cli`. |
 | **Researcher** | External callers | Search algorithms, reward design, model serving, and RL optimizer/training loops. | Interacts via `sprout` async API or `sprout_ext` client/service interfaces; SPROUT never hardcodes training algorithms. |
 
